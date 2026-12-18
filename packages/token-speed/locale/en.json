@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Token speed curve",
+    "description": "One session-wide speed trend chart with shaded bands and labels separating turns. Tooltips show step speed plus that turn's weighted average; per-turn output, decode time, and peak stay below."
+  }
+}

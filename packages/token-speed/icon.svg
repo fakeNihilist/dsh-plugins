@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" role="img" aria-label="Token speed curve">
+  <path d="M5 6v22.5h26" fill="none" stroke="#4B6CB7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.55"/>
+  <path d="M6.5 24.5C11 23.5 13.5 19.5 17.5 17.5C21.5 15.5 22 11 25 8.5C27 7 28.5 6.5 30.5 6" fill="none" stroke="#3B82F6" stroke-width="2.6" stroke-linecap="round"/>
+  <circle cx="6.5" cy="24.5" r="2.4" fill="#3B82F6"/>
+  <circle cx="17.5" cy="17.5" r="2.4" fill="#3B82F6"/>
+  <circle cx="30.5" cy="6" r="2.6" fill="#3B82F6"/>
+  <circle cx="17.5" cy="17.5" r="5" fill="none" stroke="#93B8F5" stroke-width="1.4" opacity="0.85"/>
+</svg>
