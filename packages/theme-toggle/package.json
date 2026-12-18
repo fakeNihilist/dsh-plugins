@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "One-click light/dark switch for the DeepSeek Harness Web GUI: a follow-the-theme button at the sidebar foot that flips the saved theme preference between light and dark, localized in Chinese and English.",
+  "description": "侧栏底部的快捷深浅色切换按钮：一键翻转已保存的主题偏好，按钮自身配色跟随当前主题。",
   "license": "MIT",
   "keywords": [
     "dsh",

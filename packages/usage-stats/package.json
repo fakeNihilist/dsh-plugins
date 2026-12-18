@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Whole-corpus token usage statistics: daily and cumulative tokens, cache hit rate, per-model breakdown, and a year-long activity heatmap.",
+  "description": "跨全部会话的模型 token 用量：当日与累计 token、缓存命中率、分模型明细，以及全年活跃度热力图。",
   "license": "MIT",
   "keywords": [
     "dsh",

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Browser tools",
+    "description": "Host-side Playwright browser tools for DeepSeek Harness: open, inspect, interact, capture, download, dialogs, and record."
+  }
+}

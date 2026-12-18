@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Host-side Playwright browser tools for DeepSeek Harness: open, inspect, interact, capture, download, dialogs, and record.",
+  "description": "在主机端通过 Playwright 操作浏览器：打开页面、查看并检查内容、交互、截图、下载、处理对话框以及录制视频。",
   "license": "MIT",
   "author": "fakeNihilist (https://github.com/fakeNihilist)",
   "homepage": "https://github.com/fakeNihilist/dsh-plugins/tree/main/packages/browser#readme",
@@ -25,12 +25,14 @@
   "exports": {
     ".": "./index.js",
     "./package.json": "./package.json",
-    "./src/*": "./src/*"
+    "./src/*": "./src/*",
+    "./locale/*.json": "./locale/*.json"
   },
   "files": [
     "index.js",
     "src",
     "cordis.patch.yml",
+    "locale/*.json",
     "README.md",
     "install.ps1"
   ],

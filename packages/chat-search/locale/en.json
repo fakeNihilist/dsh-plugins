@@ -1,4 +1,8 @@
 {
+  "meta": {
+    "title": "Conversation search",
+    "description": "In-session chat text search: find, step through, and highlight matches inside the current conversation without mutating its DOM."
+  },
   "open": "Search in this conversation",
   "placeholder": "Search this conversation",
   "close": "Close search",

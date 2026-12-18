@@ -116,8 +116,17 @@ test('the shipped locale files match the embedded dictionaries', () => {
     ['en', exports.__internals.en],
     ['zh', exports.__internals.zh],
   ]) {
-    const file = JSON.parse(readFileSync(join(PACKAGE_ROOT, 'locale', `${locale}.json`), 'utf8'));
+    // `meta` is display metadata for DSH's plugin manager, not a UI translation key.
+    const { meta: _meta, ...file } = JSON.parse(readFileSync(join(PACKAGE_ROOT, 'locale', `${locale}.json`), 'utf8'));
     assert.deepEqual(file, dict, `locale/${locale}.json drifted from the embedded dictionary`);
+  }
+});
+
+test('the shipped locale files carry plugin display metadata', () => {
+  for (const locale of ['en', 'zh']) {
+    const { meta } = JSON.parse(readFileSync(join(PACKAGE_ROOT, 'locale', `${locale}.json`), 'utf8'));
+    assert.ok(meta.title.trim().length > 0, `${locale} title is empty`);
+    assert.ok(meta.description.trim().length > 0, `${locale} description is empty`);
   }
 });
 

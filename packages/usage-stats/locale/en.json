@@ -1,4 +1,6 @@
 {
-  "title": "Usage Statistics",
-  "description": "Model token usage across all sessions: daily and cumulative tokens, cache hit rate, and day/week/month heatmaps."
+  "meta": {
+    "title": "Usage statistics",
+    "description": "Model token usage across all sessions: daily and cumulative tokens, cache hit rate, per-model breakdown, and a year-long activity heatmap."
+  }
 }

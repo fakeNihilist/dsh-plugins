@@ -3,7 +3,7 @@
   "version": "1.0.1",
   "private": true,
   "type": "module",
-  "description": "Desktop notifications for DeepSeek Harness: a distinct sound when a task finishes and when a Session is waiting for approval or an answer, with click-to-open Session navigation.",
+  "description": "任务完成或会话等待你确认/回答时弹出桌面通知，完成与待确认使用不同提示音，点击通知直接打开对应会话。",
   "license": "MIT",
   "keywords": [
     "dsh",
