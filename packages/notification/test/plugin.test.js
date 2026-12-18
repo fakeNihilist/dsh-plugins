@@ -25,7 +25,7 @@ function running(pendingInteraction) {
 test("the bundle registers under its package id and exposes its services", () => {
   const plugin = startPlugin();
   assert.equal(plugin.bundle.id, "dsh-plugin-notification");
-  assert.deepEqual(plugin.bundle.exports.inject, ["sessions", "uiSession", "uiWorkspace", "locale"]);
+  assert.deepEqual(plugin.bundle.exports.inject, ["sessions", "uiSession", "uiSession.sessionStatus", "uiWorkspace", "locale"]);
   assert.equal(typeof plugin.bundle.exports.apply, "function");
   plugin.dispose();
 });

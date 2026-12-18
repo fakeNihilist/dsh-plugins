@@ -13,8 +13,8 @@ const { exports } = loadBundle();
 const { collectAttentionEvents, clampTitle, fill, isRootSessionRow, viewingSession, zh, en } = exports.__internals;
 
 test("the bundle registers under its package id and exposes its services", () => {
-  assert.equal(exports.inject.length, 4);
-  assert.deepEqual(exports.inject, ["sessions", "uiSession", "uiWorkspace", "locale"]);
+  assert.equal(exports.inject.length, 5);
+  assert.deepEqual(exports.inject, ["sessions", "uiSession", "uiSession.sessionStatus", "uiWorkspace", "locale"]);
   assert.equal(typeof exports.apply, "function");
 });
 

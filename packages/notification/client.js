@@ -766,7 +766,7 @@ window.__ModuleLoader__.load({
     //#region plugin
 
     /** Services this browser half needs. */
-    const inject = ["sessions", "uiSession", "uiWorkspace", "locale"];
+    const inject = ["sessions", "uiSession", "uiSession.sessionStatus", "uiWorkspace", "locale"];
 
     /**
      * Wire the attention watcher, the audio kit, and the debug hook.
