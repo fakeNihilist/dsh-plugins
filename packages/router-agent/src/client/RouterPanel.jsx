@@ -1,0 +1,1054 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { apiOp, apiState, apiUpload } from './api.js';
+import { Canvas } from './Canvas.jsx';
+import { Composer } from './Composer.jsx';
+import { Detail } from './Detail.jsx';
+import { ProposalCard } from './ProposalCard.jsx';
+import { Select } from './Select.jsx';
+import { HistoryIcon, RouterIcon, SearchIcon, SettingsIcon } from './icons.jsx';
+import { Tip } from './Tooltip.jsx';
+import {
+  CompressModal,
+  HistoryModal,
+  IndexBanner,
+  OnboardingOverlay,
+  SettingsModal,
+  StopModal,
+  Toast,
+} from './Modals.jsx';
+import { boundsOf, buildLayout, centerOn, clamp, fitSelection } from './layout.js';
+import { collectWorkspaceGroups } from './workspaces.js';
+
+const POLL_MS = 2200;
+const MAX_FILES = 8;
+const MAX_FILE_BYTES = 25 * 1024 * 1024;
+
+/** Space kept free at the bottom of the canvas for the composer stack. */
+function fitReserve(composerTop, pending) {
+  if (composerTop > 0) return composerTop + 12;
+  return pending ? 390 : 230;
+}
+
+export function RouterPanel({ openSession }) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [project, setProject] = useState(null);
+  const [search, setSearch] = useState('');
+  const [task, setTask] = useState('');
+  const [mode, setMode] = useState('standard');
+  const [permissions, setPermissions] = useState('workspace-write');
+  const [auto, setAuto] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [selectedId, setSelectedId] = useState(null);
+  const [activeTurn, setActiveTurn] = useState(null);
+  const [modal, setModal] = useState(null);
+  const [toast, setToast] = useState(null);
+  const [view, setView] = useState({ x: 0, y: 0, z: 1 });
+  const [viewport, setViewport] = useState({ width: 900, height: 700 });
+  const [newIds, setNewIds] = useState(() => new Set());
+  const [composerTop, setComposerTop] = useState(0);
+  const [attachments, setAttachments] = useState([]);
+  const [uploads, setUploads] = useState([]);
+  const [collapsedTurns, setCollapsedTurns] = useState(() => new Set());
+  const [raIssue, setRaIssue] = useState(null);
+  const [clock, setClock] = useState(Date.now());
+  const uploadSeq = useRef(0);
+  const uploadsRef = useRef(uploads);
+  uploadsRef.current = uploads;
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
+  const viewportRef = useRef(viewport);
+  viewportRef.current = viewport;
+  const selectedIdRef = useRef(null);
+  const panelRef = useRef(null);
+  const composerRef = useRef(null);
+  const composerTopRef = useRef(0);
+  composerTopRef.current = composerTop;
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  const historySeen = useRef(new Set());
+  const composerProject = useRef(null);
+  const modeSyncProject = useRef(null);
+  const fitKey = useRef('');
+  const lastFit = useRef(null);
+  const timerRef = useRef(0);
+  const refreshSeq = useRef(0);
+  const pendingTokens = useRef(new Map());
+  const pendingProject = useRef(null);
+  const settledTokens = useRef(new Set());
+  const modeTouched = useRef(false);
+  const permissionsTouched = useRef(false);
+
+  const refresh = useCallback(
+    async (silent = false) => {
+      const seq = (refreshSeq.current += 1);
+      try {
+        const next = await apiState(project);
+        // A slow poll for the previous project must not overwrite the newly
+        // selected project's data or issue a second project switch.
+        if (seq !== refreshSeq.current) return null;
+        setData(next);
+        setError(null);
+        if (next.selectedProject && next.selectedProject.project !== project) {
+          setProject(next.selectedProject.project);
+        }
+        return next;
+      } catch (reason) {
+        if (seq !== refreshSeq.current) return null;
+        if (!silent) setError(reason);
+        return null;
+      } finally {
+        if (seq === refreshSeq.current) setLoading(false);
+      }
+    },
+    [project],
+  );
+
+  useEffect(() => {
+    refresh(false);
+  }, [refresh]);
+
+  useEffect(() => {
+    timerRef.current = window.setInterval(() => refresh(true), POLL_MS);
+    return () => window.clearInterval(timerRef.current);
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!toast) return undefined;
+    const timer = window.setTimeout(() => setToast(null), 3200);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  // Sync composer defaults once per project. Later polls must not overwrite
+  // what the user is typing or selecting.
+  useEffect(() => {
+    const composer = data?.settings?.composer;
+    const key = data?.selectedProject?.project;
+    if (!composer || !key || composerProject.current === key) return;
+    composerProject.current = key;
+    modeTouched.current = false;
+    permissionsTouched.current = false;
+    setMode(composer.mode);
+    setPermissions(
+      composer.permissions === 'danger-full-access' ? 'danger-full-access' : 'workspace-write',
+    );
+    setAuto(!!composer.auto);
+  }, [data?.settings?.composer, data?.selectedProject?.project]);
+
+  // The saved composer mode is a dispatch preference for target Sessions, but
+  // the Router Agent session has its own plan state. On project entry, follow
+  // the RA session so the panel cannot open in 「计划模式」 while the
+  // corresponding Router session is standard (or vice versa). A choice the
+  // user already made while this read was in flight wins.
+  useEffect(() => {
+    const key = data?.selectedProject?.project;
+    if (!key || modeSyncProject.current === key) return undefined;
+    modeSyncProject.current = key;
+    let alive = true;
+    apiOp('raMode', { project: key })
+      .then((result) => {
+        if (!alive || !result) return;
+        // Each field is protected by its own dirty flag: changing only
+        // “自动执行” or only permissions must not keep the mode out of sync.
+        if (result.plan) {
+          if (!modeTouched.current) setMode('plan');
+          if (!permissionsTouched.current) setPermissions('workspace-write');
+        } else if (!modeTouched.current) {
+          setMode('standard');
+        }
+      })
+      .catch(() => {
+        // Leave the saved preference; a failed read must not reset the form.
+      });
+    return () => {
+      alive = false;
+    };
+  }, [data?.selectedProject?.project]);
+
+  const tree = data?.tree ?? { sessions: [], edges: [], roots: [], trackedCount: 0 };
+  const layoutMode = data?.settings?.layout === 'horizontal' ? 'horizontal' : 'vertical';
+  const showTurns = !!data?.settings?.showTurns;
+  const layout = useMemo(
+    () => buildLayout(tree.sessions, layoutMode, showTurns
+      ? { showTurns: true, collapsedTurns }
+      : {}),
+    [tree.sessions, layoutMode, showTurns, collapsedTurns],
+  );
+  const turnSessionIds = useMemo(
+    () => tree.sessions
+      .filter((row) => (row.boundaries ?? []).some((boundary) => Number.isInteger(Number(boundary?.turn)) && Number(boundary?.turn) > 0))
+      .map((row) => row.sessionId),
+    [tree.sessions],
+  );
+  const allTurnsCollapsed =
+    showTurns && turnSessionIds.length > 0 && turnSessionIds.every((id) => collapsedTurns.has(id));
+  const toggleSessionTurns = useCallback((sessionId) => {
+    setCollapsedTurns((current) => {
+      const next = new Set(current);
+      if (next.has(sessionId)) next.delete(sessionId);
+      else next.add(sessionId);
+      return next;
+    });
+  }, []);
+  const toggleAllTurns = useCallback(() => {
+    setCollapsedTurns((current) => {
+      if (turnSessionIds.length > 0 && turnSessionIds.every((id) => current.has(id))) return new Set();
+      return new Set(turnSessionIds);
+    });
+  }, [turnSessionIds]);
+  const addFiles = useCallback(async (files) => {
+    const project = dataRef.current?.selectedProject?.project;
+    if (!project || !Array.isArray(files) || files.length === 0) return;
+    const room = Math.max(0, MAX_FILES - attachmentsRef.current.length - uploadsRef.current.length);
+    if (room === 0) {
+      setToast(`最多 ${MAX_FILES} 个附件。`);
+      return;
+    }
+    const picked = [];
+    for (const file of files) {
+      if (picked.length >= room) {
+        setToast(`最多 ${MAX_FILES} 个附件。`);
+        break;
+      }
+      if (Number(file.size) > MAX_FILE_BYTES) {
+        setToast(`${file.name} 超过 25 MB。`);
+        continue;
+      }
+      picked.push(file);
+    }
+    if (picked.length === 0) return;
+    const pending = picked.map((file) => ({
+      key: `upload-${(uploadSeq.current += 1)}`,
+      name: file.name,
+    }));
+    setUploads((current) => [...current, ...pending]);
+    for (let index = 0; index < picked.length; index += 1) {
+      const file = picked[index];
+      const marker = pending[index];
+      try {
+        const result = await apiUpload(project, file);
+        if (dataRef.current?.selectedProject?.project === project) {
+          setAttachments((current) => [...current, result.attachment]);
+        }
+      } catch (reason) {
+        setToast(reason?.message ?? '附件上传失败。');
+      } finally {
+        setUploads((current) => current.filter((item) => item.key !== marker.key));
+      }
+    }
+  }, []);
+  const removeAttachment = useCallback((id) => {
+    setAttachments((current) => current.filter((item) => item.id !== id));
+  }, []);
+  const selected = useMemo(
+    () => tree.sessions.find((row) => row.sessionId === selectedId) ?? null,
+    [tree.sessions, selectedId],
+  );
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+  const selectSession = useCallback((id) => {
+    setSelectedId(id);
+    setActiveTurn(null);
+    if (!id) return;
+    const currentLayout = layoutRef.current;
+    if (!currentLayout?.timeline) return;
+    const node = currentLayout.nodes.find((item) => item.id === id);
+    if (!node) return;
+    setView((current) => {
+      const screenTop = current.y + node.y * current.z;
+      const screenBottom = screenTop + currentLayout.nodeH * current.z;
+      if (screenBottom < 0 || screenTop > viewportRef.current.height) return current;
+      const nodeRight = current.x + (node.x + currentLayout.nodeW) * current.z;
+      // The Detail overlay sits at the top-right of the canvas; when a newly
+      // selected Session would hide behind it, pan left just enough to keep
+      // the card visible without changing the zoom level.
+      const safeRight = viewportRef.current.width - 320;
+      if (nodeRight <= safeRight) return current;
+      lastFit.current = null;
+      return { ...current, x: current.x - (nodeRight - safeRight) };
+    });
+  }, []);
+  const toggleTurn = useCallback((sessionId, turn) => {
+    setActiveTurn((current) =>
+      current && current.sessionId === sessionId && current.turn === turn ? null : { sessionId, turn },
+    );
+  }, []);
+  // A turn highlight survives state polls while the boundary exists; a
+  // closed/replaced turn or turning turn display off clears it. Escape clears
+  // without ever activating another turn.
+  useEffect(() => {
+    if (!activeTurn) return undefined;
+    const row = tree.sessions.find((item) => item.sessionId === activeTurn.sessionId);
+    const exists = showTurns
+      && !!row
+      && (row.boundaries ?? []).some((boundary) => Number(boundary.turn) === activeTurn.turn);
+    if (!exists) {
+      setActiveTurn(null);
+      return undefined;
+    }
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') setActiveTurn(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeTurn, showTurns, tree.sessions]);
+  const pendingList = data?.pending ?? [];
+  const pending = pendingList[0] ?? null;
+  const pendingIds = useMemo(
+    () => new Set(pendingList.map((item) => item.targetSessionId).filter(Boolean)),
+    [pendingList],
+  );
+  const pendingRef = useRef(pending);
+  pendingRef.current = pending;
+  selectedIdRef.current = selectedId;
+  const onboarding = data?.onboarding;
+  const onboardingRunning = onboarding?.status === 'running';
+  const raRunning = !!data?.ra?.running;
+  const disabled = onboardingRunning || raRunning || !data?.selectedProject;
+  const disabledReason = onboardingRunning
+    ? `首次接入索引进行中（${onboarding.done}/${onboarding.total}），完成后才能路由。`
+    : raRunning
+      ? 'Router 正在判断上一个任务；完成后可以继续发送。'
+      : !data?.selectedProject
+        ? '还没有可路由的项目会话。'
+        : '';
+
+  // The composer floats over the canvas. Measuring the whole stack (proposal
+  // card + input) lets the zoom controls and the fit logic stay clear of it at
+  // any panel size, including the narrow side-panel layout.
+  const measureComposer = useCallback(() => {
+    const panel = panelRef.current;
+    const composer = composerRef.current;
+    if (!panel || !composer) return;
+    const next = Math.max(0, Math.round(panel.getBoundingClientRect().bottom - composer.getBoundingClientRect().top));
+    setComposerTop((current) => (Math.abs(current - next) > 1 ? next : current));
+  }, []);
+
+  useEffect(() => {
+    const element = composerRef.current;
+    if (!element) return undefined;
+    const observer = new ResizeObserver(measureComposer);
+    observer.observe(element);
+    measureComposer();
+    return () => observer.disconnect();
+  }, [measureComposer]);
+
+  // Fit on the first paint of a project/layout, and again when the container
+  // size settles (the first ResizeObserver reading arrives after the panel is
+  // mounted). Later polls and newly added sessions do not move the viewport.
+  useEffect(() => {
+    if (!data?.selectedProject || layout.nodes.length === 0) return;
+    const key = `${data.selectedProject.project}|${layoutMode}|${showTurns ? 'turns' : 'plain'}`;
+    if (fitKey.current === key) return;
+    fitKey.current = key;
+    const fitted = fitSelection(layout, viewportRef.current, layoutMode, {
+      bottomReserve: fitReserve(composerTopRef.current, pending),
+      rightReserve: selectedId ? 320 : 0,
+    });
+    lastFit.current = fitted;
+    setView(fitted);
+  }, [data?.selectedProject, layoutMode, layout.nodes.length, pending, showTurns]);
+
+  const handleViewport = useCallback(
+    (next) => {
+      setViewport(next);
+      measureComposer();
+      setView((current) => {
+        const fitted = lastFit.current;
+        if (
+          fitted &&
+          Math.abs(current.x - fitted.x) < 1 &&
+          Math.abs(current.y - fitted.y) < 1 &&
+          Math.abs(current.z - fitted.z) < 0.001
+        ) {
+          const replacement = fitSelection(layoutRef.current, next, layoutMode, {
+            bottomReserve: fitReserve(composerTopRef.current, pendingRef.current),
+            rightReserve: selectedIdRef.current ? 320 : 0,
+          });
+          lastFit.current = replacement;
+          return replacement;
+        }
+        return current;
+      });
+    },
+    [layoutMode, measureComposer],
+  );
+
+  // Detect a new auto-executed dispatch row and surface it once.
+  useEffect(() => {
+    const rows = data?.history ?? [];
+    if (historySeen.current.size === 0) {
+      for (const row of rows) historySeen.current.add(row.id);
+      return;
+    }
+    for (const row of rows) {
+      if (historySeen.current.has(row.id)) continue;
+      historySeen.current.add(row.id);
+      if (row.mode === 'auto') setToast(`自动执行：${row.targetTitle ?? row.targetSessionId ?? '新会话'} · 已发送`);
+    }
+  }, [data?.history]);
+
+  // A proposal that disappears outside this panel (expired token, another tab,
+  // lastSeq 409) only raises a notice. The task was already handed to the
+  // Router, so it must not reappear in the composer.
+  useEffect(() => {
+    const list = data?.pending ?? [];
+    const projectKey = data?.selectedProject?.project ?? null;
+    const current = new Map(list.map((proposal) => [proposal.token, proposal]));
+    if (pendingProject.current !== projectKey) {
+      pendingProject.current = projectKey;
+      pendingTokens.current = current;
+      return;
+    }
+    for (const [token, proposal] of pendingTokens.current) {
+      if (current.has(token) || settledTokens.current.has(token)) continue;
+      if (proposal.project && projectKey && proposal.project !== projectKey) continue;
+      setToast('提议已失效。');
+    }
+    pendingTokens.current = current;
+  }, [data?.pending, data?.selectedProject?.project]);
+
+  // The Host records the active task before the Agent starts. If the Agent
+  // goes idle without producing a proposal, surface an actionable failure
+  // instead of a spinner that silently disappeared.
+  useEffect(() => {
+    const task = data?.ra?.task ?? null;
+    const running = !!data?.ra?.running;
+    const hasPending = (data?.pending ?? []).length > 0;
+    if (!task || hasPending || running || Date.now() - Number(task.at || 0) < 8000) {
+      setRaIssue(null);
+      return;
+    }
+    setRaIssue((current) =>
+      current?.kind === 'no-proposal' && current.task?.at === task.at
+        ? current
+        : { kind: 'no-proposal', task },
+    );
+  }, [data?.ra?.task, data?.ra?.running, data?.pending]);
+
+  useEffect(() => {
+    if (!raRunning) return undefined;
+    const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [raRunning]);
+
+  // User edits made while the project-entry raMode read is in flight must not
+  // be overwritten by that read.
+  const touchMode = useCallback(() => {
+    modeTouched.current = true;
+  }, []);
+  const touchPermissions = useCallback(() => {
+    permissionsTouched.current = true;
+  }, []);
+
+  const run = async (work, successMessage) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await work();
+      if (successMessage) setToast(successMessage);
+      await refresh(true);
+      return result;
+    } catch (reason) {
+      setError(reason);
+      setToast(reason.message);
+      await refresh(true);
+      throw reason;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const send = async () => {
+    const text = task.trim();
+    const attachmentIds = attachments.map((item) => item.id);
+    if ((!text && attachmentIds.length === 0) || disabled || uploads.length > 0) return;
+    try {
+      await run(
+        () => apiOp('ask', {
+          project: data.selectedProject.project,
+          task: text,
+          attachmentIds,
+          composer: { mode, permissions, auto },
+        }),
+        auto ? '已提交；自动执行' : '已提交',
+      );
+      // Only drop the draft once the Host accepted it; a failed send keeps
+      // the user's text and attachments for a retry.
+      setTask('');
+      setAttachments([]);
+    } catch {
+      // run() already surfaced the error.
+    }
+  };
+
+  const manualSend = async (action, atSeq) => {
+    const text = task.trim();
+    const attachmentIds = attachments.map((item) => item.id);
+    if ((!text && attachmentIds.length === 0) || !selected || disabled || uploads.length > 0) return;
+    try {
+      await run(async () => {
+        const response = await apiOp('manual', {
+          project: data.selectedProject.project,
+          task: text,
+          attachmentIds,
+          action,
+          targetSessionId: action === 'new' ? null : selected.sessionId,
+          atSeq: action === 'fork' ? atSeq : null,
+          composer: { mode, permissions, auto: false },
+        });
+        const result = response.result;
+        const id = result?.sessionId ?? result?.targetSessionId;
+        if (id) {
+          setNewIds((current) => new Set(current).add(id));
+          window.setTimeout(() => {
+            setNewIds((current) => {
+              const next = new Set(current);
+              next.delete(id);
+              return next;
+            });
+          }, 2400);
+          if (result.result === 'forked' || result.result === 'created') selectSession(id);
+        }
+        return response;
+      }, action === 'fork' ? '已分叉' : action === 'new' ? '已新建' : '已发送');
+      setTask('');
+      setAttachments([]);
+    } catch {
+      // run() already surfaced the error and the task stays in the composer
+      // because the dispatch did not happen.
+    }
+  };
+
+  const confirm = async (proposal) => {
+    // Mark first: the refresh inside run() can drop this proposal before the
+    // success continuation runs, and a confirmed send must never refill the
+    // composer.
+    settledTokens.current.add(proposal.token);
+    try {
+      await run(async () => {
+        const response = await apiOp('confirm', {
+          project: data.selectedProject.project,
+          token: proposal.token,
+        });
+        const result = response.result;
+        const id = result?.sessionId ?? result?.targetSessionId;
+        if (id) {
+          setNewIds((current) => new Set(current).add(id));
+          window.setTimeout(() => {
+            setNewIds((current) => {
+              const next = new Set(current);
+              next.delete(id);
+              return next;
+            });
+          }, 2400);
+          if (result.result === 'forked' || result.result === 'created') selectSession(id);
+        }
+        return response;
+      }, '已确认并发送。');
+    } catch {
+      // run() already surfaced the Host error; the task stays out of the
+      // composer because it was already sent to the Router.
+    }
+  };
+
+  const choose = async (proposal, atSeq) => {
+    await run(
+      () => apiOp('choose', { project: data.selectedProject.project, token: proposal.token, atSeq }),
+      '分叉点已更新。',
+    ).catch(() => {});
+  };
+
+  const abandon = async (proposal) => {
+    settledTokens.current.add(proposal.token);
+    try {
+      await run(
+        () => apiOp('abandon', { project: data.selectedProject.project, token: proposal.token }),
+        '提议已取消。',
+      );
+    } catch {
+      // run() already surfaced the error.
+    }
+  };
+
+  const answer = async (proposal, value) => {
+    settledTokens.current.add(proposal.token);
+    try {
+      await run(
+        () => apiOp('answer', { project: data.selectedProject.project, token: proposal.token, answer: value }),
+        '已回答 Router。',
+      );
+    } catch {
+      // run() already surfaced the error.
+    }
+  };
+
+  const retry = async (proposal, note) => {
+    settledTokens.current.add(proposal.token);
+    try {
+      await run(
+        () => apiOp('retry', { project: data.selectedProject.project, token: proposal.token, note }),
+        note ? '已带着纠正交给 Router 重新判断。' : '已请 Router 重新判断。',
+      );
+    } catch {
+      // run() already surfaced the error.
+    }
+  };
+
+  const retarget = async (proposal, sessionId) => {
+    await run(
+      () => apiOp('retarget', { project: data.selectedProject.project, token: proposal.token, sessionId }),
+      '目标已更新。',
+    ).catch(() => {});
+  };
+
+  const cancelTask = async () => {
+    await run(
+      () => apiOp('cancelTask', { project: data.selectedProject.project }),
+      '已取消 Router 的判断。',
+    ).catch(() => {});
+    setRaIssue(null);
+  };
+
+  const retryTask = async () => {
+    const failed = raIssue?.task;
+    if (!failed?.task) return;
+    setRaIssue(null);
+    await run(
+      () =>
+        apiOp('ask', {
+          project: data.selectedProject.project,
+          task: failed.task,
+          attachmentIds: (failed.attachments ?? []).map((item) => item.id),
+          composer: failed.composer ?? { mode, permissions, auto },
+        }),
+      '已重新提交',
+    ).catch(() => {});
+  };
+
+  const startIndex = async (action = 'start') => {
+    await run(
+      () => apiOp('onboarding', { project: data.selectedProject.project, action }),
+      action === 'retry' ? '正在重试索引…' : '正在建立会话索引…',
+    ).catch(() => {});
+  };
+
+  const skipIndex = async () => {
+    await run(
+      () => apiOp('onboarding', { project: data.selectedProject.project, action: 'skip' }),
+      '稍后可从画布上方的提示条开始索引。',
+    ).catch(() => {});
+  };
+
+  const compress = async (session) => {
+    await run(
+      () => apiOp('compress', { project: data.selectedProject.project, sessionId: session.sessionId }),
+      '上下文压缩完成。',
+    );
+  };
+
+  const stop = async (session) => {
+    await run(
+      () => apiOp('stop', { project: data.selectedProject.project, sessionId: session.sessionId }),
+      '已停止跟踪；可在 Router 设置的“会话索引”中重新勾选。',
+    ).catch(() => {});
+    if (selectedId === session.sessionId) selectSession(null);
+  };
+
+  const applyTracking = async (changes) => {
+    const list = Array.isArray(changes) ? changes : [changes];
+    const added = list.reduce((sum, change) => sum + (change.track?.length ?? 0), 0);
+    const removed = list.reduce((sum, change) => sum + (change.untrack?.length ?? 0), 0);
+    if (added === 0 && removed === 0) return;
+    const message =
+      added > 0 && removed > 0
+        ? `已索引 ${added} 个会话，取消索引 ${removed} 个。`
+        : added > 0
+          ? added === 1
+            ? '已纳入索引。'
+            : `已纳入索引 ${added} 个会话。`
+          : removed === 1
+            ? '已取消索引。'
+            : `已取消索引 ${removed} 个会话。`;
+    await run(
+      async () => {
+        for (const change of list) {
+          const track = change?.track ?? [];
+          const untrack = change?.untrack ?? [];
+          if (!change?.project || (track.length === 0 && untrack.length === 0)) continue;
+          await apiOp('tracking', { project: change.project, track, untrack });
+        }
+      },
+      message,
+    );
+  };
+
+  const loadWorkspaceSessions = useCallback(async () => {
+    // The API routes still require the currently selected project; the `all`
+    // flag tells the Host to return every workspace's group.
+    const selected = dataRef.current?.selectedProject?.project;
+    const result = await apiOp('allSessions', {
+      project: selected,
+      all: true,
+    });
+    // New Host: one request returns every group. Previous Host build: it
+    // ignores `all`, so fall back to one legacy read per listed workspace.
+    return collectWorkspaceGroups(
+      result,
+      dataRef.current?.projects ?? [],
+      selected,
+      (project) => apiOp('allSessions', { project }),
+    );
+  }, []);
+
+  const rename = async (sessionId, title) => {
+    await run(
+      () => apiOp('rename', { project: data.selectedProject.project, sessionId, title }),
+      '名称已更新。',
+    ).catch(() => {});
+  };
+
+  const saveSettings = async (settings) => {
+    // Let the error propagate: SettingsModal keeps itself open and the panel's
+    // run() shows the message. Swallowing it here made a failed save look
+    // successful.
+    // Only a layout change needs the canvas re-fitted; toggling turn display
+    // must not jump the viewport.
+    if (settings.layout !== data?.settings?.layout) fitKey.current = '';
+    return run(
+      () => apiOp('settings', { project: data.selectedProject.project, settings }),
+      '设置已保存。',
+    );
+  };
+
+  const fitAll = () => {
+    if (!layout.nodes.length) return;
+    const bounds = boundsOf(layout.nodes, layout.nodeW, layout.nodeH);
+    const width = viewport.width;
+    const height = viewport.height;
+    const reserve = fitReserve(composerTopRef.current, pending);
+    const gutterX = layout.timeline && layoutMode === 'horizontal' ? 56 : 0;
+    const gutterY = layout.timeline && layoutMode === 'vertical' ? 56 : 0;
+    const rightReserve = layout.timeline && selectedId ? 320 : 0;
+    const z = clamp(
+      Math.min(
+        (width - 60 - gutterX - rightReserve) / Math.max(1, bounds.width),
+        (height - reserve - gutterY) / Math.max(1, bounds.height),
+      ),
+      0.25,
+      1.4,
+    );
+    const fitted = {
+      x: (width - bounds.width * z) / 2 - bounds.minX * z,
+      y: (height - reserve - bounds.height * z) / 2 - bounds.minY * z,
+      z,
+    };
+    lastFit.current = fitted;
+    setView(fitted);
+  };
+
+  const latest = () => {
+    const sessionNodes = layout.nodes.filter((node) => (node.kind ?? 'session') === 'session');
+    if (!sessionNodes.length) return;
+    const node = [...sessionNodes].sort((a, b) => Number(b.lastActiveAt || 0) - Number(a.lastActiveAt || 0))[0];
+    lastFit.current = null;
+    setView(centerOn(node, viewportRef.current, Math.max(0.75, view.z), layout.nodeW, layout.nodeH));
+  };
+
+  const onSearchKey = (event) => {
+    if (event.key !== 'Enter') return;
+    const query = search.trim().toLowerCase();
+    if (!query) return;
+    let hit = tree.sessions.find((row) => String(row.title).toLowerCase().includes(query));
+    let matchedTurn = null;
+    if (!hit && showTurns) {
+      for (const row of tree.sessions) {
+        const boundary = (row.boundaries ?? []).find((item) =>
+          String(item.label ?? '').toLowerCase().includes(query),
+        );
+        if (boundary) {
+          hit = row;
+          matchedTurn = boundary;
+          break;
+        }
+      }
+    }
+    if (!hit) return;
+    setSelectedId(hit.sessionId);
+    setActiveTurn(matchedTurn ? { sessionId: hit.sessionId, turn: Number(matchedTurn.turn) } : null);
+    // A turn hit locates and centers that turn; a title hit centers its Session.
+    const node = layout.nodes.find(
+      (row) => (row.kind ?? 'session') === 'session' && row.sessionId === hit.sessionId,
+    );
+    const turnNode = matchedTurn && showTurns
+      ? layout.nodes.find(
+          (row) => row.kind === 'turn'
+            && row.sessionId === hit.sessionId
+            && Number(row.turn) === Number(matchedTurn.turn),
+        )
+      : null;
+    const target = turnNode ?? node;
+    if (target) setView(centerOn(target, viewportRef.current, Math.max(0.8, view.z), layout.nodeW, layout.nodeH));
+  };
+
+  const currentTitle = onboarding?.current
+    ? tree.sessions.find((row) => row.sessionId === onboarding.current)?.title
+    : null;
+
+  return (
+    <div className="dra" ref={panelRef} style={{ '--dra-composer-top': `${composerTop}px` }}>
+      <header className="dra-header">
+        <div className="dra-brand">
+          <RouterIcon />
+          <span>Router</span>
+        </div>
+        <Select
+          className="dra-project"
+          value={data?.selectedProject?.project ?? ''}
+          onChange={(next) => {
+            setProject(next);
+            selectSession(null);
+            setAttachments([]);
+            setCollapsedTurns(new Set());
+            fitKey.current = '';
+          }}
+          options={(data?.projects ?? []).map((row) => ({
+            value: row.project,
+            label: `${row.name} · ${row.sessions} 会话 · ${row.tracked ?? 0} 跟踪`,
+          }))}
+          placeholder={(data?.projects ?? []).length === 0 ? '无项目' : '选择项目'}
+          disabled={(data?.projects ?? []).length === 0}
+          ariaLabel="项目"
+          title={data?.selectedProject?.project ?? '选择一个项目'}
+          menuMinWidth={260}
+        />
+        <div className="dra-search">
+          <SearchIcon width={14} height={14} />
+          <input
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            onKeyDown={onSearchKey}
+            placeholder="搜索会话"
+            aria-label="搜索会话"
+          />
+        </div>
+        <div className="dra-head-actions">
+          <Tip asChild label="派发记录">
+            <button className="dra-icon-btn" type="button" aria-label="派发记录" onClick={() => setModal('history')}>
+              <HistoryIcon />
+            </button>
+          </Tip>
+          <Tip asChild label="设置">
+            <button className="dra-icon-btn" type="button" aria-label="设置" onClick={() => setModal('settings')}>
+              <SettingsIcon />
+            </button>
+          </Tip>
+        </div>
+      </header>
+
+      <div className="dra-body">
+        {error ? (
+          <div className="dra-error" role="alert">
+            <span>{error.message}</span>
+            <button className="dra-btn dra-btn-sm" type="button" onClick={() => refresh(false)}>重试</button>
+          </div>
+        ) : null}
+
+        <IndexBanner onboarding={onboarding} onStart={startIndex} />
+
+        {layout.nodes.length > 0 ? (
+          <Canvas
+            layout={layout}
+            view={view}
+            setView={setView}
+            selectedId={selectedId}
+            pendingIds={pendingIds}
+            newIds={newIds}
+            search={search}
+            showTurns={showTurns}
+            activeTurn={activeTurn}
+            collapsedTurns={collapsedTurns}
+            allTurnsCollapsed={allTurnsCollapsed}
+            onToggleAllTurns={toggleAllTurns}
+            onToggleSessionTurns={toggleSessionTurns}
+            onActivateTurn={(sessionId, turn) => toggleTurn(sessionId, turn)}
+            onSelect={selectSession}
+            onOpen={(id) => openSession?.(id)}
+            onViewportChange={handleViewport}
+            onFit={fitAll}
+            onLatest={latest}
+          />
+        ) : (
+          <div className="dra-empty">
+            <h3>
+              {loading
+                ? '读取中…'
+                : data?.selectedProject
+                  ? '暂无会话'
+                  : '暂无项目'}
+            </h3>
+            <p>
+              {data?.selectedProject
+                ? `最近 ${data?.settings?.trackingDays ?? 7} 天`
+                : '先在 DSH 中打开项目'}
+            </p>
+          </div>
+        )}
+
+        {selected ? (
+          <Detail
+            session={selected}
+            onOpen={(id) => openSession?.(id)}
+            onCompress={(session) => setModal({ type: 'compress', session })}
+            onStop={(session) => setModal({ type: 'stop', session })}
+            onRename={rename}
+            onClose={() => selectSession(null)}
+            canCompress={data?.probe?.compact !== false}
+          />
+        ) : null}
+
+        <div className="dra-composer-wrap" ref={composerRef}>
+          {pendingList.length > 0 ? (
+            <div className="dra-proposals">
+              {pendingList.map((proposal, index) => {
+                const target = proposal.targetSessionId
+                  ? tree.sessions.find((row) => row.sessionId === proposal.targetSessionId) ?? null
+                  : null;
+                return (
+                  <ProposalCard
+                    key={proposal.token}
+                    proposal={proposal}
+                    target={target}
+                    sessions={tree.sessions}
+                    index={index}
+                    total={pendingList.length}
+                    busy={busy}
+                    onConfirm={confirm}
+                    onChoose={choose}
+                    onAbandon={abandon}
+                    onAnswer={answer}
+                    onRetry={retry}
+                    onRetarget={retarget}
+                  />
+                );
+              })}
+            </div>
+          ) : data?.ra?.running ? (
+            <div className="dra-proposal">
+              <div className="dra-proposal-head">
+                <span className="dra-spin" />
+                <span>
+                  判断中…
+                  {data?.ra?.task?.at ? ` ${Math.max(0, Math.floor((clock - Number(data.ra.task.at)) / 1000))}s` : ''}
+                </span>
+                <span className="dra-spacer" />
+                <button className="dra-btn dra-btn-sm" type="button" disabled={busy} onClick={cancelTask}>
+                  取消
+                </button>
+              </div>
+              {data?.ra?.task?.at && clock - Number(data.ra.task.at) > 60000 ? (
+                <p className="dra-proposal-reason">超过 60 秒</p>
+              ) : null}
+            </div>
+          ) : raIssue ? (
+            <div className="dra-proposal" data-issue="true">
+              <div className="dra-proposal-head">
+                <span className="dra-badge" data-tone="warn">未完成</span>
+                <span>未生成提议</span>
+              </div>
+              <p className="dra-proposal-reason">模型未调用提议工具，或执行超时。</p>
+              <div className="dra-proposal-actions">
+                <button className="dra-btn dra-btn-primary dra-btn-sm" type="button" disabled={busy} onClick={retryTask}>
+                  重试
+                </button>
+                <button className="dra-btn dra-btn-sm" type="button" onClick={() => setModal('settings')}>
+                  换模型
+                </button>
+                <span className="dra-spacer" />
+                <button className="dra-btn dra-btn-ghost dra-btn-sm" type="button" disabled={busy} onClick={cancelTask}>
+                  取消
+                </button>
+              </div>
+            </div>
+          ) : null}
+          <Composer
+            task={task}
+            setTask={setTask}
+            mode={mode}
+            setMode={(next) => {
+              touchMode();
+              setMode(next);
+            }}
+            permissions={permissions}
+            setPermissions={(next) => {
+              touchPermissions();
+              setPermissions(next);
+            }}
+            auto={auto}
+            setAuto={setAuto}
+            busy={busy}
+            disabled={disabled}
+            disabledReason={disabledReason}
+            onSend={send}
+            onManualSend={manualSend}
+            manualTarget={selected}
+            onClearTarget={() => selectSession(null)}
+            planAvailable={data?.probe?.planMode !== false}
+            permissionAvailable={data?.probe?.permissionPresets !== false}
+            attachments={attachments}
+            uploads={uploads}
+            onAddFiles={addFiles}
+            onRemoveAttachment={removeAttachment}
+            filesAvailable={data?.probe?.fileUploads !== false}
+          />
+        </div>
+
+        <OnboardingOverlay
+          onboarding={onboarding}
+          currentTitle={currentTitle}
+          trackingDays={data?.settings?.trackingDays ?? 7}
+          onStart={() => startIndex('start')}
+          onSkip={skipIndex}
+        />
+        <Toast message={toast} />
+      </div>
+
+      {modal === 'settings' ? (
+        <SettingsModal
+          settings={data?.settings}
+          models={data?.models}
+          onSave={saveSettings}
+          onLoadWorkspaces={loadWorkspaceSessions}
+          onApplyTracking={applyTracking}
+          onClose={() => setModal(null)}
+        />
+      ) : null}
+      {modal === 'history' ? (
+        <HistoryModal
+          ra={data?.ra}
+          history={data?.history}
+          onOpenRA={(id) => {
+            setModal(null);
+            openSession?.(id);
+          }}
+          onClose={() => setModal(null)}
+        />
+      ) : null}
+      {modal?.type === 'compress' ? (
+        <CompressModal
+          session={modal.session}
+          onConfirm={compress}
+          onClose={() => setModal(null)}
+        />
+      ) : null}
+      {modal?.type === 'stop' ? (
+        <StopModal
+          session={modal.session}
+          onConfirm={stop}
+          onClose={() => setModal(null)}
+        />
+      ) : null}
+    </div>
+  );
+}

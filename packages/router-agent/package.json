@@ -1,0 +1,76 @@
+{
+  "name": "dsh-router-agent",
+  "version": "0.3.0",
+  "description": "为 DeepSeek Harness 提供的项目级路由代理：将任务路由到已有会话、在轮次边界分叉，或开启一个全新会话。",
+  "type": "module",
+  "main": "src/host/index.js",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "cordis-plugin",
+    "router",
+    "session-routing",
+    "agent-preset"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/fakeNihilist/dsh-plugins.git",
+    "directory": "packages/router-agent"
+  },
+  "homepage": "https://github.com/fakeNihilist/dsh-plugins/tree/main/packages/router-agent#readme",
+  "icon": "./icon.svg",
+  "exports": {
+    ".": "./src/host/index.js",
+    "./router-tools": "./src/router-tools.js",
+    "./client": "./lib/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "src/",
+    "lib/client.js",
+    "tools/",
+    "cordis.patch.yml",
+    "icon.svg",
+    "locale/*.json",
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md",
+    "STATUS.md",
+    "docs/",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-client-modules"
+      ]
+    }
+  },
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": ">=0.3.0-rc.3 <0.4.0-0"
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "probe": "node tools/probe.mjs",
+    "test": "node --test \"test/unit/*.test.js\" \"test/host/*.test.js\"",
+    "test:ui": "node test/ui/run.mjs",
+    "check": "npm run build && npm test"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "license": "MIT"
+}

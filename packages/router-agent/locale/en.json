@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Router agent",
+    "description": "Project-level Router Agent for DeepSeek Harness: route a task to an existing session, fork at a turn boundary, or start a clean session."
+  }
+}

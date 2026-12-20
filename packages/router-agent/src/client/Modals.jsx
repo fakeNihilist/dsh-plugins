@@ -1,0 +1,901 @@
+import React, { useState } from 'react';
+import { CloseIcon, FileIcon, InfoIcon, ResetIcon } from './icons.jsx';
+import { Select } from './Select.jsx';
+import { Tip } from './Tooltip.jsx';
+import { formatBytes } from './format.js';
+
+function tokens(value) {
+  if (value === null || value === undefined) return '—';
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}m`;
+  if (value >= 1000) return `${Math.round(value / 1000)}k`;
+  return String(value);
+}
+
+function Mask({ children, onClose, label, className = '' }) {
+  return (
+    <div className="dra-modal-mask" onMouseDown={(event) => event.target === event.currentTarget && onClose?.()}>
+      <div className={`dra-modal ${className}`.trim()} role="dialog" aria-modal="true" aria-label={label}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function Head({ title, onClose }) {
+  return (
+    <div className="dra-modal-head">
+      <span>{title}</span>
+      <span className="dra-spacer" />
+      <Tip asChild label="关闭">
+        <button className="dra-icon-btn" type="button" aria-label="关闭" onClick={onClose}>
+          <CloseIcon width={14} height={14} />
+        </button>
+      </Tip>
+    </div>
+  );
+}
+
+/** One settings row: concise label (+ optional info tooltip) and control. */
+function SettingRow({ htmlFor, label, tip, children }) {
+  return (
+    <div className="dra-setting-row">
+      <div className="dra-setting-copy">
+        <div className="dra-setting-label">
+          <label htmlFor={htmlFor}>{label}</label>
+          {tip ? (
+            <Tip asChild label={tip}>
+              <span className="dra-setting-info" role="img" aria-label={tip}>
+                <InfoIcon width={13} height={13} />
+              </span>
+            </Tip>
+          ) : null}
+        </div>
+      </div>
+      <div className="dra-setting-control">{children}</div>
+    </div>
+  );
+}
+
+const SETTINGS_MENU = [
+  { id: 'display', label: '显示' },
+  { id: 'models', label: '模型' },
+  { id: 'behavior', label: '行为' },
+  { id: 'prompt', label: '提示词' },
+  { id: 'sessions', label: '会话索引' },
+];
+
+function sessionSnapshot(groups) {
+  const snapshot = {};
+  for (const group of Array.isArray(groups) ? groups : []) {
+    for (const item of group.sessions ?? []) snapshot[item.sessionId] = !!item.tracked;
+  }
+  return snapshot;
+}
+
+export function SettingsModal({
+  settings,
+  models,
+  onSave,
+  onClose,
+  onLoadWorkspaces,
+  onApplyTracking,
+}) {
+  const [layout, setLayout] = useState(settings?.layout ?? 'vertical');
+  const savedRa = modelValue(settings?.raModel);
+  const savedIndex = modelValue(settings?.indexModel);
+  const savedFresh = modelValue(settings?.defaultSessionModel);
+  const fallbackModel = defaultModelValue(models);
+  const modelCatalog = modelInfoMap(models);
+  const fallbackEffort = typeof models?.default?.reasoningEffort === 'string'
+    ? models.default.reasoningEffort
+    : defaultEffortForModel(fallbackModel, modelCatalog);
+  const initialEffort = (saved, key) =>
+    saved
+      ? (typeof saved.reasoningEffort === 'string' && saved.reasoningEffort
+          ? saved.reasoningEffort
+          : defaultEffortForModel(key, modelCatalog))
+      : fallbackEffort;
+  const [ra, setRa] = useState(() => savedRa || fallbackModel);
+  const [index, setIndex] = useState(() => savedIndex || fallbackModel);
+  const [fresh, setFresh] = useState(() => savedFresh || fallbackModel);
+  const [raEffort, setRaEffort] = useState(() => initialEffort(settings?.raModel, savedRa || fallbackModel));
+  const [indexEffort, setIndexEffort] = useState(() => initialEffort(settings?.indexModel, savedIndex || fallbackModel));
+  const [freshEffort, setFreshEffort] = useState(() => initialEffort(settings?.defaultSessionModel, savedFresh || fallbackModel));
+  const [autoAsk, setAutoAsk] = useState(settings?.autoAsk ?? 'keep');
+  const [trackingDays, setTrackingDays] = useState(String(settings?.trackingDays ?? 7));
+  const [showTurns, setShowTurns] = useState(!!settings?.showTurns);
+  const [routerPrompt, setRouterPrompt] = useState(settings?.routerPrompt ?? '');
+  const [busy, setBusy] = useState(false);
+  const [section, setSection] = useState('display');
+  const [sessionGroups, setSessionGroups] = useState(null);
+  const [initialTicks, setInitialTicks] = useState({});
+  const [ticks, setTicks] = useState({});
+  const [sessionsBusy, setSessionsBusy] = useState(false);
+  const [sessionsError, setSessionsError] = useState('');
+  const [workspaceFilter, setWorkspaceFilter] = useState('');
+  const groups = models?.groups ?? [];
+  // The dropdown no longer offers a "deployment default" row. When the user
+  // leaves the preselected default untouched, saving null keeps following the
+  // deployment default instead of pinning today's catalog entry.
+  const modelForSave = (value, effort, saved) => {
+    if (!value) return null;
+    if (!saved && value === fallbackModel && effort === fallbackEffort) return null;
+    const parsed = parseModel(value);
+    if (!parsed) return null;
+    return { ...parsed, ...(effort ? { reasoningEffort: effort } : {}) };
+  };
+  const changeModel = (setModel, setEffort, next) => {
+    setModel(next);
+    setEffort(defaultEffortForModel(next, modelCatalog));
+  };
+
+  const allSessions = (sessionGroups ?? []).flatMap((group) => group.sessions ?? []);
+  const totalCount = allSessions.length;
+  const selectedCount = allSessions.filter((item) => ticks[item.sessionId]).length;
+  const filterActive = workspaceFilter !== '';
+  const visibleGroups = (sessionGroups ?? [])
+    .filter((group) => !filterActive || group.project === workspaceFilter);
+  const visibleSessions = visibleGroups.flatMap((group) => group.sessions ?? []);
+  const visibleTotalCount = visibleSessions.length;
+  const visibleSelectedCount = visibleSessions.filter((item) => ticks[item.sessionId]).length;
+  const allChecked = visibleTotalCount > 0 && visibleSelectedCount === visibleTotalCount;
+  const workspaceOptions = [
+    { value: '', label: '全部工作区' },
+    ...(sessionGroups ?? []).map((group) => ({
+      value: group.project,
+      label: group.name || group.project,
+    })),
+  ];
+  const changes = [];
+  for (const group of sessionGroups ?? []) {
+    const track = [];
+    const untrack = [];
+    for (const item of group.sessions ?? []) {
+      const now = !!ticks[item.sessionId];
+      const before = !!initialTicks[item.sessionId];
+      if (now === before) continue;
+      if (now) track.push(item.sessionId);
+      else untrack.push(item.sessionId);
+    }
+    if (track.length || untrack.length) changes.push({ project: group.project, track, untrack });
+  }
+  const changedCount = changes.reduce((sum, change) => sum + change.track.length + change.untrack.length, 0);
+
+  const fetchGroups = async () => {
+    const list = await onLoadWorkspaces?.();
+    const next = Array.isArray(list) ? list : [];
+    const snapshot = sessionSnapshot(next);
+    setSessionGroups(next);
+    setInitialTicks(snapshot);
+    setTicks(snapshot);
+    setWorkspaceFilter((current) =>
+      current && next.some((group) => group.project === current) ? current : '',
+    );
+    return next;
+  };
+
+  const showSection = async (id) => {
+    setSection(id);
+    if (id !== 'sessions' || sessionGroups !== null || sessionsBusy) return;
+    setSessionsBusy(true);
+    setSessionsError('');
+    try {
+      await fetchGroups();
+    } catch (reason) {
+      setSessionsError(reason?.message ?? '读取会话索引失败。');
+    } finally {
+      setSessionsBusy(false);
+    }
+  };
+
+  const toggleSession = (sessionId, checked) => {
+    setTicks((current) => ({ ...current, [sessionId]: checked }));
+  };
+  const toggleAll = () => {
+    setTicks((current) => {
+      const next = { ...current };
+      for (const item of visibleSessions) next[item.sessionId] = !allChecked;
+      return next;
+    });
+  };
+  const applySessions = async () => {
+    if (changedCount === 0 || sessionsBusy) return;
+    setSessionsBusy(true);
+    setSessionsError('');
+    try {
+      await onApplyTracking?.(changes);
+      await fetchGroups();
+    } catch (reason) {
+      setSessionsError(reason?.message ?? '应用失败，请重试。');
+      try {
+        await fetchGroups();
+      } catch {
+        // Keep the server error visible when the refresh also fails.
+      }
+    } finally {
+      setSessionsBusy(false);
+    }
+  };
+  const save = async () => {
+    setBusy(true);
+    try {
+      await onSave({
+        layout,
+        raModel: modelForSave(ra, raEffort, savedRa),
+        indexModel: modelForSave(index, indexEffort, savedIndex),
+        defaultSessionModel: modelForSave(fresh, freshEffort, savedFresh),
+        autoAsk,
+        trackingDays: Number(trackingDays),
+        showTurns,
+        routerPrompt,
+      });
+      onClose?.();
+    } catch {
+      // The panel surfaces the error; keep the dialog open so the user can
+      // correct the selection or retry.
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const activeLabel = SETTINGS_MENU.find((item) => item.id === section)?.label ?? '';
+  return (
+    <Mask onClose={onClose} label="Router 设置" className="dra-modal-settings">
+      <Head title="Router 设置" onClose={onClose} />
+      <div className="dra-modal-body dra-settings-body">
+        <nav className="dra-settings-menu" role="tablist" aria-label="设置分组">
+          {SETTINGS_MENU.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={section === item.id}
+              className="dra-settings-menu-item"
+              data-settings-tab={item.id}
+              onClick={() => showSection(item.id)}
+            >
+              <span>{item.label}</span>
+              {item.id === 'sessions' && sessionGroups ? (
+                <span className="dra-settings-menu-count">{selectedCount}/{totalCount}</span>
+              ) : null}
+            </button>
+          ))}
+        </nav>
+        <div className="dra-settings-pane" role="tabpanel" aria-label={activeLabel}>
+          {section === 'display' ? (
+            <div className="dra-settings-group" data-settings-panel="display">
+              <div className="dra-settings-title">显示</div>
+              <div className="dra-settings-list">
+                <SettingRow htmlFor="dra-layout" label="排列方式" tip="纵向与横向排列">
+                  <Select
+                    id="dra-layout"
+                    value={layout}
+                    onChange={setLayout}
+                    options={[
+                      { value: 'vertical', label: '纵向' },
+                      { value: 'horizontal', label: '横向' },
+                    ]}
+                    ariaLabel="排列方式"
+                  />
+                </SettingRow>
+                <SettingRow htmlFor="dra-show-turns" label="展示会话轮次" tip="在画布上显示已完成的轮次，可随时收起">
+                  <label className="dra-auto dra-setting-toggle" data-on={showTurns ? 'true' : 'false'}>
+                      <input
+                        id="dra-show-turns"
+                        type="checkbox"
+                        checked={showTurns}
+                        onChange={(event) => setShowTurns(event.target.checked)}
+                        aria-label="展示会话轮次"
+                      />
+                      <span className="dra-switch" />
+                      <span>{showTurns ? '已开启' : '已关闭'}</span>
+                  </label>
+                </SettingRow>
+              </div>
+            </div>
+          ) : null}
+
+          {section === 'models' ? (
+            <div className="dra-settings-group" data-settings-panel="models">
+              <div className="dra-settings-title">模型</div>
+              <div className="dra-settings-list">
+                <SettingRow htmlFor="dra-ra-model" label="Router 模型">
+                  <div className="dra-model-control">
+                    <Select
+                      id="dra-ra-model"
+                      value={ra}
+                      onChange={(next) => changeModel(setRa, setRaEffort, next)}
+                      groups={modelGroups(groups)}
+                      disabled={groups.length === 0}
+                      placeholder="选择模型"
+                      ariaLabel="Router 模型"
+                      menuMinWidth={260}
+                    />
+                    {effortOptionsFor(ra, modelCatalog).length > 0 ? (
+                      <Select
+                        className="dra-effort-select"
+                        id="dra-ra-effort"
+                        value={raEffort}
+                        onChange={setRaEffort}
+                        options={effortOptionsFor(ra, modelCatalog)}
+                        ariaLabel="Router 模型思考强度"
+                        placeholder="默认"
+                        menuMinWidth={180}
+                      />
+                    ) : null}
+                  </div>
+                </SettingRow>
+                <SettingRow htmlFor="dra-index-model" label="索引模型">
+                  <div className="dra-model-control">
+                    <Select
+                      id="dra-index-model"
+                      value={index}
+                      onChange={(next) => changeModel(setIndex, setIndexEffort, next)}
+                      groups={modelGroups(groups)}
+                      disabled={groups.length === 0}
+                      placeholder="选择模型"
+                      ariaLabel="索引模型"
+                      menuMinWidth={260}
+                    />
+                    {effortOptionsFor(index, modelCatalog).length > 0 ? (
+                      <Select
+                        className="dra-effort-select"
+                        id="dra-index-effort"
+                        value={indexEffort}
+                        onChange={setIndexEffort}
+                        options={effortOptionsFor(index, modelCatalog)}
+                        ariaLabel="索引模型思考强度"
+                        placeholder="默认"
+                        menuMinWidth={180}
+                      />
+                    ) : null}
+                  </div>
+                </SettingRow>
+                <SettingRow htmlFor="dra-new-model" label="新会话模型">
+                  <div className="dra-model-control">
+                    <Select
+                      id="dra-new-model"
+                      value={fresh}
+                      onChange={(next) => changeModel(setFresh, setFreshEffort, next)}
+                      groups={modelGroups(groups)}
+                      disabled={groups.length === 0}
+                      placeholder="选择模型"
+                      ariaLabel="新会话模型"
+                      menuMinWidth={260}
+                    />
+                    {effortOptionsFor(fresh, modelCatalog).length > 0 ? (
+                      <Select
+                        className="dra-effort-select"
+                        id="dra-new-effort"
+                        value={freshEffort}
+                        onChange={setFreshEffort}
+                        options={effortOptionsFor(fresh, modelCatalog)}
+                        ariaLabel="新会话模型思考强度"
+                        placeholder="默认"
+                        menuMinWidth={180}
+                      />
+                    ) : null}
+                  </div>
+                </SettingRow>
+              </div>
+              {groups.length === 0 ? (
+                <div className="dra-error">模型目录不可用，暂时无法切换模型。</div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {section === 'behavior' ? (
+            <div className="dra-settings-group" data-settings-panel="behavior">
+              <div className="dra-settings-title">行为</div>
+              <div className="dra-settings-list">
+                <SettingRow htmlFor="dra-auto-ask" label="自动执行追问" tip="自动执行时如何处理追问">
+                  <Select
+                    id="dra-auto-ask"
+                    value={autoAsk}
+                    onChange={setAutoAsk}
+                    options={[
+                      { value: 'keep', label: '保留追问' },
+                      { value: 'suggest', label: '采用首个建议' },
+                      { value: 'decide', label: '交给 RA 判断' },
+                    ]}
+                    ariaLabel="自动执行追问"
+                    menuMinWidth={220}
+                  />
+                </SettingRow>
+                <SettingRow htmlFor="dra-tracking-days" label="跟踪范围" tip="超出范围的旧会话不纳入索引">
+                  <Select
+                    id="dra-tracking-days"
+                    value={trackingDays}
+                    onChange={setTrackingDays}
+                    options={[
+                      { value: '3', label: '3 天' },
+                      { value: '7', label: '7 天' },
+                      { value: '14', label: '14 天' },
+                      { value: '30', label: '30 天' },
+                      { value: '90', label: '90 天' },
+                    ]}
+                    ariaLabel="跟踪范围"
+                  />
+                </SettingRow>
+              </div>
+            </div>
+          ) : null}
+
+          {section === 'prompt' ? (
+            <div className="dra-settings-group" data-settings-panel="prompt">
+              <div className="dra-settings-title dra-settings-title-row">
+                <span>Router 提示词</span>
+                <Tip asChild label="恢复默认">
+                  <button
+                    className="dra-icon-btn dra-settings-reset"
+                    type="button"
+                    aria-label="恢复默认提示词"
+                    disabled={!routerPrompt.trim()}
+                    onClick={() => setRouterPrompt('')}
+                  >
+                    <ResetIcon width={14} height={14} />
+                  </button>
+                </Tip>
+              </div>
+              <textarea
+                id="dra-router-prompt"
+                className="dra-prompt-input"
+                value={routerPrompt}
+                onChange={(event) => setRouterPrompt(event.target.value)}
+                placeholder="留空使用内置提示词"
+                aria-label="Router 自定义提示词"
+                maxLength={8000}
+                spellCheck={false}
+              />
+            </div>
+          ) : null}
+
+          {section === 'sessions' ? (
+            <div className="dra-settings-group dra-workspace-sessions" data-settings-panel="sessions">
+              <div className="dra-settings-title dra-settings-title-row">
+                <span>会话索引</span>
+                <Tip asChild label="取消勾选不会删除会话">
+                  <span className="dra-setting-info" role="img" aria-label="取消勾选不会删除会话">
+                    <InfoIcon width={12} height={12} />
+                  </span>
+                </Tip>
+              </div>
+              {sessionsError ? <div className="dra-error">{sessionsError}</div> : null}
+              {sessionsBusy && sessionGroups === null ? (
+                <div className="dra-settings-empty">正在读取…</div>
+              ) : null}
+              {!sessionsBusy && sessionGroups && sessionGroups.length === 0 ? (
+                <div className="dra-settings-empty">暂无会话</div>
+              ) : null}
+              {!sessionsBusy && sessionGroups === null && sessionsError ? (
+                <button className="dra-btn dra-btn-sm" type="button" onClick={() => showSection('sessions')}>重试</button>
+              ) : null}
+              {sessionGroups && sessionGroups.length > 0 ? (
+                <div className="dra-workspace-filter">
+                  <span className="dra-workspace-filter-label">工作区</span>
+                  <Select
+                    id="dra-workspace-filter"
+                    value={workspaceFilter}
+                    onChange={setWorkspaceFilter}
+                    options={workspaceOptions}
+                    disabled={sessionsBusy}
+                    ariaLabel="工作区"
+                    menuMinWidth={220}
+                  />
+                  {filterActive ? (
+                    <span className="dra-workspace-filter-count">
+                      显示 {visibleTotalCount} / {totalCount}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+              {sessionGroups && sessionGroups.length > 0 ? (
+                <div className="dra-workspace-groups">
+                  {visibleGroups.map((group) => {
+                    const items = group.sessions ?? [];
+                    const checkedCount = items.filter((item) => ticks[item.sessionId]).length;
+                    return (
+                      <section className="dra-workspace" data-workspace={group.project} key={group.project}>
+                        <div className="dra-workspace-head">
+                          <Tip asChild label={group.project}>
+                            <span className="dra-workspace-name">{group.name}</span>
+                          </Tip>
+                          <span className="dra-workspace-count">已索引 {checkedCount} / {items.length}</span>
+                        </div>
+                        <div className="dra-workspace-rows">
+                          {items.map((item) => {
+                            const checked = !!ticks[item.sessionId];
+                            return (
+                              <label
+                                className="dra-list-row dra-check-row"
+                                data-checked={checked ? 'true' : 'false'}
+                                key={item.sessionId}
+                              >
+                                <input
+                                  type="checkbox"
+                                  className="dra-check"
+                                  checked={checked}
+                                  disabled={sessionsBusy}
+                                  onChange={(event) => toggleSession(item.sessionId, event.target.checked)}
+                                  aria-label={`索引 ${item.title}`}
+                                />
+                                <div className="dra-grow">
+                                  <div className="dra-list-title">{item.title}</div>
+                                  <div className="dra-list-sub">
+                                    {checked
+                                      ? '已索引'
+                                      : item.reason === 'stopped'
+                                        ? '已取消'
+                                        : '超出范围'}
+                                    {' · '}{item.lastActiveLabel}
+                                  </div>
+                                </div>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </section>
+                    );
+                  })}
+                </div>
+              ) : null}
+              {sessionGroups && sessionGroups.length > 0 && visibleGroups.length === 0 ? (
+                <div className="dra-settings-empty">无匹配会话</div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      </div>
+      <div className="dra-modal-foot">
+        {section === 'sessions' ? (
+          <>
+            <button
+              className="dra-btn dra-btn-ghost dra-btn-sm"
+              type="button"
+              disabled={sessionsBusy || visibleTotalCount === 0}
+              onClick={toggleAll}
+            >
+              {allChecked ? '取消全选' : '全选'}
+            </button>
+            <span className="dra-modal-count">
+              已选 {visibleSelectedCount} / {visibleTotalCount}
+            </span>
+            <span className="dra-spacer" />
+            <button className="dra-btn" type="button" onClick={onClose} disabled={sessionsBusy}>
+              关闭
+            </button>
+            <Tip label={changedCount ? `应用 ${changedCount} 处更改` : '没有改动'}>
+              <button
+                className="dra-btn dra-btn-primary"
+                type="button"
+                disabled={changedCount === 0 || sessionsBusy}
+                onClick={applySessions}
+              >
+                {sessionsBusy ? (sessionGroups === null ? '读取中…' : '应用中…') : '应用'}
+              </button>
+            </Tip>
+          </>
+        ) : (
+          <>
+            <span className="dra-spacer" />
+            <button className="dra-btn" type="button" onClick={onClose} disabled={busy}>取消</button>
+            <button className="dra-btn dra-btn-primary" type="button" disabled={busy} onClick={save}>
+              {busy ? '保存中…' : '保存'}
+            </button>
+          </>
+        )}
+      </div>
+    </Mask>
+  );
+}
+export function HistoryModal({ ra, history, onOpenRA, onClose }) {
+  const rows = history ?? [];
+  return (
+    <Mask onClose={onClose} label="派发记录">
+      <Head title="派发记录" onClose={onClose} />
+      <div className="dra-modal-body">
+        <div className="dra-detail-row" style={{ marginTop: 0 }}>
+          <Tip label={ra?.sessionId ? '在 DSH 中打开 Router 会话' : '还没有 Router 会话'}>
+            <button
+              className="dra-btn dra-btn-sm"
+              type="button"
+              disabled={!ra?.sessionId}
+              onClick={() => onOpenRA?.(ra.sessionId)}
+            >
+              打开 RA 会话
+            </button>
+          </Tip>
+        </div>
+        {rows.length === 0 ? (
+          <div className="dra-settings-empty">暂无记录</div>
+        ) : (
+          <div className="dra-list" style={{ marginTop: 10 }}>
+            {rows.map((row) => (
+              <div className="dra-list-row" key={row.id}>
+                <div className="dra-grow">
+                  <div className="dra-list-title">{row.task}</div>
+                  <div className="dra-list-sub">
+                    {actionLabel(row.action)} · {row.targetTitle ?? row.targetSessionId ?? '新会话'} ·{' '}
+                    {resultLabel(row.result)} · {new Date(row.at).toLocaleString('zh-CN', { hour12: false })}
+                  </div>
+                  {row.reason ? <div className="dra-list-sub">{row.reason}</div> : null}
+                </div>
+                <div className="dra-list-badges">
+                  {row.attachments?.length ? (
+                    <Tip
+                      asChild
+                      label={row.attachments
+                        .map((item) => `${item.name} · ${formatBytes(item.bytes)}`)
+                        .join('\n')}
+                    >
+                      <span className="dra-badge dra-file-count" aria-label={`${row.attachments.length} 个附件`}>
+                        <FileIcon width={11} height={11} />
+                        {row.attachments.length}
+                      </span>
+                    </Tip>
+                  ) : null}
+                  {row.mode === 'auto' ? <span className="dra-badge" data-tone="warn">自动</span> : null}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </Mask>
+  );
+}
+export function CompressModal({ session, onConfirm, onClose }) {
+  const [busy, setBusy] = useState(false);
+  const percent = session.context?.percent;
+  const confirm = async () => {
+    setBusy(true);
+    try {
+      await onConfirm(session);
+      onClose?.();
+    } catch {
+      // Parent surfaces the error; keep the dialog open so the user can retry.
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Mask onClose={onClose} label="压缩上下文">
+      <Head title="压缩上下文" onClose={onClose} />
+      <div className="dra-modal-body">
+        <div className="dra-field">
+          <div className="dra-list-title">{session.title}</div>
+          <div className="dra-field-help" style={{ marginTop: 6 }}>
+            {tokens(session.context?.usedTokens)} / {tokens(session.context?.limitTokens)}
+            {percent === null || percent === undefined ? '' : ` · ${percent}%`}
+          </div>
+        </div>
+        {session.running ? <div className="dra-error">会话正在运行</div> : null}
+      </div>
+      <div className="dra-modal-foot">
+        <span className="dra-spacer" />
+        <button className="dra-btn" type="button" onClick={onClose}>取消</button>
+        <button className="dra-btn dra-btn-primary" type="button" disabled={busy || session.running} onClick={confirm}>
+          {busy ? '压缩中…' : '压缩'}
+        </button>
+      </div>
+    </Mask>
+  );
+}
+export function StopModal({ session, onConfirm, onClose }) {
+  const [busy, setBusy] = useState(false);
+  const confirm = async () => {
+    setBusy(true);
+    try {
+      await onConfirm(session);
+      onClose?.();
+    } catch {
+      // Parent surfaces the error.
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Mask onClose={onClose} label="停止跟踪">
+      <Head title="停止跟踪" onClose={onClose} />
+      <div className="dra-modal-body">
+        <div className="dra-list-title">{session.title}</div>
+        <div className="dra-field-help" style={{ marginTop: 8 }}>
+          会话保留；仅移出 Router。
+        </div>
+      </div>
+      <div className="dra-modal-foot">
+        <span className="dra-spacer" />
+        <button className="dra-btn" type="button" onClick={onClose}>取消</button>
+        <button className="dra-btn dra-btn-danger" type="button" disabled={busy} onClick={confirm}>
+          {busy ? '处理中…' : '停止跟踪'}
+        </button>
+      </div>
+    </Mask>
+  );
+}
+export function OnboardingOverlay({
+  onboarding,
+  currentTitle,
+  trackingDays = 7,
+  onStart,
+  onSkip,
+}) {
+  const [busy, setBusy] = useState(false);
+  if (!onboarding || onboarding.total === 0) return null;
+  const start = async () => {
+    setBusy(true);
+    try {
+      await onStart?.();
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (onboarding.status === 'awaiting') {
+    return (
+      <div className="dra-modal-mask" style={{ background: 'color-mix(in srgb, #000 26%, transparent)' }}>
+        <div className="dra-modal" style={{ width: 'min(420px, 100%)' }}>
+          <div className="dra-modal-head">
+            <span>建立会话索引</span>
+          </div>
+          <div className="dra-modal-body">
+            <div className="dra-field-help">
+              最近 {trackingDays} 天 · {onboarding.total} 个会话
+              {onboarding.done > 0 ? ` · 已就绪 ${onboarding.done}` : ''}
+            </div>
+            <div className="dra-field-help" style={{ marginTop: 6 }}>
+              先路由也可以，但只能按标题判断。
+            </div>
+          </div>
+          <div className="dra-modal-foot">
+            <button className="dra-btn" type="button" disabled={busy} onClick={() => onSkip?.()}>
+              稍后
+            </button>
+            <span className="dra-spacer" />
+            <button className="dra-btn dra-btn-primary" type="button" disabled={busy} onClick={start}>
+              {busy ? '启动中…' : '开始索引'}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  if (onboarding.status !== 'running') return null;
+  const percent = onboarding.total ? Math.round((onboarding.done / onboarding.total) * 100) : 0;
+  return (
+    <div className="dra-modal-mask" style={{ background: 'color-mix(in srgb, #000 26%, transparent)' }}>
+      <div className="dra-modal" style={{ width: 'min(400px, 100%)' }}>
+        <div className="dra-modal-head">
+          <span>正在建立索引</span>
+          <span className="dra-spacer" />
+          <span className="dra-spin" />
+        </div>
+        <div className="dra-modal-body">
+          <div className="dra-progress">
+            <i style={{ width: `${percent}%` }} />
+          </div>
+          <div className="dra-detail-row">
+            <span className="dra-detail-meta">
+              {onboarding.done} / {onboarding.total}
+              {currentTitle ? ` · ${currentTitle}` : ''}
+            </span>
+            <span className="dra-spacer" />
+            {onboarding.failed?.length ? (
+              <span className="dra-field-help" style={{ color: 'var(--dra-error)' }}>
+                {onboarding.failed.length} 个失败
+              </span>
+            ) : null}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+export function IndexBanner({ onboarding, onStart }) {
+  if (!onboarding || onboarding.total === 0) return null;
+  const failed = onboarding.failed?.length ?? 0;
+  const skipped = onboarding.status === 'skipped';
+  const failedRun = onboarding.status === 'failed';
+  const partial = onboarding.status === 'complete' && failed > 0;
+  if (!skipped && !failedRun && !partial) return null;
+  return (
+    <div className="dra-index-banner" role="status">
+      <span>
+        {skipped
+          ? '索引未建立'
+          : failedRun
+            ? '索引中断'
+            : `${failed} 个索引失败`}
+      </span>
+      <button className="dra-btn dra-btn-sm" type="button" onClick={() => onStart?.(failedRun || partial ? 'retry' : 'start')}>
+        {skipped ? '开始索引' : '重试'}
+      </button>
+    </div>
+  );
+}
+export function Toast({ message }) {
+  if (!message) return null;
+  return (
+    <div className="dra-toast" role="status">
+      {message}
+    </div>
+  );
+}
+function modelValue(value) {
+  return value?.provider && value?.model ? `${value.provider}|${value.model}` : '';
+}
+
+function modelGroups(groups) {
+  return (groups ?? []).map((group) => ({
+    label: group.name ?? group.id,
+    options: (group.models ?? []).map((model) => ({
+      value: `${group.id}|${model.id}`,
+      label: model.name ?? model.id,
+    })),
+  }));
+}
+
+/** Model metadata (including reasoning efforts) keyed by `provider|model`. */
+function modelInfoMap(models) {
+  const map = new Map();
+  for (const group of models?.groups ?? []) {
+    for (const model of group.models ?? []) {
+      map.set(`${group.id}|${model.id}`, model);
+    }
+  }
+  return map;
+}
+
+function defaultEffortForModel(key, catalog) {
+  const info = catalog.get(key);
+  return typeof info?.reasoning?.defaultEffort === 'string' ? info.reasoning.defaultEffort : '';
+}
+
+function effortOptionsFor(key, catalog) {
+  const efforts = catalog.get(key)?.reasoning?.efforts;
+  if (!Array.isArray(efforts) || efforts.length === 0) return [];
+  return [
+    { value: '', label: '思考强度：默认' },
+    ...efforts
+      .map((effort, index) => ({
+        value: String(effort?.id ?? ''),
+        label: `思考强度：${String(effort?.name ?? effort?.id ?? `强度 ${index + 1}`)}`,
+      }))
+      .filter((option) => option.value !== ''),
+  ];
+}
+
+/** Select value for the deployment's default model, used when no override is saved. */
+function defaultModelValue(models) {
+  const fallback = models?.default;
+  const groups = models?.groups ?? [];
+  if (!fallback?.provider || !fallback?.model) return '';
+  const exact = groups.find((group) => group.id === fallback.provider);
+  if (exact && (exact.models ?? []).some((model) => model.id === fallback.model)) {
+    return `${exact.id}|${fallback.model}`;
+  }
+  const group = groups.find((item) => (item.models ?? []).some((model) => model.id === fallback.model));
+  return group ? `${group.id}|${fallback.model}` : '';
+}
+
+function parseModel(value) {
+  if (!value) return null;
+  const [provider, model] = value.split('|');
+  return provider && model ? { provider, model } : null;
+}
+
+function actionLabel(action) {
+  return { route: '继续', fork: '分叉', new: '新建', ask: '追问' }[action] ?? action;
+}
+
+function resultLabel(result) {
+  return {
+    sent: '已发送',
+    created: '已新建',
+    forked: '已分叉',
+    auto: '自动执行',
+    abandoned: '未执行',
+    revised: '重新判断',
+    failed: '失败',
+    asked: '已追问',
+  }[result] ?? result;
+}

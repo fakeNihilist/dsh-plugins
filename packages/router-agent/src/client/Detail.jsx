@@ -1,0 +1,127 @@
+import React, { useEffect, useState } from 'react';
+import { Tip } from './Tooltip.jsx';
+import { CloseIcon, CompressIcon, StopIcon } from './icons.jsx';
+
+function tokens(value) {
+  if (value === null || value === undefined) return '—';
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}m`;
+  if (value >= 1000) return `${Math.round(value / 1000)}k`;
+  return String(value);
+}
+
+function level(percent) {
+  if (percent === null || percent === undefined) return 'ok';
+  if (percent >= 85) return 'high';
+  if (percent >= 60) return 'warn';
+  return 'ok';
+}
+
+export function Detail({
+  session,
+  onOpen,
+  onCompress,
+  onStop,
+  onRename,
+  onClose,
+  canCompress = true,
+}) {
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState(session.title);
+  useEffect(() => {
+    setTitle(session.title);
+    setEditing(false);
+  }, [session.sessionId, session.title]);
+  const percent = session.context?.percent;
+  const commit = () => {
+    const clean = title.trim();
+    setEditing(false);
+    if (clean && clean !== session.title) onRename?.(session.sessionId, clean);
+  };
+  return (
+    <aside className="dra-detail" data-detail aria-label="会话详情">
+      <div className="dra-detail-head">
+        {editing ? (
+          <input
+            className="dra-input dra-grow"
+            value={title}
+            autoFocus
+            onChange={(event) => setTitle(event.target.value)}
+            onBlur={commit}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') commit();
+              if (event.key === 'Escape') {
+                setTitle(session.title);
+                setEditing(false);
+              }
+            }}
+            aria-label="会话名称"
+          />
+        ) : (
+          <Tip asChild label="双击重命名">
+            <div className="dra-detail-title" onDoubleClick={() => setEditing(true)}>
+              {session.title}
+            </div>
+          </Tip>
+        )}
+        <Tip asChild label="关闭">
+          <button className="dra-icon-btn" type="button" aria-label="关闭详情" onClick={onClose}>
+            <CloseIcon width={14} height={14} />
+          </button>
+        </Tip>
+      </div>
+      <div className="dra-detail-meta">
+        {session.running ? '运行中' : '空闲'} · {session.turns} 轮 · {session.lastActiveLabel}
+      </div>
+
+      <div className="dra-detail-row">
+        <button className="dra-btn dra-btn-primary dra-grow" type="button" onClick={() => onOpen?.(session.sessionId)}>
+          打开会话
+        </button>
+        {!editing ? (
+          <button className="dra-btn" type="button" onClick={() => setEditing(true)}>
+            重命名
+          </button>
+        ) : null}
+      </div>
+
+      <div className="dra-detail-section">
+        <div className="dra-detail-label">上下文</div>
+        <div className="dra-detail-row">
+          <div className="dra-grow">
+            <div className="dra-ctx-text">
+              {tokens(session.context?.usedTokens)} / {tokens(session.context?.limitTokens)}
+              {percent === null || percent === undefined ? ' · 未知' : ` · ${percent}%`}
+            </div>
+            <div className="dra-ctx-bar" style={{ width: '100%', marginTop: 6 }} data-level={level(percent)}>
+              <i style={{ width: `${Math.min(100, Math.max(0, percent ?? 0))}%` }} />
+            </div>
+          </div>
+          <Tip asChild label="压缩上下文">
+            <button
+              className="dra-btn dra-btn-sm"
+              type="button"
+              disabled={!canCompress || percent === null || percent === undefined}
+              onClick={() => onCompress?.(session)}
+            >
+              <CompressIcon width={12} height={12} />
+              压缩
+            </button>
+          </Tip>
+        </div>
+      </div>
+
+      <div className="dra-detail-section">
+        <Tip asChild label="停止跟踪；子会话移到顶层">
+          <button
+            className="dra-btn dra-btn-danger"
+            type="button"
+            onClick={() => onStop?.(session)}
+          >
+            <StopIcon width={13} height={13} />
+            不再跟踪
+          </button>
+        </Tip>
+      </div>
+    </aside>
+  );
+}
