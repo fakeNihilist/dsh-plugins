@@ -105,13 +105,13 @@ function httpsUpgrade(options) {
   });
 }
 
-async function startUpstream(t) {
+async function startUpstream(t, options = {}) {
   const state = {
     hits: [],
     exchangeHits: 0,
     upgradeHeaders: undefined,
   };
-  const server = http.createServer((request, response) => {
+  const handleRequest = (request, response) => {
     const chunks = [];
     request.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
     request.once("end", () => {
@@ -170,7 +170,18 @@ async function startUpstream(t) {
       });
       response.end("<html><body>upstream dsh</body></html>");
     });
-  });
+  };
+  let server;
+  if (options.tls === true) {
+    const directory = await temporaryDirectory(t, "mq-upstream-cert-");
+    const material = await ensureCertificate({
+      directory: join(directory, "tls"),
+      address: "127.0.0.1",
+    });
+    server = https.createServer({ cert: material.cert, key: material.key }, handleRequest);
+  } else {
+    server = http.createServer(handleRequest);
+  }
   const sockets = new Set();
   server.on("connection", (socket) => {
     sockets.add(socket);
@@ -183,7 +194,7 @@ async function startUpstream(t) {
     if (
       request.url !== "/api/remote.mux" ||
       request.headers.cookie !== "dsh_upstream=upstream-secret" ||
-      request.headers.origin !== `http://${request.headers.host}`
+      request.headers.origin !== `${options.tls === true ? "https" : "http"}://${request.headers.host}`
     ) {
       socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
       return;
@@ -205,12 +216,12 @@ async function startUpstream(t) {
       }),
   );
   const address = server.address();
-  const origin = `http://127.0.0.1:${String(address.port)}`;
+  const origin = `${options.tls === true ? "https" : "http"}://127.0.0.1:${String(address.port)}`;
   return { server, state, origin };
 }
 
 async function startGateway(t, options = {}) {
-  const upstream = await startUpstream(t);
+  const upstream = await startUpstream(t, { tls: options.upstreamTls === true });
   const directory = await temporaryDirectory(t, "mq-gateway-");
   const material = await ensureCertificate({
     directory: join(directory, "tls"),
@@ -268,6 +279,32 @@ async function pairPhone(origin, auth, overrides = {}) {
   const cookie = setCookie[0].split(";", 1)[0];
   assert.equal(cookie.startsWith(`${SESSION_COOKIE}=`), true);
   return { result, cookie, token: pairing.token };
+}
+
+function within(promise, milliseconds = 1500) {
+  return Promise.race([
+    promise,
+    new Promise((_resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("timed out waiting for gateway cleanup")), milliseconds);
+      timer.unref?.();
+    }),
+  ]);
+}
+
+function readSocketBytes(socket, count) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    let length = 0;
+    const onData = (chunk) => {
+      chunks.push(Buffer.from(chunk));
+      length += chunk.length;
+      if (length >= count) {
+        socket.off("data", onData);
+        resolve(Buffer.concat(chunks).subarray(0, count));
+      }
+    };
+    socket.on("data", onData);
+  });
 }
 
 test("auth creates a single-use pairing token and an opaque session cookie", () => {
@@ -332,9 +369,16 @@ test("pairing expiry, rate limiting, oldest-session eviction, and revocation", (
 
   const capped = createAuth({ maxSessions: 1 });
   const sessionOne = capped.pair(capped.createPairing().token, { ip: "a" }).sessionToken;
+  const ended = [];
+  const unsubscribe = capped.onSessionEnd((key) => ended.push(key));
+  const firstKey = capped.authenticate(sessionOne).key;
   const sessionTwo = capped.pair(capped.createPairing().token, { ip: "b" }).sessionToken;
+  assert.deepEqual(ended, [firstKey]);
   assert.equal(capped.authenticate(sessionOne), undefined);
-  assert.notEqual(capped.authenticate(sessionTwo), undefined);
+  const secondKey = capped.authenticate(sessionTwo)?.key;
+  assert.equal(typeof secondKey, "string");
+  assert.notEqual(secondKey, firstKey);
+  unsubscribe();
   capped.revokeAll();
   assert.equal(capped.sessionCount, 0);
   assert.equal(capped.pairingActive, false);
@@ -706,12 +750,94 @@ test("gateway proxies authenticated WebSocket upgrades and closes them on revoke
   assert.equal(upstream.state.upgradeHeaders.host, new URL(upstream.origin).host);
   assert.equal(upgraded.socket.destroyed, false);
 
-  const echoed = new Promise((resolve) => upgraded.socket.once("data", (chunk) => resolve(chunk)));
+  const echoed = readSocketBytes(upgraded.socket, 3);
   upgraded.socket.write(Buffer.from([1, 2, 3]));
-  assert.deepEqual([...new Uint8Array(await echoed)], [2, 3, 4]);
+  assert.deepEqual([...(await echoed)], [2, 3, 4]);
   const closed = new Promise((resolve) => upgraded.socket.once("close", resolve));
   await gateway.close();
   await closed;
+});
+
+test("gateway proxies an HTTPS upstream for both HTTP and WebSocket", async (t) => {
+  const harness = await startGateway(t, { upstreamTls: true });
+  const { gateway, auth, upstream, origin } = harness;
+  assert.equal(upstream.origin.startsWith("https://"), true);
+  const port = Number(new URL(origin).port);
+  const { cookie } = await pairPhone(origin, auth);
+  const home = await httpsRequest({ port, path: "/", headers: { Cookie: cookie } });
+  assert.equal(home.status, 200);
+  assert.match(home.body, /upstream dsh/u);
+  assert.equal(harness.exchangeCount(), 1);
+  const upgraded = await httpsUpgrade({
+    port,
+    path: "/api/remote.mux",
+    headers: {
+      Origin: origin,
+      Cookie: cookie,
+      "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+      "Sec-WebSocket-Version": "13",
+    },
+  });
+  assert.equal(upgraded.status, 101);
+  const echoed = readSocketBytes(upgraded.socket, 2);
+  upgraded.socket.write(Buffer.from([4, 5]));
+  assert.deepEqual([...(await echoed)], [5, 6]);
+  upgraded.socket.destroy();
+  await gateway.close();
+});
+
+test("evicting a session closes its active WebSocket and HTTP stream immediately", async (t) => {
+  const harness = await startGateway(t, { maxSessions: 1 });
+  const { gateway, auth, origin } = harness;
+  const port = Number(new URL(origin).port);
+  const first = await pairPhone(origin, auth);
+  const streamInfo = await new Promise((resolve, reject) => {
+    const request = https.request(
+      {
+        host: "127.0.0.1",
+        port,
+        path: "/stream",
+        headers: { Cookie: first.cookie },
+        rejectUnauthorized: false,
+        agent: false,
+      },
+      (response) => {
+        response.once("data", () => {
+          resolve({
+            status: response.statusCode,
+            closed: new Promise((closed) => response.once("close", () => closed(response.complete))),
+          });
+        });
+      },
+    );
+    request.once("error", reject);
+    request.end();
+  });
+  assert.equal(streamInfo.status, 200);
+  const upgraded = await httpsUpgrade({
+    port,
+    path: "/api/remote.mux",
+    headers: {
+      Origin: origin,
+      Cookie: first.cookie,
+      "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+      "Sec-WebSocket-Version": "13",
+    },
+  });
+  assert.equal(upgraded.status, 101);
+  const socketClosed = new Promise((resolve) => upgraded.socket.once("close", resolve));
+
+  const second = await pairPhone(origin, auth);
+  assert.notEqual(second.cookie, first.cookie);
+  await within(socketClosed);
+  assert.equal(await within(streamInfo.closed), false);
+  assert.equal(upgraded.socket.destroyed, true);
+  assert.equal(auth.sessionCount, 1);
+  const home = await httpsRequest({ port, path: "/", headers: { Cookie: second.cookie } });
+  assert.equal(home.status, 200);
+  const old = await httpsRequest({ port, path: "/", headers: { Cookie: first.cookie } });
+  assert.equal(old.status, 401);
+  await gateway.close();
 });
 
 test("gateway session expiry terminates an active WebSocket tunnel", async (t) => {
@@ -823,6 +949,13 @@ test("QuickManager issues a QR link, survives a busy port, and revokes sessions 
   const secondBody = await second.json();
   assert.equal(secondBody.pairUrl.startsWith(`https://127.0.0.1:${String(port)}/mobile-access/pair#token=`), true);
   assert.notEqual(secondBody.pairUrl, result.pairUrl);
+  assert.equal(manager.runtime.auth.pairingActive, true);
+  const cancelled = await manager.handleCancel(
+    new Request("http://localhost/api/mobile-quick.cancel", { method: "POST", body: "{}" }),
+  );
+  assert.equal(cancelled.status, 200);
+  assert.deepEqual(await cancelled.json(), { cancelled: true });
+  assert.equal(manager.runtime.auth.pairingActive, false);
   const badBody = await manager.handleOpen(
     new Request("http://localhost/api/mobile-quick.open", { method: "POST", body: "{bad" }),
   );
@@ -881,7 +1014,88 @@ test("QuickManager reports missing LAN and upstream auth failures as stable erro
   await noAuth.dispose();
 });
 
-test("Host apply registers the owner-only POST pairing route", () => {
+test("concurrent pairing requests serialize so the newest invocation owns the active token", async (t) => {
+  const upstream = await startUpstream(t);
+  const stateDirectory = await temporaryDirectory(t, "mq-manager-concurrent-");
+  let releaseProbe;
+  let probeCalls = 0;
+  const probeGate = new Promise((resolve) => {
+    releaseProbe = resolve;
+  });
+  const manager = new QuickManager(
+    {
+      webServer: { getOrigin: () => upstream.origin },
+      connection: { authenticatedUrl: () => `${upstream.origin}/?token=launch-test-token` },
+    },
+    {
+      networkInterfaces: () => ({}),
+      probeDefaultAddress: async () => {
+        probeCalls += 1;
+        if (probeCalls === 1) await probeGate;
+        return "127.0.0.1";
+      },
+      pickLanAddress: () => ({ name: "Test LAN", address: "127.0.0.1", cidr: "127.0.0.0/8" }),
+      stateDirectory,
+      ports: [0],
+    },
+  );
+  t.after(() => manager.dispose());
+  const first = manager.openPairing();
+  await Promise.resolve();
+  await Promise.resolve();
+  const second = manager.openPairing();
+  releaseProbe();
+  const [firstResult, secondResult] = await Promise.all([first, second]);
+  const tokenOf = (result) => new URLSearchParams(new URL(result.pairUrl).hash.slice(1)).get("token");
+  const firstToken = tokenOf(firstResult);
+  const secondToken = tokenOf(secondResult);
+  assert.notEqual(firstToken, secondToken);
+  assert.equal(manager.runtime.auth.pairingActive, true);
+  assert.throws(
+    () => manager.runtime.auth.pair(firstToken, { ip: "x" }),
+    (error) => error instanceof QuickHttpError && error.status === 401,
+  );
+  assert.equal(manager.runtime.auth.pairingActive, true);
+  assert.match(
+    manager.runtime.auth.pair(secondToken, { ip: "x" }).sessionToken,
+    /^[A-Za-z0-9_-]{43}$/u,
+  );
+  assert.equal(manager.runtime.auth.pairingActive, false);
+});
+
+test("changing only the interface subnet rebuilds the gateway and revokes old sessions", async (t) => {
+  const upstream = await startUpstream(t);
+  const stateDirectory = await temporaryDirectory(t, "mq-manager-cidr-");
+  let cidr = "127.0.0.0/8";
+  const manager = new QuickManager(
+    {
+      webServer: { getOrigin: () => upstream.origin },
+      connection: { authenticatedUrl: () => `${upstream.origin}/?token=launch-test-token` },
+    },
+    {
+      networkInterfaces: () => ({}),
+      probeDefaultAddress: async () => "127.0.0.1",
+      pickLanAddress: () => ({ name: "Test LAN", address: "127.0.0.1", cidr }),
+      stateDirectory,
+      ports: [0],
+    },
+  );
+  t.after(() => manager.dispose());
+  const first = await manager.openPairing();
+  const firstRuntime = manager.runtime;
+  const firstToken = new URLSearchParams(new URL(first.pairUrl).hash.slice(1)).get("token");
+  const firstSession = firstRuntime.auth.pair(firstToken, { ip: "x" }).sessionToken;
+  cidr = "127.0.0.1/32";
+  const second = await manager.openPairing();
+  assert.notEqual(manager.runtime, firstRuntime);
+  assert.equal(manager.runtime.cidr, "127.0.0.1/32");
+  assert.equal(firstRuntime.gateway.server, undefined);
+  assert.equal(firstRuntime.auth.authenticate(firstSession), undefined);
+  assert.notEqual(manager.runtime.gateway.origin(), undefined);
+  assert.equal(second.pairUrl.startsWith(manager.runtime.gateway.origin()), true);
+});
+
+test("Host apply registers owner-only open and cancel routes", () => {
   const effects = [];
   const disposers = [];
   const routes = [];
@@ -902,11 +1116,15 @@ test("Host apply registers the owner-only POST pairing route", () => {
     },
   };
   apply(ctx);
-  assert.equal(effects.length, 2);
-  const route = routes[0];
-  assert.equal(route.path, "/api/mobile-quick.open");
-  assert.deepEqual(route.methods, ["POST"]);
-  assert.equal(route.requestBody, "buffered");
-  assert.equal(typeof route.fetch, "function");
+  assert.equal(effects.length, 3);
+  assert.deepEqual(routes.map((route) => route.path), [
+    "/api/mobile-quick.open",
+    "/api/mobile-quick.cancel",
+  ]);
+  for (const route of routes) {
+    assert.deepEqual(route.methods, ["POST"]);
+    assert.equal(route.requestBody, "buffered");
+    assert.equal(typeof route.fetch, "function");
+  }
   for (const dispose of disposers) void dispose();
 });

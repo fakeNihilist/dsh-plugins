@@ -47,6 +47,25 @@ function stripIpv6Brackets(hostname) {
   return hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
 }
 
+function upstreamPort(origin) {
+  return Number(origin.port) || (origin.protocol === "https:" ? 443 : 80);
+}
+
+function upstreamTransport(origin) {
+  return origin.protocol === "https:" ? https : http;
+}
+
+function upstreamRequestOptions(origin, extra) {
+  return {
+    protocol: origin.protocol,
+    hostname: stripIpv6Brackets(origin.hostname),
+    port: upstreamPort(origin),
+    agent: false,
+    ...(origin.protocol === "https:" ? { rejectUnauthorized: false } : {}),
+    ...extra,
+  };
+}
+
 function responseBaseHeaders() {
   return {
     "Cache-Control": "no-store",
@@ -239,6 +258,15 @@ export class QuickGateway {
     this.closing = false;
     this.sockets = new Set();
     this.tunnels = new Set();
+    this.activeRequests = new Set();
+    this.removeSessionListener = this.auth.onSessionEnd((key) => {
+      for (const tunnel of [...this.tunnels]) {
+        if (tunnel.sessionKey === key) tunnel.close();
+      }
+      for (const active of [...this.activeRequests]) {
+        if (active.sessionKey === key) active.abort();
+      }
+    });
   }
 
   origin() {
@@ -338,7 +366,10 @@ export class QuickGateway {
           });
     this.auth.revokeAll();
     for (const tunnel of [...this.tunnels]) tunnel.close();
+    for (const active of [...this.activeRequests]) active.abort();
     for (const socket of [...this.sockets]) socket.destroy();
+    this.removeSessionListener?.();
+    this.removeSessionListener = undefined;
     server?.closeAllConnections?.();
     await closed;
   }
@@ -409,7 +440,7 @@ export class QuickGateway {
     }
 
     this.assertBrowserOrigin(req, method);
-    await this.proxyHttp(req, res, session.expiresAt);
+    await this.proxyHttp(req, res, session);
   }
 
   sendStatic(req, res, contentType, body, extraHeaders) {
@@ -447,7 +478,7 @@ export class QuickGateway {
     );
   }
 
-  async proxyHttp(req, res, sessionExpiresAt) {
+  async proxyHttp(req, res, session) {
     let upstreamCookie;
     try {
       upstreamCookie = await this.upstreamAuth.cookieHeader();
@@ -458,10 +489,15 @@ export class QuickGateway {
     await new Promise((resolve, reject) => {
       let settled = false;
       let expiryTimer;
+      let activeRequest;
       const clearExpiry = () => {
         if (expiryTimer !== undefined) {
           clearTimeout(expiryTimer);
           expiryTimer = undefined;
+        }
+        if (activeRequest !== undefined) {
+          this.activeRequests.delete(activeRequest);
+          activeRequest = undefined;
         }
       };
       const fail = (error) => {
@@ -473,16 +509,12 @@ export class QuickGateway {
           res.destroy();
         }
       };
-      const upstreamRequest = http.request(
-        {
-          protocol: "http:",
-          hostname: stripIpv6Brackets(this.upstreamOrigin.hostname),
-          port: Number(this.upstreamOrigin.port) || 80,
+      const upstreamRequest = upstreamTransport(this.upstreamOrigin).request(
+        upstreamRequestOptions(this.upstreamOrigin, {
           method: req.method,
           path: req.url,
           headers,
-          agent: false,
-        },
+        }),
         (upstreamResponse) => {
           const responseHeaders = sanitizeResponseHeaders(
             upstreamResponse.headers,
@@ -503,8 +535,16 @@ export class QuickGateway {
       expiryTimer = setTimeout(() => {
         upstreamRequest.destroy(new QuickHttpError(401, "session_expired"));
         if (!res.writableEnded) res.destroy();
-      }, Math.max(0, sessionExpiresAt - Date.now()));
+      }, Math.max(0, session.expiresAt - Date.now()));
       expiryTimer.unref?.();
+      activeRequest = {
+        sessionKey: session.key,
+        abort: () => {
+          upstreamRequest.destroy(new QuickHttpError(401, "session_revoked"));
+          if (!res.writableEnded) res.destroy();
+        },
+      };
+      this.activeRequests.add(activeRequest);
       upstreamRequest.once("error", fail);
       upstreamRequest.setTimeout(120000, () => {
         upstreamRequest.destroy(new QuickHttpError(504, "upstream_timeout"));
@@ -547,15 +587,11 @@ export class QuickGateway {
       headers.connection = "Upgrade";
       headers.upgrade = req.headers.upgrade;
 
-      const upstreamRequest = http.request({
-        protocol: "http:",
-        hostname: stripIpv6Brackets(this.upstreamOrigin.hostname),
-        port: Number(this.upstreamOrigin.port) || 80,
+      const upstreamRequest = upstreamTransport(this.upstreamOrigin).request(upstreamRequestOptions(this.upstreamOrigin, {
         method: "GET",
         path: req.url,
         headers,
-        agent: false,
-      });
+      }));
       let answered = false;
       upstreamRequest.once("error", () => {
         if (answered) return;
@@ -586,7 +622,7 @@ export class QuickGateway {
         socket.write(rawUpgradeHead(upstreamResponse));
         if (upstreamHead.length > 0) socket.write(upstreamHead);
         if (head.length > 0) upstreamSocket.write(head);
-        this.trackTunnel(socket, upstreamSocket, session.expiresAt);
+        this.trackTunnel(socket, upstreamSocket, session);
       });
       upstreamRequest.end();
     } catch (error) {
@@ -596,8 +632,15 @@ export class QuickGateway {
     }
   }
 
-  trackTunnel(client, upstream, sessionExpiresAt) {
-    const record = { client, upstream, timer: undefined, closed: false, close: undefined };
+  trackTunnel(client, upstream, session) {
+    const record = {
+      client,
+      upstream,
+      sessionKey: session.key,
+      timer: undefined,
+      closed: false,
+      close: undefined,
+    };
     record.close = () => {
       if (record.closed) return;
       record.closed = true;
@@ -610,7 +653,7 @@ export class QuickGateway {
       socket.once("close", record.close);
       socket.once("error", record.close);
     }
-    const remaining = sessionExpiresAt - Date.now();
+    const remaining = session.expiresAt - Date.now();
     record.timer = setTimeout(record.close, Math.max(0, remaining));
     record.timer.unref?.();
     this.tunnels.add(record);

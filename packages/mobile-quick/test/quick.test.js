@@ -99,6 +99,7 @@ function createRig(handlers, options = {}) {
     clearInterval: clock.clearInterval,
     requestTimeoutMs: options.requestTimeoutMs ?? 2000,
     writeClipboard: options.writeClipboard ?? (async () => {}),
+    cancelPairing: options.cancelPairing ?? (async () => {}),
   });
   return { controller, calls, clock };
 }
@@ -111,7 +112,10 @@ test("bundle registers the plugin client and has no dsh-mobile API dependency", 
   const source = readFileSync(new URL("../client.js", import.meta.url), "utf8");
   assert.equal(source.includes("/api/mobile-access"), false);
   assert.equal(source.includes("dsh-mobile"), false);
-  assert.deepEqual(I.API, { open: "/api/mobile-quick.open" });
+  assert.deepEqual(I.API, {
+    open: "/api/mobile-quick.open",
+    cancel: "/api/mobile-quick.cancel",
+  });
 });
 
 test("one click asks the plugin Host to generate link, QR, and expiry together", async () => {
@@ -327,6 +331,38 @@ test("closing the ready modal clears the secret and stops the timer", async () =
   assert.equal(closed.expiresAt, 0);
   assert.deepEqual(clock.counts(), { timeouts: 0, intervals: 0 });
   controller.dispose();
+});
+
+test("closing an open modal asks Host to revoke the unexchanged pairing token once", async () => {
+  let cancelled = 0;
+  const { controller } = createRig(readyHandlers(), {
+    cancelPairing: async () => {
+      cancelled += 1;
+    },
+  });
+  await controller.trigger();
+  controller.close();
+  controller.close();
+  await Promise.resolve();
+  assert.equal(cancelled, 1);
+  controller.dispose();
+
+  let inFlightCancelled = 0;
+  const pending = createRig([
+    (_path, init) =>
+      new Promise((_resolve, reject) => {
+        init.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+      }),
+  ], {
+    cancelPairing: async () => {
+      inFlightCancelled += 1;
+    },
+  });
+  pending.controller.trigger();
+  pending.controller.close();
+  await Promise.resolve();
+  assert.equal(inFlightCancelled, 1);
+  pending.controller.dispose();
 });
 
 test("copying after the deadline but before the next timer tick expires immediately", async () => {

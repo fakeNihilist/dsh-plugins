@@ -29,6 +29,7 @@ window.__ModuleLoader__.load({
     /** Owner-only Fetch route registered by this plugin's Host half. */
     const API = Object.freeze({
       open: "/api/mobile-quick.open",
+      cancel: "/api/mobile-quick.cancel",
     });
 
     const REQUEST_TIMEOUT_MS = 15000;
@@ -292,6 +293,7 @@ window.__ModuleLoader__.load({
         clearTimeout: options.clearTimeout ?? ((id) => globalThis.clearTimeout(id)),
         setInterval: options.setInterval ?? ((callback, delay) => globalThis.setInterval(callback, delay)),
         clearInterval: options.clearInterval ?? ((id) => globalThis.clearInterval(id)),
+        cancelPairing: options.cancelPairing ?? (async () => {}),
         writeClipboard:
           options.writeClipboard ??
           (async (text) => {
@@ -447,11 +449,19 @@ window.__ModuleLoader__.load({
 
       function close() {
         if (disposed) return;
+        const wasOpen = state.open;
         generation += 1;
         abortPending();
         stopExpiryTimer();
         stopCopyTimer();
         if (state !== CLOSED_STATE) publish(CLOSED_STATE);
+        if (wasOpen) {
+          try {
+            Promise.resolve(runtime.cancelPairing()).catch(() => {});
+          } catch {
+            // Cancellation is best-effort; server-side TTL still expires the code.
+          }
+        }
       }
 
       function copyLink() {
@@ -965,6 +975,17 @@ window.__ModuleLoader__.load({
 
       const controller = createController({
         fetch: (input, init) => window.fetch(input, init),
+        cancelPairing: async () => {
+          await window.fetch(API.cancel, {
+            method: "POST",
+            headers: {
+              accept: "application/json",
+              "content-type": "application/json",
+            },
+            credentials: "same-origin",
+            body: "{}",
+          });
+        },
         writeClipboard: async (text) => {
           if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
             throw new Error("clipboard_unavailable");

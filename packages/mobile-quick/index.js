@@ -65,7 +65,24 @@ export class QuickManager {
     };
     this.runtime = undefined;
     this.starting = undefined;
+    this.openQueue = Promise.resolve();
     this.disposed = false;
+  }
+
+  enqueue(task) {
+    const previous = this.openQueue;
+    let release;
+    this.openQueue = new Promise((resolve) => {
+      release = resolve;
+    });
+    return (async () => {
+      await previous.catch(() => {});
+      try {
+        return await task();
+      } finally {
+        release();
+      }
+    })();
   }
 
   upstreamOrigin() {
@@ -105,7 +122,9 @@ export class QuickManager {
     const selected = await this.selectAddress();
     if (
       this.runtime !== undefined &&
+      this.runtime.name === selected.name &&
       this.runtime.address === selected.address &&
+      this.runtime.cidr === selected.cidr &&
       this.runtime.gateway.server !== undefined
     ) {
       return this.runtime;
@@ -166,6 +185,7 @@ export class QuickManager {
         await gateway.start();
         await gateway.warmUpstream();
         return {
+          name: selected.name,
           address: selected.address,
           cidr: selected.cidr,
           gateway,
@@ -183,22 +203,32 @@ export class QuickManager {
   }
 
   async openPairing() {
-    if (this.disposed) throw new QuickHttpError(503, "unavailable");
-    const runtime = await this.ensureRuntime();
-    const pairing = runtime.auth.createPairing();
-    const pairUrl = `${runtime.gateway.origin()}/mobile-access/pair#token=${pairing.token}`;
-    let qrSvg;
-    try {
-      qrSvg = await this.deps.qrToString(pairUrl, {
-        type: "svg",
-        margin: 1,
-        errorCorrectionLevel: "M",
-      });
-    } catch {
-      runtime.auth.clearPairing();
-      throw new QuickHttpError(500, "qr_failed");
-    }
-    return { pairUrl, qrSvg, expiresAt: pairing.expiresAt };
+    return this.enqueue(async () => {
+      if (this.disposed) throw new QuickHttpError(503, "unavailable");
+      const runtime = await this.ensureRuntime();
+      if (this.disposed) throw new QuickHttpError(503, "unavailable");
+      const pairing = runtime.auth.createPairing();
+      const pairUrl = `${runtime.gateway.origin()}/mobile-access/pair#token=${pairing.token}`;
+      let qrSvg;
+      try {
+        qrSvg = await this.deps.qrToString(pairUrl, {
+          type: "svg",
+          margin: 1,
+          errorCorrectionLevel: "M",
+        });
+      } catch {
+        runtime.auth.clearPairing();
+        throw new QuickHttpError(500, "qr_failed");
+      }
+      return { pairUrl, qrSvg, expiresAt: pairing.expiresAt };
+    });
+  }
+
+  async cancelPairing() {
+    return this.enqueue(async () => {
+      this.runtime?.auth.clearPairing();
+      return true;
+    });
   }
 
   async handleOpen(request) {
@@ -217,6 +247,18 @@ export class QuickManager {
       }
       const result = await this.openPairing();
       return Response.json(result, { status: 201, headers: NO_STORE });
+    } catch (error) {
+      const mapped =
+        error instanceof QuickHttpError ? error : new QuickHttpError(500, "internal_error");
+      return Response.json({ error: mapped.code }, { status: mapped.status, headers: NO_STORE });
+    }
+  }
+
+  async handleCancel(request) {
+    try {
+      await request.text();
+      await this.cancelPairing();
+      return Response.json({ cancelled: true }, { status: 200, headers: NO_STORE });
     } catch (error) {
       const mapped =
         error instanceof QuickHttpError ? error : new QuickHttpError(500, "internal_error");
@@ -250,5 +292,15 @@ export function apply(ctx) {
         fetch: (request) => manager.handleOpen(request),
       }),
     "mobile-quick: pairing route",
+  );
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
+        path: "/api/mobile-quick.cancel",
+        methods: ["POST"],
+        requestBody: "buffered",
+        fetch: (request) => manager.handleCancel(request),
+      }),
+    "mobile-quick: cancel route",
   );
 }

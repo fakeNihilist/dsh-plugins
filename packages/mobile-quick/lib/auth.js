@@ -78,13 +78,32 @@ export function createAuth(options = {}) {
   let pairing = null;
   const sessions = new Map();
   const failures = new Map();
+  const sessionEndListeners = new Set();
+
+  function notifySessionEnd(keys) {
+    if (keys.length === 0) return;
+    for (const listener of [...sessionEndListeners]) {
+      for (const key of keys) {
+        try {
+          listener(key);
+        } catch {
+          // A connection cleanup listener must not break pairing state.
+        }
+      }
+    }
+  }
 
   function prune() {
     const current = now();
     if (pairing !== null && pairing.expiresAt <= current) pairing = null;
+    const expired = [];
     for (const [key, session] of sessions) {
-      if (session.expiresAt <= current) sessions.delete(key);
+      if (session.expiresAt <= current) {
+        sessions.delete(key);
+        expired.push(key);
+      }
     }
+    notifySessionEnd(expired);
     for (const [key, failure] of failures) {
       if (failure.expiresAt <= current) failures.delete(key);
     }
@@ -139,16 +158,19 @@ export function createAuth(options = {}) {
     }
 
     pairing = null;
+    const evicted = [];
     while (sessions.size >= maxSessions) {
       const oldest = sessions.keys().next().value;
       if (oldest === undefined) break;
       sessions.delete(oldest);
+      evicted.push(oldest);
     }
     const sessionToken = newToken();
     const createdAt = now();
     const expiresAt = createdAt + sessionTtlMs;
     sessions.set(digest(sessionToken), { createdAt, expiresAt });
-    return { sessionToken, expiresAt };
+    notifySessionEnd(evicted);
+    return { sessionToken, expiresAt, evicted };
   }
 
   function authenticate(token) {
@@ -161,13 +183,21 @@ export function createAuth(options = {}) {
       sessions.delete(key);
       return undefined;
     }
-    return { createdAt: session.createdAt, expiresAt: session.expiresAt };
+    return { key, createdAt: session.createdAt, expiresAt: session.expiresAt };
   }
 
   function revokeAll() {
     pairing = null;
+    const keys = [...sessions.keys()];
     sessions.clear();
     failures.clear();
+    notifySessionEnd(keys);
+  }
+
+  function onSessionEnd(listener) {
+    if (typeof listener !== "function") return () => {};
+    sessionEndListeners.add(listener);
+    return () => sessionEndListeners.delete(listener);
   }
 
   return {
@@ -176,6 +206,7 @@ export function createAuth(options = {}) {
     pair,
     authenticate,
     revokeAll,
+    onSessionEnd,
     prune,
     get pairingActive() {
       prune();

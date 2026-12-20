@@ -11,7 +11,7 @@ DeepSeek Harness（DSH）的独立局域网一键手机访问插件：点击侧�
 - **一次性配对**：令牌只放在链接的 `#token=…` 片段中，不发送到服务器、不进入日志；手机兑换一次后立即失效。
 - **独立手机会话**：配对成功写入 `__Host-dsh_quick_session` Cookie（`HttpOnly; Secure; SameSite=Strict; Path=/`），不把 DSH 桌面凭据交给手机。
 - **HTTP 与 WebSocket 代理**：已配对手机的 DSH 页面、API 和 `/api/remote.mux` 实时连接都转发到 DSH 回环监听。
-- **自动清理**：关闭、过期、重新生成或卸载插件都会清除界面中的旧链接和二维码；网关卸载时关闭所有手机会话与隧道。
+- **自动清理**：关闭、过期、重新生成或卸载插件都会清除界面中的旧链接和二维码；关闭面板还会调用取消路由撤销尚未兑换的一次性令牌，网关卸载时关闭所有手机会话与隧道。
 - **局域网自动选卡**：优先默认路由所在的实体 Wi-Fi／以太网私有 IPv4 网卡，跳过 WSL、Hyper-V、Docker、Tailscale 等常见虚拟网卡。
 
 ## 不包含什么
@@ -42,7 +42,7 @@ DeepSeek Harness（DSH）的独立局域网一键手机访问插件：点击侧�
 4. 配对页读取链接片段中的一次性令牌，立即从地址栏清除，然后向网关兑换会话 Cookie 并跳转到 `/`。
 5. 之后手机可以正常使用 DSH Web 界面。关掉配对页不会立即撤销会话；会话固定有效 12 小时，DSH 重启或插件卸载会提前失效。
 
-点击「重新生成」会立即生成新的一次性令牌，并让上一个未使用的链接／二维码失效。配对码在 2 分钟后过期；界面会移除旧链接和二维码。
+点击「重新生成」会立即生成新的一次性令牌，并让上一个未使用的链接／二维码失效。直接关闭结果面板（关闭按钮、遮罩或 `Esc`）会请求 Host 取消尚未兑换的令牌；已经成功配对的手机不受影响。配对码在 2 分钟后过期；界面会移除旧链接和二维码。
 
 ## 网络与端口
 
@@ -63,6 +63,10 @@ Host 半边通过 `connection.fetch.register` 注册仅 owner 可用的精确 Fe
 POST /api/mobile-quick.open
 body: {}
 201: { pairUrl, qrSvg, expiresAt }
+
+POST /api/mobile-quick.cancel
+body: {}
+200: { cancelled: true }
 ```
 
 桌面浏览器只能在已登录的 owner 页面调用它。路由按需启动网关并返回配对结果；普通 HTTP / 手机网关无法直接调用这个内部 Fetch 路由。
@@ -71,14 +75,14 @@ body: {}
 
 - 配对令牌为 32 字节随机值的 base64url（43 个字符），服务端只保存其 SHA-256 摘要；默认 2 分钟过期、只能成功兑换一次，新令牌会覆盖旧令牌。
 - 每个来源 IP 每分钟最多 10 次失败配对尝试，超过返回 `429 rate_limited`。
-- 成功配对后生成独立的 32 字节随机会话令牌；服务端同样只保存摘要。最多保留 32 个会话，超过时淘汰最早创建的会话；会话固定 12 小时过期。
+- 成功配对后生成独立的 32 字节随机会话令牌；服务端同样只保存摘要。最多保留 32 个会话，超过时淘汰最早创建的会话并立即关闭其活动流与 WebSocket；会话固定 12 小时过期。
 - 会话 Cookie 名为 `__Host-dsh_quick_session`。网关每次请求校验 Cookie、`Host`、`Origin`、`Sec-Fetch-Site` 与来源网段。
 - 所有配对令牌、会话、上游 Cookie 都在内存中；卸载或重启即清空。`<DSH_HOME>/mobile-quick/tls/` 只持久化当前 IP 的 HTTPS 证书和私钥（私钥在支持 POSIX 权限的平台上限制为 `0600`），不保存配对秘密。
 
 ### 代理与上游凭据
 
 - 手机只与自己信任的网关 Cookie 交互。网关向 DSH 回环服务转发前，会丢弃手机 Cookie，换入由本机启动 URL 兑换得到的 DSH 上游 Cookie。
-- 启动 URL 先尝试 `connection.authenticatedUrl(origin)`，否则读取公开的 `webserver/entry-url` 事件；URL 本身及其令牌不会写入日志或响应。
+- 启动 URL 先尝试 `connection.authenticatedUrl(origin)`，否则读取公开的 `webserver/entry-url` 事件；URL 本身及其令牌不会写入日志或响应。上游为回环 HTTPS 时使用 TLS 请求并仅接受回环自签名证书；本版在 DSH Desktop 的默认 HTTP 回环和 HTTPS 上游上均有测试。
 - 每次请求重写 `Host` 为上游回环地址、`Origin` 为上游 origin、`Sec-Fetch-Site` 为 `same-origin`，并移除 `Referer`、`Forwarded`、`X-Forwarded-*` 和 `x-dsh-quick*`。
 - 上游响应中的 `Set-Cookie`、`Strict-Transport-Security` 等不会透传给手机；上游同源跳转位置会改写为相对路径，避免暴露回环 origin。
 - WebSocket 升级只在有效手机会话、同源 `Origin` 和合法 `Host` 下代理；会话到期还会中止进行中的流式 HTTP 响应，并销毁对应 WebSocket 隧道。插件卸载或网关关闭会终止所有相关连接。

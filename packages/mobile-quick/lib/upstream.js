@@ -8,6 +8,7 @@
  */
 
 import { request as httpRequest } from "node:http";
+import https from "node:https";
 
 import { QuickHttpError } from "./errors.js";
 
@@ -111,7 +112,9 @@ export class UpstreamAuth {
   constructor(options) {
     this.upstreamOrigin = normalizeOrigin(options.upstreamOrigin);
     this.resolveAuthenticatedUrl = options.resolveAuthenticatedUrl;
-    this.requestImpl = options.requestImpl ?? httpRequest;
+    this.requestImpl =
+      options.requestImpl ??
+      (this.upstreamOrigin.protocol === "https:" ? https.request : httpRequest);
     this.now = options.now ?? Date.now;
     this.timeoutMs = options.timeoutMs ?? 10000;
     this.refreshMarginMs = options.refreshMarginMs ?? 60000;
@@ -163,9 +166,9 @@ export class UpstreamAuth {
       response = await new Promise((resolve, reject) => {
         const request = this.requestImpl(
           {
-            protocol: "http:",
+            protocol: this.upstreamOrigin.protocol,
             hostname: stripIpv6Brackets(this.upstreamOrigin.hostname),
-            port: Number(this.upstreamOrigin.port) || 80,
+            port: Number(this.upstreamOrigin.port) || (this.upstreamOrigin.protocol === "https:" ? 443 : 80),
             method: "GET",
             path: `${target.pathname}${target.search}`,
             headers: {
@@ -175,6 +178,7 @@ export class UpstreamAuth {
               "sec-fetch-mode": "same-origin",
             },
             agent: false,
+            ...(this.upstreamOrigin.protocol === "https:" ? { rejectUnauthorized: false } : {}),
           },
           (incoming) => {
             incoming.once("end", () => resolve(incoming));
