@@ -1,0 +1,65 @@
+{
+  "name": "dsh-plugin-mobile-quick",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "独立局域网网关与一键手机访问：点击侧栏「手机扫码」即生成一次性配对链接和二维码，手机通过插件自带的 HTTPS 网关安全访问 DSH，不依赖 dsh-mobile。",
+  "license": "MIT",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "cordis-plugin",
+    "mobile-access",
+    "lan",
+    "qrcode",
+    "pairing",
+    "one-click",
+    "self-hosted",
+    "https-gateway"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/fakeNihilist/dsh-plugins.git",
+    "directory": "packages/mobile-quick"
+  },
+  "homepage": "https://github.com/fakeNihilist/dsh-plugins/tree/main/packages/mobile-quick#readme",
+  "author": "fakeNihilist",
+  "icon": "./icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib/*.js",
+    "cordis.patch.yml",
+    "icon.svg",
+    "locale/*.json",
+    "README.md"
+  ],
+  "dependencies": {
+    "qrcode": "^1.5.4",
+    "selfsigned": "^5.5.0"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  }
+}

@@ -1,6 +1,6 @@
 # dsh-plugins
 
-一组面向 **[DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness)** 的开源插件：让模型自己操作浏览器、在会话内查找、统计 Token 用量、给 Web 界面换上护眼配色并一键切换明暗，把任务路由到更合适的会话，以及在任务完成或等待确认时弹出桌面通知。
+一组面向 **[DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness)** 的开源插件：让模型自己操作浏览器、在会话内查找、统计 Token 用量、给 Web 界面换上护眼配色并一键切换明暗、点击一次生成局域网手机配对链接与二维码，把任务路由到更合适的会话，以及在任务完成或等待确认时弹出桌面通知。
 
 *Plugins for DeepSeek Harness (DSH) — [English below](#english).*
 
@@ -22,14 +22,16 @@
 | [`router-agent`](packages/router-agent) | Host + Web 客户端 + Agent preset | 项目级路由代理：把任务路由到已有会话、在轮次边界分叉，或开启全新会话。画布展示会话与轮次，Router 只读索引并提交提议，确认后由 Host 派发。 |
 | [`notification`](packages/notification) | Host + Web 客户端 | Windows 桌面消息通知：任务完成、等待确认或等待回答时弹出系统通知，两种场景提示音不同；点击通知经本机协议回传并打开对应会话（窗口隐藏时同时唤回）。 |
 | [`usage-stats`](packages/usage-stats) | Host + Web 客户端 | 跨全部会话的 Token 用量统计：当日/累计 Token、缓存命中率、一年活动热力图、每日趋势、按模型明细。只读本地会话日志，数据不出本机。 |
+| [`mobile-quick`](packages/mobile-quick) | Host + Web 客户端 | 独立局域网一键手机访问：点击侧栏「手机扫码」，由插件自带 HTTPS 网关生成一次性配对链接与二维码，手机兑换独立会话后访问 DSH；不依赖 `dsh-mobile`，不开放远程通道。 |
 
 ### 环境要求
 
 - 已安装并可用的 DeepSeek Harness，至少有一个 profile。
 - Node.js 22 或更新版本（browser 插件基于 Node 24 开发；router-agent 要求 `^24.22.3 || >=26.13.1`，对应 DSH `0.3.0-rc.3` 及以上）。
 - 仅 **browser** 需要：本机已安装 Chrome、Edge 或 Chromium（插件不会下载浏览器）；需要 WebM 录制时还要 Playwright 的 ffmpeg。
-- 仅 **chat-search** / **theme** / **router-agent** / **usage-stats** / **notification** 需要：Web 客户端（桌面版或 `dsh web`）。
+- 仅 **chat-search** / **theme** / **router-agent** / **usage-stats** / **notification** / **mobile-quick** 需要：Web 客户端（桌面版或 `dsh web`）。
 - 仅 **router-agent** 需要：DSH `>=0.3.0-rc.3 <0.4.0-0`（它还会注册 `router` Agent preset）。
+- 仅 **mobile-quick** 需要：可用的私有 IPv4 局域网且手机与电脑处于同一网段；不依赖 `dsh-mobile`，首次监听时可能需要允许系统防火墙的专用网络访问。
 
 ### 安装
 
@@ -58,7 +60,8 @@ git clone https://github.com/fakeNihilist/dsh-plugins.git
     "dsh-plugin-usage-stats": "link:D:/code/dsh-plugins/packages/usage-stats",
     "dsh-plugin-theme": "link:D:/code/dsh-plugins/packages/theme",
     "dsh-router-agent": "link:D:/code/dsh-plugins/packages/router-agent",
-    "dsh-plugin-notification": "link:D:/code/dsh-plugins/packages/notification"
+    "dsh-plugin-notification": "link:D:/code/dsh-plugins/packages/notification",
+    "dsh-plugin-mobile-quick": "link:D:/code/dsh-plugins/packages/mobile-quick"
   },
   "dsh": {
     "profile": {
@@ -70,7 +73,8 @@ git clone https://github.com/fakeNihilist/dsh-plugins.git
         "dsh-plugin-usage-stats",
         "dsh-plugin-theme",
         "dsh-router-agent",
-        "dsh-plugin-notification"
+        "dsh-plugin-notification",
+        "dsh-plugin-mobile-quick"
       ],
       "patchReload": "live"
     }
@@ -99,6 +103,8 @@ New-Item -ItemType Junction -Path (Join-Path $nodeModules 'dsh-plugin-theme') `
   -Target 'D:\code\dsh-plugins\packages\theme'
 New-Item -ItemType Junction -Path (Join-Path $nodeModules 'dsh-router-agent') `
   -Target 'D:\code\dsh-plugins\packages\router-agent'
+New-Item -ItemType Junction -Path (Join-Path $nodeModules 'dsh-plugin-mobile-quick') `
+  -Target 'D:\code\dsh-plugins\packages\mobile-quick'
 ```
 
 ```bash
@@ -108,6 +114,7 @@ ln -s /path/to/dsh-plugins/packages/usage-stats "$HOME/.dsh/profiles/desktop/nod
 ln -s /path/to/dsh-plugins/packages/notification "$HOME/.dsh/profiles/desktop/node_modules/dsh-plugin-notification"
 ln -s /path/to/dsh-plugins/packages/theme "$HOME/.dsh/profiles/desktop/node_modules/dsh-plugin-theme"
 ln -s /path/to/dsh-plugins/packages/router-agent "$HOME/.dsh/profiles/desktop/node_modules/dsh-router-agent"
+ln -s /path/to/dsh-plugins/packages/mobile-quick "$HOME/.dsh/profiles/desktop/node_modules/dsh-plugin-mobile-quick"
 ```
 
 browser 插件自带安装脚本，会完成它自己那一步（包括创建 `node_modules/@local` junction 和跑契约测试）：
@@ -118,7 +125,7 @@ pwsh -File packages/browser/install.ps1 -Profile desktop
 
 #### 4. 重启
 
-重启 Host（或新开一个会话），`browser_*` 工具才会出现。`chat-search`、`theme`、`router-agent`、`usage-stats` 与 `notification` 还带有 Web 客户端 bundle：重启后再刷新一次浏览器窗口。
+重启 Host（或新开一个会话），`browser_*` 工具才会出现。`chat-search`、`theme`、`router-agent`、`usage-stats`、`notification` 与 `mobile-quick` 还带有 Web 客户端 bundle：重启后再刷新一次浏览器窗口。
 
 各包的配置项、用法和排错见它们自己的 README：
 
@@ -128,6 +135,7 @@ pwsh -File packages/browser/install.ps1 -Profile desktop
 - [`packages/router-agent/README.md`](packages/router-agent/README.md)
 - [`packages/notification/README.md`](packages/notification/README.md)
 - [`packages/usage-stats/README.md`](packages/usage-stats/README.md)
+- [`packages/mobile-quick/README.md`](packages/mobile-quick/README.md)
 
 ### 开发
 
@@ -161,7 +169,8 @@ dsh-plugins/
 │  ├─ theme/            # 护眼配色与深浅色切换（纯 Web 客户端）
 │  ├─ router-agent/     # 项目级路由代理（Host + Web 客户端 + preset）
 │  ├─ notification/     # 桌面消息通知（Host + Web 客户端）
-│  └─ usage-stats/      # Token 用量仪表盘（Host + Web 客户端）
+│  ├─ usage-stats/      # Token 用量仪表盘（Host + Web 客户端）
+│  └─ mobile-quick/     # 独立局域网一次性配对与一键手机扫码（Host + Web 客户端）
 ├─ scripts/
 │  └─ test-all.mjs      # 依次跑每个包的测试
 ├─ LICENSE
@@ -176,6 +185,7 @@ dsh-plugins/
 - `theme` 的护眼色层只在页面内写入 CSS 变量、开关状态存于浏览器 localStorage，不修改已保存的明暗偏好；深浅切换按钮只在点击时经主题服务写入深浅色偏好。两者都不发网络请求、不读取会话内容。
 - `router-agent` 读取本机工作区与会话日志，把脱敏后的索引/任务摘要交给所选模型生成摘要或路由判断，并在项目根目录写入 `.dsh_RA` 侧车（索引、提议、派发历史）；不向其他服务发送内容。
 - `notification` 只读取本机 Session 列表并生成本机系统通知，不向任何服务发送通知内容。
+- `mobile-quick` 自带仅绑定私有 IPv4 的 HTTPS 网关和一次性配对认证：配对令牌、会话与上游 Cookie 只在内存中，手机仅获得独立的网关会话 Cookie；关闭或到期后界面清除链接和二维码，不开放公网或远程通道，不依赖 `dsh-mobile`。仅当前局域网 IP 的 HTTPS 证书与私钥保存在 `<DSH_HOME>/mobile-quick/tls/`。
 
 ### 许可证
 
@@ -189,7 +199,7 @@ dsh-plugins/
 
 *[返回中文](#中文)*
 
-Each plugin is an independent DSH profile bundle. They can be installed separately, and they share no code or runtime state with each other.
+Each plugin is an independent DSH profile bundle. They can be installed separately, and they share no code or runtime state with each other. The collection drives a browser for the model, searches inside a conversation, tracks token usage, applies an eye-care palette and light/dark quick switch, generates a LAN phone pairing link and QR code in one click, routes tasks to a more suitable session, and raises desktop notifications when work finishes or waits for confirmation.
 
 ### Plugins
 
@@ -201,14 +211,16 @@ Each plugin is an independent DSH profile bundle. They can be installed separate
 | [`router-agent`](packages/router-agent) | Host + Web client + agent preset | Project-level routing agent: send a task to an existing session, fork at a turn boundary, or start a clean session. A canvas shows sessions and turns; the Router only reads the index and proposes, and the Host dispatches after confirmation. |
 | [`notification`](packages/notification) | Host + Web client | Windows desktop notifications: native toasts when a task finishes or a Session waits for approval or an answer, with distinct sounds; clicking a toast sends that Session back through a local protocol and opens it (restoring a hidden window as well). |
 | [`usage-stats`](packages/usage-stats) | Host + Web client | Whole-corpus token usage: today/cumulative tokens, cache hit rate, a year-long activity heatmap, daily trend, and a per-model breakdown. Read-only from local session logs — nothing leaves the machine. |
+| [`mobile-quick`](packages/mobile-quick) | Host + Web client | Independent one-click LAN phone access: click Mobile QR to generate a one-time pairing link and QR code from its own HTTPS gateway; the phone exchanges them for an isolated session and uses DSH without depending on `dsh-mobile` or exposing remote channels. |
 
 ### Requirements
 
 - A DeepSeek Harness installation with at least one profile.
 - Node.js 22 or newer (the browser plugin is developed against Node 24; router-agent requires `^24.22.3 || >=26.13.1` and DSH `0.3.0-rc.3` or newer).
 - **browser** only: a locally installed Chrome, Edge, or Chromium (the plugin never downloads a browser), plus Playwright's ffmpeg if you want WebM recording.
-- **chat-search** / **theme** / **router-agent** / **usage-stats** / **notification** only: the Web client (desktop app or `dsh web`).
+- **chat-search** / **theme** / **router-agent** / **usage-stats** / **notification** / **mobile-quick** only: the Web client (desktop app or `dsh web`).
 - **router-agent** only: DSH `>=0.3.0-rc.3 <0.4.0-0` (it also registers the `router` agent preset).
+- **mobile-quick** only: a working private-IPv4 LAN with the phone on the same subnet. It does not depend on `dsh-mobile`; the first listen may require allowing private-network access through the system firewall.
 
 ### Install
 
@@ -237,7 +249,8 @@ Edit `<DSH_HOME>/profiles/<profile>/package.json` — the default profile is `de
     "dsh-plugin-usage-stats": "link:D:/code/dsh-plugins/packages/usage-stats",
     "dsh-plugin-theme": "link:D:/code/dsh-plugins/packages/theme",
     "dsh-router-agent": "link:D:/code/dsh-plugins/packages/router-agent",
-    "dsh-plugin-notification": "link:D:/code/dsh-plugins/packages/notification"
+    "dsh-plugin-notification": "link:D:/code/dsh-plugins/packages/notification",
+    "dsh-plugin-mobile-quick": "link:D:/code/dsh-plugins/packages/mobile-quick"
   },
   "dsh": {
     "profile": {
@@ -249,7 +262,8 @@ Edit `<DSH_HOME>/profiles/<profile>/package.json` — the default profile is `de
         "dsh-plugin-usage-stats",
         "dsh-plugin-theme",
         "dsh-router-agent",
-        "dsh-plugin-notification"
+        "dsh-plugin-notification",
+        "dsh-plugin-mobile-quick"
       ],
       "patchReload": "live"
     }
@@ -278,6 +292,8 @@ New-Item -ItemType Junction -Path (Join-Path $nodeModules 'dsh-plugin-theme') `
   -Target 'D:\code\dsh-plugins\packages\theme'
 New-Item -ItemType Junction -Path (Join-Path $nodeModules 'dsh-router-agent') `
   -Target 'D:\code\dsh-plugins\packages\router-agent'
+New-Item -ItemType Junction -Path (Join-Path $nodeModules 'dsh-plugin-mobile-quick') `
+  -Target 'D:\code\dsh-plugins\packages\mobile-quick'
 ```
 
 ```bash
@@ -287,6 +303,7 @@ ln -s /path/to/dsh-plugins/packages/usage-stats "$HOME/.dsh/profiles/desktop/nod
 ln -s /path/to/dsh-plugins/packages/notification "$HOME/.dsh/profiles/desktop/node_modules/dsh-plugin-notification"
 ln -s /path/to/dsh-plugins/packages/theme "$HOME/.dsh/profiles/desktop/node_modules/dsh-plugin-theme"
 ln -s /path/to/dsh-plugins/packages/router-agent "$HOME/.dsh/profiles/desktop/node_modules/dsh-router-agent"
+ln -s /path/to/dsh-plugins/packages/mobile-quick "$HOME/.dsh/profiles/desktop/node_modules/dsh-plugin-mobile-quick"
 ```
 
 The browser plugin has an installer that does its step — including the `node_modules/@local` junction and its contract tests — for you:
@@ -297,7 +314,7 @@ pwsh -File packages/browser/install.ps1 -Profile desktop
 
 #### 4. Restart
 
-Restart the Host (or open a new session) so `browser_*` tools appear. `chat-search`, `theme`, `router-agent`, `usage-stats`, and `notification` also add a Web client bundle: reload the browser window once after the restart.
+Restart the Host (or open a new session) so `browser_*` tools appear. `chat-search`, `theme`, `router-agent`, `usage-stats`, `notification`, and `mobile-quick` also add a Web client bundle: reload the browser window once after the restart.
 
 Each package README documents its own configuration keys, usage, and troubleshooting:
 
@@ -307,6 +324,7 @@ Each package README documents its own configuration keys, usage, and troubleshoo
 - [`packages/router-agent/README.md`](packages/router-agent/README.md)
 - [`packages/notification/README.md`](packages/notification/README.md)
 - [`packages/usage-stats/README.md`](packages/usage-stats/README.md)
+- [`packages/mobile-quick/README.md`](packages/mobile-quick/README.md)
 
 ### Development
 
@@ -340,7 +358,8 @@ dsh-plugins/
 │  ├─ theme/            # eye-care palette + light/dark switch (Web client only)
 │  ├─ router-agent/     # project-level routing agent (Host + Web client + preset)
 │  ├─ notification/     # desktop notifications (Host + Web client)
-│  └─ usage-stats/      # token usage dashboard (Host + Web client)
+│  ├─ usage-stats/      # token usage dashboard (Host + Web client)
+│  └─ mobile-quick/     # standalone LAN pairing gateway and one-click QR (Host + Web client)
 ├─ scripts/
 │  └─ test-all.mjs      # run every package's tests
 ├─ LICENSE
@@ -355,6 +374,7 @@ dsh-plugins/
 - `theme`'s palette layer only writes CSS variables in the page and keeps its on/off choice in browser localStorage without changing the saved preference; the light/dark switch writes the preference through the theme service only when clicked. Neither makes network requests or reads session data.
 - `router-agent` reads local workspaces and session logs, sends redacted summaries/tasks to the selected model for indexing or routing, and writes a `.dsh_RA` sidecar at the project root (index, proposals, dispatch history). Nothing is sent anywhere else.
 - `notification` reads the local Session list and raises local operating-system notifications; notification content is never sent anywhere.
+- `mobile-quick` ships its own HTTPS gateway bound to one private IPv4 address with one-time pairing and isolated sessions. Pairing tokens, sessions, and upstream cookies stay in memory; the link and QR code are cleared from the UI on close or expiry, and no public or remote channel is exposed. It does not depend on `dsh-mobile`. Only the current LAN IP's HTTPS certificate and key persist under `<DSH_HOME>/mobile-quick/tls/`.
 
 ### License
 

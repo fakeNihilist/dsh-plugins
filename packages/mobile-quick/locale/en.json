@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Mobile QR",
+    "description": "An independent one-click local network gateway for phone access: click Mobile QR to create a one-time pairing link and QR code, then reach DSH through this plugin's own HTTPS gateway without depending on dsh-mobile. No public or remote channel is provided."
+  }
+}
