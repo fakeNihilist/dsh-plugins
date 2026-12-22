@@ -32,6 +32,8 @@ const DEFAULT_SETTINGS = {
   // Project-local Router instructions sent with each routing task. Empty
   // keeps the built-in router policy only.
   routerPrompt: '',
+  // Project-local Router Agent system prompt. Empty keeps the built-in policy.
+  raSystemPrompt: '',
   composer: { mode: 'standard', permissions: 'workspace-write', auto: false },
 };
 
@@ -162,6 +164,9 @@ export class ProjectStore {
     if (typeof settings.showTurns !== 'boolean') settings.showTurns = false;
     settings.routerPrompt = typeof settings.routerPrompt === 'string'
       ? settings.routerPrompt.replace(/\u0000/g, '').slice(0, 8000)
+      : '';
+    settings.raSystemPrompt = typeof settings.raSystemPrompt === 'string'
+      ? settings.raSystemPrompt.replace(/\u0000/g, '').slice(0, 8000)
       : '';
     const onboarding = { ...base.onboarding, ...(stored.onboarding ?? {}) };
     // `idle` was the old name for “first run not started yet”. It used to start

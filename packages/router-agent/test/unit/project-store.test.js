@@ -25,6 +25,7 @@ test('ensure creates the sidecar, gitignore and default settings', async () => {
     assert.equal(state.settings.trackingDays, 7);
     assert.equal(state.settings.showTurns, false);
     assert.equal(state.settings.routerPrompt, '');
+    assert.equal(state.settings.raSystemPrompt, '');
     assert.equal(state.onboarding.status, 'awaiting');
     assert.match(await readFile(join(dir, '.dsh_RA', '.gitignore'), 'utf8'), /^\*/);
   });

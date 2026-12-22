@@ -1715,6 +1715,91 @@ test('settings persist routerPrompt and inject it into Router prompts', async ()
       settings: { routerPrompt: '   ' },
     });
     assert.equal(cleared.settings.routerPrompt, '');
+
+    // A blank custom prompt now uses the built-in default prompt; its
+    // variables are filled with live project values.
+    await harness.service.ask({
+      project: harness.project,
+      task: '使用默认提示词',
+      composer: { mode: 'standard', permissions: 'workspace-write', auto: false },
+    });
+    const defaultPrompt = harness.prompts.at(-1).content[0].text;
+    assert.match(defaultPrompt, /项目自定义 Router 指令/);
+    assert.match(defaultPrompt, /路由任务/);
+    assert.match(defaultPrompt, /跟踪最近 7 天/);
+    assert.doesNotMatch(defaultPrompt, /\{\{/);
+
+    // Custom prompts expand every supported variable and keep unknown tokens.
+    await harness.service.saveSettings({
+      project: harness.project,
+      settings: {
+        routerPrompt:
+          '任务={{task}}；项目={{project}}；名称={{projectName}}；天数={{trackingDays}}；日期={{date}}；未知={{unknown}}',
+      },
+    });
+    await harness.service.ask({
+      project: harness.project,
+      task: '检查变量替换',
+      composer: { mode: 'standard', permissions: 'workspace-write', auto: false },
+    });
+    const filledPrompt = harness.prompts.at(-1).content[0].text;
+    assert.match(filledPrompt, /任务=检查变量替换/);
+    assert.match(filledPrompt, /名称=dsh-ra-host-/);
+    assert.match(filledPrompt, /天数=7/);
+    assert.match(filledPrompt, /日期=\d{4}-\d{2}-\d{2}/);
+    assert.match(filledPrompt, /\{\{unknown\}\}/);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('settings persist RA system prompt and resolve it per project', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    const session = { header: { cwd: harness.project } };
+    const before = harness.service.raSystemPromptForSession(session);
+    assert.match(before, /Router Agent/);
+    assert.match(before, /ra_propose/);
+
+    const saved = await harness.service.saveSettings({
+      project: harness.project,
+      settings: {
+        raSystemPrompt:
+          '  你是 {{projectName}}（{{project}}）的 Router，跟踪 {{trackingDays}} 天，今天 {{date}}。\u0000  ',
+      },
+    });
+    assert.match(saved.settings.raSystemPrompt, /你是 \{\{projectName\}\}/);
+    assert.equal(saved.settings.raSystemPrompt.includes('\u0000'), false);
+    const state = await harness.service.state({ project: harness.project });
+    assert.match(state.settings.raSystemPrompt, /\{\{projectName\}\}/);
+
+    const resolved = harness.service.raSystemPromptForSession(session);
+    assert.match(resolved, /你是 dsh-ra-host-/);
+    assert.ok(resolved.includes(harness.project), 'the full project path is filled');
+    assert.match(resolved, /跟踪 7 天/);
+    assert.match(resolved, /今天 \d{4}-\d{2}-\d{2}/);
+    assert.doesNotMatch(resolved, /\{\{/);
+
+    // `{{task}}` is not a system-prompt variable: it stays literal instead of
+    // being silently replaced with an empty value.
+    await harness.service.saveSettings({
+      project: harness.project,
+      settings: { raSystemPrompt: '任务={{task}}' },
+    });
+    assert.equal(harness.service.raSystemPromptForSession(session), '任务={{task}}');
+
+    const long = await harness.service.saveSettings({
+      project: harness.project,
+      settings: { raSystemPrompt: 'y'.repeat(9000) },
+    });
+    assert.equal(long.settings.raSystemPrompt.length, 8000);
+    const cleared = await harness.service.saveSettings({
+      project: harness.project,
+      settings: { raSystemPrompt: '   ' },
+    });
+    assert.equal(cleared.settings.raSystemPrompt, '');
+    assert.match(harness.service.raSystemPromptForSession(session), /Router Agent/);
   } finally {
     await harness.cleanup();
   }

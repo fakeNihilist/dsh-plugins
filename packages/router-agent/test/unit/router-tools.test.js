@@ -11,6 +11,9 @@ function makeCtx({ failRestrict = false } = {}) {
   let section = null;
   const service = {
     calls: [],
+    raSystemPromptForSession() {
+      return '';
+    },
     async raTree() {
       this.calls.push(['tree']);
       return { project: 'p', sessions: [], stoppedCount: 2 };
@@ -97,7 +100,20 @@ test('router tools deny inherited globals, keep the four scoped tools, and insta
   assert.match(harness.guards[0]({ name: 'run_code' }).reason, /may only call/);
   const section = harness.section();
   assert.equal(section.name, 'router-agent:policy');
-  assert.match(section.text, /Router Agent/);
+  assert.equal(section.interpolate, false, 'the Host fills variables; DSH must not reject literal braces');
+  assert.equal(typeof section.text, 'function', 'the section resolves the project prompt at assembly time');
+  assert.match(section.text({}), /Router Agent/);
+});
+
+test('the RA system prompt section reads the per-project prompt from the Router service', () => {
+  const harness = makeCtx();
+  harness.service.raSystemPromptForSession = (session) =>
+    `只在 ${session.header.cwd} 判断。`;
+  apply(harness.ctx);
+  const section = harness.section();
+  const session = { header: { cwd: 'D:/work/demo' } };
+  assert.equal(section.text({ session }), '只在 D:/work/demo 判断。');
+  assert.match(section.text({}), /Router Agent/, 'missing session falls back to the default');
 });
 
 test('a tool registered after activation is added to the deny boundary', () => {

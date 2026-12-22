@@ -12,30 +12,12 @@
  * confirmation (or an explicit auto-mode opt-in).
  */
 
+import { DEFAULT_RA_SYSTEM_PROMPT } from './shared/router-prompt.js';
+
 export const name = 'router-tools';
 export const inject = ['routerAgent', 'tools', 'systemPrompt'];
 
 const TOOL_NAMES = ['ra_tree', 'ra_brief', 'ra_history', 'ra_propose'];
-
-const POLICY = `You are the Router Agent for one project. You do not read code, edit files, run commands, or send tasks.
-
-Your only job is to choose how the user's task should enter the project's existing sessions:
-1. route — the task extends an existing session; send it there.
-2. fork — the task belongs to a session but must start from an earlier turn boundary, leaving the source conversation untouched.
-3. new — the task is unrelated, or no existing session is a usable base; start a clean session.
-4. ask — the choice is genuinely ambiguous; ask the user one short question.
-
-Use ra_tree first to see tracked sessions. Use ra_brief for the full index of one candidate. Use ra_history to avoid repeating a rejected recommendation. Then call ra_propose exactly once with the task text, the action, the target session and (for fork) the turn boundary, and a one-sentence reason.
-
-Rules:
-- Never invent a session id or a boundary. Only use ids and atSeq values returned by the tools.
-- Prefer route when the existing session already holds the relevant context.
-- Prefer fork when later turns of a session are about a different direction than the new task.
-- Prefer new only when no tracked session is a reasonable base. A new session starts clean; there is no handoff pack.
-- If two sessions are equally plausible, choose the one with a more recent relevant turn, and state the alternative in the reason.
-- Do not call ra_propose more than once per user task unless the first proposal was rejected with new information.
-- Keep replies short: what you chose, where it goes, and why.
-- Attached files are forwarded with the task to the chosen target. You cannot read their contents, so route from filenames, the user's request, and session context; never claim to have inspected a file.`;
 
 /** Tool results must be lossless JSON; drop undefined fields and non-finite numbers. */
 const clean = (value) => JSON.parse(JSON.stringify(value));
@@ -50,10 +32,24 @@ const output = (properties) => ({
 });
 
 export function apply(ctx) {
+  const service = ctx.routerAgent;
+
   ctx.systemPrompt?.section?.({
     name: 'router-agent:policy',
     order: 40,
-    text: POLICY,
+    // The Host fills the supported `{{variables}}`; keep DSH's own template
+    // interpolation off so literal braces in a user-edited prompt survive.
+    interpolate: false,
+    text: (context) => {
+      try {
+        const custom = service?.raSystemPromptForSession?.(context?.session);
+        return typeof custom === 'string' && custom.trim()
+          ? custom
+          : DEFAULT_RA_SYSTEM_PROMPT;
+      } catch {
+        return DEFAULT_RA_SYSTEM_PROMPT;
+      }
+    },
   });
 
   // A restriction is inherited by the Agents that compose this preset. An
@@ -111,8 +107,6 @@ export function apply(ctx) {
       ? undefined
       : { reason: 'The Router Agent may only call ra_tree / ra_brief / ra_history / ra_propose.' },
   );
-
-  const service = ctx.routerAgent;
 
   ctx.tools.register({
     name: 'ra_tree',

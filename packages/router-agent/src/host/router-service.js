@@ -9,6 +9,12 @@ import { BriefPipeline } from './brief/summarize.js';
 import { buildForest } from './lineage.js';
 import { readJson } from './util/json.js';
 import { redactSecrets } from './util/redact.js';
+import {
+  DEFAULT_RA_SYSTEM_PROMPT,
+  fillRouterPrompt,
+  raSystemPromptTemplate,
+  routerPromptTemplate,
+} from '../shared/router-prompt.js';
 
 const DAY = 24 * 3600 * 1000;
 const TERMINAL = new Set(['confirmed', 'auto', 'abandoned', 'answered', 'target-changed', 'expired', 'failed']);
@@ -72,6 +78,7 @@ export class RouterService {
       maxUploadBytes: 25 * 1024 * 1024,
       maxUploadsPerTask: 8,
       routerPromptMax: 8000,
+      raSystemPromptMax: 8000,
       dev: false,
       ...config,
     };
@@ -998,6 +1005,30 @@ export class RouterService {
     }
   }
 
+  /**
+   * Synchronous system-prompt text for one Router Agent Session.
+   *
+   * The `systemPrompt.section` provider runs during model assembly and cannot
+   * await ProjectStore.read(), so it reads the in-memory sidecar snapshot
+   * loaded by state()/collect()/ensureRA()/saveSettings(). Before any of those
+   * reads the built-in default applies — the same prompt a fresh Router
+   * Session starts with.
+   */
+  raSystemPromptForSession(session) {
+    const project = session?.header?.cwd;
+    if (typeof project !== 'string' || !project) return DEFAULT_RA_SYSTEM_PROMPT;
+    const store = this.stores.get(resolve(project));
+    const settings = store?.state?.settings ?? null;
+    const template = raSystemPromptTemplate(settings);
+    const text = fillRouterPrompt(template, {
+      project,
+      projectName: projectNameOf(project),
+      trackingDays: settings?.trackingDays ?? this.config.firstRunDays ?? 7,
+      date: localDateLabel(),
+    }).trim();
+    return text || DEFAULT_RA_SYSTEM_PROMPT;
+  }
+
   /** Send one user task to the Router Agent. */
   async ask({ project, task, composer, attachmentIds }) {
     if (!this.ctx.get?.('agentPresets')) {
@@ -1059,7 +1090,7 @@ export class RouterService {
       `用户任务：${text}`,
       composerLine(nextComposer),
       attachmentLine(attachments),
-      ...customPromptLines(state.settings),
+      ...customPromptLines(state.settings, { project: store.project, task: text }),
       ...autoLines,
       '',
       '请先用 ra_tree 查看会话；需要时用 ra_brief 看候选会话的分叉边界；然后用 ra_propose 提交恰好一个提议。不要直接回答任务内容。',
@@ -1639,7 +1670,7 @@ export class RouterService {
       `用户任务：${effectiveTask}`,
       composerLine(effectiveComposer),
       attachmentLine(effectiveAttachments),
-      ...customPromptLines(state.settings),
+      ...customPromptLines(state.settings, { project: store.project, task: effectiveTask }),
       line,
       '',
       '请据此继续判断，并用 ra_propose 提交恰好一个提议。',
@@ -1689,7 +1720,7 @@ export class RouterService {
       `用户任务：${claimed.task}`,
       composerLine(composer),
       attachmentLine(claimed.attachments ?? []),
-      ...customPromptLines(state.settings),
+      ...customPromptLines(state.settings, { project: store.project, task: claimed.task }),
       `用户回答：${value}`,
       '',
       '请据此继续判断，并用 ra_propose 提交恰好一个提议。',
@@ -2301,6 +2332,11 @@ export class RouterService {
         ? settings.routerPrompt.replace(/\u0000/g, '').trim().slice(0, this.config.routerPromptMax || 8000)
         : '';
     }
+    if (has('raSystemPrompt')) {
+      patch.raSystemPrompt = typeof settings.raSystemPrompt === 'string'
+        ? settings.raSystemPrompt.replace(/\u0000/g, '').trim().slice(0, this.config.raSystemPromptMax || 8000)
+        : '';
+    }
     if (has('trackingDays')) {
       const days = Number(settings.trackingDays);
       if (Number.isFinite(days) && days >= 1 && days <= 365) patch.trackingDays = Math.round(days);
@@ -2512,7 +2548,34 @@ export class RouterService {
       // unscoped fallback that would answer for this Agent's preset root.
       toolError = String(error?.message ?? error);
     }
-    return { ok: true, preset: agent.session.header.agentPreset, status: agent.status, tools: names, toolError };
+    let systemPrompt = null;
+    try {
+      const assembler = this.ctx.get?.('systemPrompt');
+      if (typeof assembler?.assemble === 'function') {
+        // Mirror the agent loop's assembly context: the Agent scope is needed
+        // for its prompt variables and sections (e.g. `{{model}}`).
+        const modelSelection = agent.model?.current?.();
+        const assembly = await assembler.assemble({
+          agent,
+          session: agent.session,
+          scope: agent,
+          ...(modelSelection ? { modelSelection } : {}),
+        });
+        systemPrompt =
+          (assembly?.sections ?? []).find((section) => section.name === 'router-agent:policy')?.text ??
+          null;
+      }
+    } catch (error) {
+      systemPrompt = `error: ${String(error?.message ?? error)}`;
+    }
+    return {
+      ok: true,
+      preset: agent.session.header.agentPreset,
+      status: agent.status,
+      tools: names,
+      toolError,
+      systemPrompt,
+    };
   }
 }
 
@@ -2616,9 +2679,35 @@ function cleanAttachmentName(value) {
   return name.slice(0, 180);
 }
 
-/** Project-local Router instructions appended to every RA prompt. */
-function customPromptLines(settings) {
-  const prompt = typeof settings?.routerPrompt === 'string' ? settings.routerPrompt.trim() : '';
+/** Local calendar date used by the `{{date}}` prompt variable. */
+function localDateLabel(now = new Date()) {
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/** Folder leaf of a project path; the `{{projectName}}` prompt variable. */
+function projectNameOf(project) {
+  const normalized = String(project ?? '').trim().replace(/[\\/]+$/, '');
+  const leaf = normalized.split(/[\\/]/).pop();
+  return leaf || normalized || '当前项目';
+}
+
+/**
+ * Project-local Router instructions appended to every RA prompt. A blank
+ * `routerPrompt` uses the built-in default; `{{variable}}` placeholders are
+ * filled from the live task, project and settings.
+ */
+function customPromptLines(settings, context = {}) {
+  const template = routerPromptTemplate(settings);
+  const prompt = fillRouterPrompt(template, {
+    project: context.project ?? '',
+    projectName: projectNameOf(context.project),
+    task: context.task ?? '',
+    trackingDays: settings?.trackingDays ?? 7,
+    date: localDateLabel(),
+  }).trim();
   if (!prompt) return [];
   return [
     '项目自定义 Router 指令（与通用路由偏好冲突时以这里为准；仍必须遵守工具协议并调用 ra_propose）：',
