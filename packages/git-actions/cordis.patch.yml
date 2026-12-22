@@ -1,0 +1,3 @@
+- insert:
+    - id: git-actions
+      name: 'dsh-plugin-git-actions'

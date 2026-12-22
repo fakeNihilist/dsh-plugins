@@ -1,0 +1,68 @@
+{
+  "name": "dsh-plugin-git-actions",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "在会话顶部右侧提供 Git 入口，在会话面板下方打开独立浮动面板：展示分支信息，支持提交/上传、分批/一批、中文/英文，显示 loading、可编辑提交信息与提交结果。生成沿用当前会话模型且不写入会话记录。",
+  "license": "MIT",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "cordis-plugin",
+    "git",
+    "commit-message",
+    "git-push",
+    "ai-commit",
+    "batch-commit"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/fakeNihilist/dsh-plugins.git",
+    "directory": "packages/git-actions"
+  },
+  "homepage": "https://github.com/fakeNihilist/dsh-plugins/tree/main/packages/git-actions#readme",
+  "author": "fakeNihilist",
+  "icon": "./icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.js",
+    "lib/*.js",
+    "client.js",
+    "cordis.patch.yml",
+    "icon.svg",
+    "locale/*.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
+  },
+  "devDependencies": {
+    "jsdom": "^26.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "engines": {
+    "dsh": "^0.3.0-rc.4"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}

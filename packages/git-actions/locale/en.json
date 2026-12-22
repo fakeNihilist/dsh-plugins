@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Git commit & upload panel",
+    "description": "Adds a Git entry at the top right of the session header that opens an independent floating panel below the Session panel. The panel shows the current branch, upstream, and HEAD information and offers three parameter groups (Commit/Upload, Batch/Single, Chinese/English), together with loading states, editable commit messages, and commit results. Batch splits changed files into multiple commits by file or module, each with its own message; Upload confirms those commits and pushes the current branch, or pushes existing commits directly when the working tree is clean. Generation uses the current session model and never writes to the session log. Requires local Git and a local session directory; summaries and diff excerpts are sent to the current model provider. Push never force-pushes or overwrites the remote."
+  }
+}
