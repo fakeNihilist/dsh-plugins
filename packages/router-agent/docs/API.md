@@ -56,6 +56,7 @@
     "trackingDays": 7,
     "showTurns": false,
     "routerPrompt": "",
+    "raSystemPrompt": "",
     "composer": { "mode": "standard", "permissions": "workspace-write", "auto": false }
   },
   "models": {
@@ -275,12 +276,13 @@ content-type: application/json
     "autoAsk": "keep",
     "trackingDays": 14,
     "showTurns": true,
-    "routerPrompt": "优先继续父会话。"
+    "routerPrompt": "优先继续父会话。",
+    "raSystemPrompt": "你是 {{projectName}} 的 Router；必须调用 ra_propose 提交提议。"
   }
 }
 ```
 
-布局只接受 `vertical | horizontal`；模型只接受 `{provider, model, reasoningEffort?}`；`autoAsk` 只接受 `keep | suggest | decide`；`trackingDays` 接受 1–365 的整数；`showTurns` 只接受布尔值（默认 `false`，按项目持久化），开启且存在有效轮次时切换为时间轴泳道布局（按活动时间旧→新排列；会话与最新轮次共享右/下前沿；竖向列内/横向行内按 `T1 → … → Tn → Session`；分叉边绕外 gutter；可从缩放条或会话节点收起/展开，收起不移动卡片）。`routerPrompt` 接受字符串（去 NUL、trim、最多 8000 字，空串表示使用内置提示词），会追加到后续 `ask` / `answer` / `retry` / 自动追问等所有 RA prompt。字段缺省表示「保持不变」，显式 `null` 表示清空并跟随部署默认；只改 `raModel` 不会重置 `layout`。`raModel` 只作用于 Router 对话；`indexModel` 只作用于 brief 构建/刷新（为空时跟随模型目录默认）。`reasoningEffort` 会传递到 RA 的 `agent.model.select`、新建/分叉与索引摘要。保存 `trackingDays` 会同步旧 `state.tracking.days` 并清空项目列表缓存。
+布局只接受 `vertical | horizontal`；模型只接受 `{provider, model, reasoningEffort?}`；`autoAsk` 只接受 `keep | suggest | decide`；`trackingDays` 接受 1–365 的整数；`showTurns` 只接受布尔值（默认 `false`，按项目持久化），开启且存在有效轮次时切换为时间轴泳道布局（按活动时间旧→新排列；会话与最新轮次共享右/下前沿；竖向列内/横向行内按 `T1 → … → Tn → Session`；分叉边绕外 gutter；可从缩放条或会话节点收起/展开，收起不移动卡片）。`routerPrompt` 接受字符串（去 NUL、trim、最多 8000 字），会追加到后续 `ask` / `answer` / `retry` / 自动追问等所有 RA prompt；空串表示使用内置默认提示词。模板支持 `{{project}}` / `{{projectName}}` / `{{task}}` / `{{trackingDays}}` / `{{date}}`，Host 在构建每条 RA prompt 时替换为实时值。`raSystemPrompt` 接受字符串（去 NUL、trim、最多 8000 字），空串表示使用内置 `DEFAULT_RA_SYSTEM_PROMPT`；它按项目替换 `router-agent:policy` 系统提示词段（`interpolate:false`，由 Host 填充变量），支持 `{{project}}` / `{{projectName}}` / `{{trackingDays}}` / `{{date}}`（不含 `{{task}}`）。字段缺省表示「保持不变」，显式 `null` 表示清空并跟随部署默认；只改 `raModel` 不会重置 `layout`。`raModel` 只作用于 Router 对话；`indexModel` 只作用于 brief 构建/刷新（为空时跟随模型目录默认）。`reasoningEffort` 会传递到 RA 的 `agent.model.select`、新建/分叉与索引摘要。保存 `trackingDays` 会同步旧 `state.tracking.days` 并清空项目列表缓存。
 
 ### `rename`
 
@@ -334,6 +336,7 @@ content-type: application/json
     "trackingDays": 7,
     "showTurns": false,
     "routerPrompt": "",
+    "raSystemPrompt": "",
     "composer": { "mode": "standard", "permissions": "workspace-write", "auto": false }
   },
   "onboarding": { "status": "awaiting|running|complete|skipped|failed", "total": 13, "done": 13, "current": null, "failed": [] },

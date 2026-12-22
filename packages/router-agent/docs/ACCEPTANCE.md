@@ -81,12 +81,18 @@
 | 71 | 去除呼吸动画 | ✅ | 删除 `.dra-node[data-running=true]` 的 `dra-breathe` 循环动画与 keyframes；保留静态运行色点；UI 临时设置 `data-running=true` 后断言 `animationName === none` |
 | 72 | 模型思考强度 | ✅ | Host `state.models` 保留 `reasoning.efforts/defaultEffort` 与默认 `reasoningEffort`；`validModel` 非空保留；RA 应用/新会话与分叉默认模型/清空回默认（含默认强度）/索引摘要 `llm.stream` 均传递 `reasoningEffort`；Host 单测断言创建 RA、显式选择默认模型、清空回默认均带强度以及 `pipelineFor().model()` 的 `low`；UI 验证三模型均显示强度下拉并持久化 Low |
 
-| 73 | 提案面板对比度 | ✅ | `ProposalCard` 信息块改用文字/状态色混入底层的实色填充：任务 8–10%、依据 15% + 左侧状态条、附件 13%、目标 20%、设置 12%、变更 17%；标签与正文使用主文本色；UI 用 computed style 解析 rgb/color(srgb) 并叠合祖先背景计算 WCAG 对比度，浅色与深色模式所有正文/标签均 ≥ 4.5；色块 `border=0` 且使用 inset/outer 阴影 |
-| 74 | 自定义 Router 提示词 | ✅ | `saveSettings` 持久化 `routerPrompt`（去 NUL、trim、8000 字截断，空串回退内置）；Host 单测断言 `ask` prompt 含自定义指令行，长文本截断、空白清除；UI 设置「提示词」页签：占位符、跨 tab 草稿保留、恢复默认按钮禁用/启用与清空、保存后 `state.settings.routerPrompt` 持久化；`answer` / `retry` / 自动追问同样注入 |
+| 73 | 提案面板对比度 | ✅ | `ProposalCard` 分区改为透明背景 + 分割线（任务/附件/目标/设置/依据），操作徽标仅保留文字颜色；标签用次级文本色、正文主文本色；UI 用 computed style 叠合祖先背景计算 WCAG 对比度，浅色与深色模式所有正文/标签均 ≥ 4.5；断言分区无 `box-shadow`、背景透明且有分割线 |
+| 74 | 自定义 Router 提示词 | ✅ | `saveSettings` 持久化 `routerPrompt`（去 NUL、trim、8000 字截断，空串回退内置默认）；编辑区默认展示 `DEFAULT_ROUTER_PROMPT`，下方变量标签 `{{project}}` / `{{projectName}}` / `{{task}}` / `{{trackingDays}}` / `{{date}}` 点击插入光标处；Host 单测断言默认提示词注入、变量替换与未知变量保留、长文本截断、空白清除；UI 验证默认展示、光标插入、跨 tab 草稿保留、恢复默认、保存后持久化 |
 | 75 | 文件附件发送 | ✅ | 新增 `POST /api/router/upload` streaming 路由 + `ProjectStore` uploads（25 MB 上限、8 个/任务、7 天 prune）；Host 单测覆盖超限 413、缺失 404、附件仅发送回退、RA 与目标 Agent 各自 `fileUploads.upload` receipt（`receipt-1`/`receipt-2`）、成功后清理上传、历史脱敏附件元数据、信封恢复附件；UI `12-attachment`：隐藏 file input、回形针/无原生 title、上传后 chip 显示文件名/16 B、仅附件启用发送、sidecar `.bin/.json` 实际落盘、移除 chip 后发送回禁用；提案卡与派发记录展示附件 |
-| 76 | 无边框内外阴影 | ✅ | `.dra` 定义 `--dra-rim`/`--dra-rim-strong`/`--dra-sheen`/`--dra-shadow-sm/md/lg`；节点、轮次、按钮、输入框、下拉、提案、composer、详情、弹层、列表、workspace、缩放条统一 `border:0` + inset 轮廓/高光 + 外阴影；聚焦/选中使用 accent 内环 + 外发光；UI 断言提案块、提示词 textarea、tooltip 等 `borderTopWidth=0px` 且 `boxShadow != none` |
+| 76 | 轻量表面样式 | ✅ | 删除 `--dra-rim` / `--dra-shadow-sm` / `--dra-sheen` 等无边框覆盖，恢复 1px 弱边框输入框与原来的表面层次；去除全部 `inset` box-shadow；浮层/弹窗使用减轻后的外阴影；减少悬停背景切换与边框；按钮、节点、轮次、输入与列表都有过渡；UI 断言无 inset 阴影、无旧 token、所有按钮有 transition、提案分区无底色，弹窗/历史弹窗同尺寸且阴影非 inset |
 | 77 | 文案精简 | ✅ | Composer 移除 `.dra-manual-hint`，placeholder 统一「输入任务…」；设置行说明段落移除改 Info tooltip；提案摘要缩短为「继续/分叉/新建/确认」+ 紧凑标题；运行中/失败/空态/历史/压缩/停止/索引确认/引导条只保留动作必要文本；UI 断言无 `.dra-setting-desc`、无 `按工作区管理索引` / `取消勾选不会删除会话` 长段落 |
 | 78 | DSH 0.3.0-rc.4 实测 | ✅ | 使用真实安装的 DSH `0.3.0-rc.4` CLI 运行 `npm run test:ui`（隔离 profile + 合成 V4 数据），浅色与 `DSH_RA_UI_FORCE_DARK=1` 深色两套均 `UI acceptance passed`；深色面板背景 `rgb(53,54,56)`、文字 `rgb(249,250,251)`，提案对比度断言在深色下同样通过 |
+| 79 | 文件拖拽上传 | ✅ | UI 用 `DataTransfer` 派发 `dragenter` / `dragover` / `drop`：文件悬停时显示「松开以添加文件」覆盖层（虚线框），松手后走同一上传队列并渲染附件 chip；纯文本拖拽不会激活；`12-drop-overlay` 截图 |
+| 80 | 回形针图标居中 | ✅ | `PaperclipIcon` 原字形在 24×24 网格中偏左上（中心约 9.1, 10.3），改为以墨迹中心为中心的紧致 `viewBox`；`dra-tip-anchor` 居中对齐，上传图标的视觉尺寸与相邻控件一致 |
+| 81 | 会话索引扁平化与工作区折叠 | ✅ | 工作区去掉边框/底色/阴影，行去掉色块（勾选只由复选框表达）；工作区标题是按钮（`aria-expanded` / `aria-controls` + 箭头旋转），点击独立折叠/展开，其余工作区不受影响；`05-all-sessions-folded` 截图 |
+| 82 | 派发记录弹窗 | ✅ | 与 Router 设置同尺寸 760×560（窄面板 620）；「打开 RA 会话」在底部操作区左侧并新增「关闭」；原因超 3 行 `-webkit-line-clamp: 3` + `overflow: hidden`；UI 断言宽高一致、底部按钮、三行截断与内部滚动；`06-history` 截图 |
+| 83 | 提示词双类型 tab | ✅ | 「提示词」设置用 `role=tablist` 的两个 tab 切换 **Router 提示词**（5 个变量，追加到每次 RA 任务）与 **RA 系统提示词**（4 个稳定变量，不含 `{{task}}`，替换系统提示词段）；每个 tab 有一句作用/场景说明，默认展示内置 prompt、变量标签点击插入光标、恢复默认仅重置当前 tab，跨 tab 草稿保留。删除“当前使用默认提示词……”与“插入变量”文案（UI 断言不存在）。`settings.raSystemPrompt` 持久化（去 NUL/trim/8000），`raSystemPromptForSession()` 填变量；真实 DSH `debugAgent` 组装出的 `router-agent:policy` 文本断言自定义内容替换内置 prompt 且变量已替换 |
+| 84 | 输入框粘贴附件 | ✅ | Composer textarea 的 `paste` 从 `clipboardData.items` / `files` 读取文件并走 `onAddFiles` 上传队列；UI 用 `ClipboardEvent` + `DataTransfer` 验证粘贴文件生成 chip、可仅附件发送；纯文本剪贴板 `defaultPrevented=false`（不拦截默认粘贴） |
 ## 真实环境额外验证
 
 - **RA 工具调用**：真实 DeepSeek 模型调用 `ra_tree`/`ra_brief`，给出 T2 分叉提议；确认后 fork atSeq 16。
@@ -109,7 +115,7 @@
 ## 自动化验证
 
 ```text
-npm test        115 pass
-npm run test:ui UI acceptance passed（浅色 + DSH_RA_UI_FORCE_DARK=1 深色；含时间轴对齐/收起、无原生 title/自定义 tooltip、附件上传与 chips、提案对比度、提示词设置、固定高度/思考强度/跨工作区会话索引、打开会话导航与 Router preset 工具边界）
+npm test        121 pass
+npm run test:ui UI acceptance passed（浅色 + DSH_RA_UI_FORCE_DARK=1 深色；含提示词双 tab / RA 系统提示词组装、输入框粘贴附件、时间轴对齐/收起、无原生 title/自定义 tooltip、附件上传/拖拽与 chips、提案对比度与分割线、固定高度/思考强度/跨工作区会话索引与工作区折叠、派发记录弹窗、无 inset 阴影/过渡审计、打开会话导航与 Router preset 工具边界）
 npm run check   build + test
 ```
