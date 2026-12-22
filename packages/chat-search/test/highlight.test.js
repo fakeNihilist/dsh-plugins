@@ -83,12 +83,31 @@ test('the stylesheet references its theme tokens without whitespace', () => {
   );
   for (const token of [
     '--dsw-alias-label-primary',
-    '--dsw-alias-bg-overlay',
+    '--dsw-alias-bg-layer-1',
+    '--dsw-alias-bg-layer-2',
     '--dsw-alias-border-l2',
     '--dsw-alias-state-warn-primary',
   ]) {
     assert.ok(core.STYLES.includes(`var(${token}`), `the stylesheet must reference ${token}`);
   }
+});
+
+test('the find bar uses light and dark surfaces, not the grey overlay token', () => {
+  assert.match(
+    core.STYLES,
+    /\.dcs-bar\{[^}]*background:var\(--dsw-alias-bg-layer-1\)/,
+    'light theme renders the find bar on the white raised surface',
+  );
+  assert.match(
+    core.STYLES,
+    /body\[data-ds-dark-theme\] \.dcs-bar\{background:var\(--dsw-alias-bg-layer-2\)\}/,
+    'dark theme steps the find bar down to a near-black raised surface',
+  );
+  assert.equal(
+    /\.dcs-bar\{[^}]*var\(--dsw-alias-bg-overlay\)/.test(core.STYLES),
+    false,
+    'the grey overlay token (which turns pale in dark mode) is no longer used',
+  );
 });
 
 test('painting writes both layers into the document registry', () => {
