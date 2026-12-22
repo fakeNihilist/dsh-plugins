@@ -96,6 +96,23 @@ export function Composer({
       onSend();
     }
   };
+  // Files copied from the OS or a screenshot can be pasted straight into the
+  // task field; they enter the same upload queue as the paperclip and drops.
+  const handlePaste = (event) => {
+    const clipboard = event.clipboardData;
+    if (!clipboard) return;
+    const files = [];
+    for (const item of [...(clipboard.items ?? [])]) {
+      if (item.kind !== 'file') continue;
+      const file = item.getAsFile?.();
+      if (file) files.push(file);
+    }
+    if (files.length === 0) files.push(...(clipboard.files ?? []));
+    if (files.length === 0) return;
+    if (disabled || busy || uploading || !filesAvailable) return;
+    event.preventDefault();
+    onAddFiles?.(files);
+  };
   return (
     <div className="dra-composer">
       {manual ? (
@@ -189,6 +206,7 @@ export function Composer({
       <textarea
         value={task}
         onChange={(event) => setTask(event.target.value)}
+        onPaste={handlePaste}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault();

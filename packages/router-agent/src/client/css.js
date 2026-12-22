@@ -14,7 +14,7 @@ export const CSS = `
   --dra-warn: var(--dsw-alias-state-warn-primary, #f59e0b);
   --dra-error: var(--dsw-alias-state-error-primary, #ec1313);
   --dra-ok: var(--dsw-alias-state-success-primary, #22c55e);
-  --dra-shadow: 0 12px 40px rgba(0,0,0,.22), 0 2px 8px rgba(0,0,0,.12);
+  --dra-shadow: 0 10px 30px rgba(0,0,0,.14), 0 2px 6px rgba(0,0,0,.06);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -36,6 +36,18 @@ export const CSS = `
 .dra button, .dra input, .dra textarea, .dra select { font: inherit; }
 .dra button { cursor: pointer; }
 .dra button:disabled { cursor: not-allowed; opacity: .45; }
+
+/* Base motion for every interactive control. Later class rules may extend the
+   property list; :where() keeps this fallback below their specificity. */
+.dra :where(button, a, label, input, textarea, select) {
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease,
+    box-shadow .15s ease, opacity .15s ease;
+}
+.dra-check, .dra-check-row, .dra-list-row, .dra-workspace-head, .dra-var-tag,
+.dra-select-option {
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease,
+    box-shadow .15s ease, opacity .15s ease;
+}
 
 .dra-header {
   position: relative;
@@ -122,8 +134,9 @@ export const CSS = `
   border-radius: 8px;
   background: transparent;
   color: var(--dra-text-2);
+  transition: background-color .15s ease, color .15s ease, box-shadow .15s ease;
 }
-.dra-icon-btn:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(255,255,255,.07)); color: var(--dra-text); }
+.dra-icon-btn:hover { background: color-mix(in srgb, var(--dra-text) 7%, transparent); color: var(--dra-text); }
 .dra-icon-btn[data-active="true"] { color: var(--dra-accent); background: var(--dra-accent-soft); }
 
 .dra-body {
@@ -181,7 +194,7 @@ export const CSS = `
   border: 1px solid var(--dra-border);
   border-radius: 12px;
   background: var(--dra-layer);
-  box-shadow: 0 1px 0 rgba(255,255,255,.03) inset, 0 8px 22px rgba(0,0,0,.12);
+  box-shadow: 0 1px 3px rgba(0,0,0,.05);
   cursor: pointer;
   transition: border-color .15s, box-shadow .15s, opacity .18s, transform .18s;
   user-select: none;
@@ -190,11 +203,11 @@ export const CSS = `
 }
 .dra-node:hover {
   border-color: var(--dra-border-strong);
-  box-shadow: 0 1px 0 rgba(255,255,255,.05) inset, 0 12px 28px rgba(0,0,0,.18);
+  box-shadow: 0 3px 10px rgba(0,0,0,.09);
 }
 .dra-node[data-selected="true"] {
   border-color: color-mix(in srgb, var(--dra-accent) 70%, var(--dra-border));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--dra-accent) 45%, transparent), 0 12px 30px rgba(0,0,0,.18);
+  box-shadow: 0 0 0 2px var(--dra-accent-soft);
 }
 .dra-node[data-pending="true"] {
   border-style: dashed;
@@ -205,8 +218,8 @@ export const CSS = `
 .dra-node[data-stopped="true"] { opacity: .68; }
 @keyframes dra-flash {
   0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--dra-ok) 55%, transparent); }
-  70% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--dra-ok) 0%, transparent); }
-  100% { box-shadow: 0 8px 22px rgba(0,0,0,.12); }
+  70% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--dra-ok) 0%, transparent); }
+  100% { box-shadow: 0 1px 3px rgba(0,0,0,.05); }
 }
 .dra-node-top { display: flex; align-items: flex-start; gap: 8px; }
 .dra-node-title {
@@ -322,28 +335,27 @@ export const CSS = `
   gap: 7px;
   min-width: 0;
   padding: 7px 10px;
-  border: 1px solid color-mix(in srgb, var(--dra-border) 88%, transparent);
+  border: 1px solid transparent;
   border-radius: 10px;
-  background: color-mix(in srgb, var(--dra-layer) 92%, var(--dra-bg));
-  box-shadow: 0 2px 10px rgba(0,0,0,.08);
+  background: var(--dra-layer);
+  box-shadow: 0 1px 2px rgba(0,0,0,.05);
   cursor: pointer;
-  transition: border-color .15s, box-shadow .15s, background .15s, opacity .18s;
+  transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease, opacity .18s ease;
   user-select: none;
 }
 .dra-turn:hover {
-  border-color: var(--dra-border-strong);
-  background: var(--dra-layer);
-  box-shadow: 0 4px 14px rgba(0,0,0,.12);
+  border-color: var(--dra-border);
+  box-shadow: 0 2px 6px rgba(0,0,0,.07);
 }
 .dra-turn:focus-visible {
   outline: none;
   border-color: var(--dra-accent);
-  box-shadow: 0 0 0 2px var(--dra-accent-soft), 0 4px 14px rgba(0,0,0,.12);
+  box-shadow: 0 0 0 2px var(--dra-accent-soft);
 }
 .dra-turn[data-active="true"] {
   border-color: color-mix(in srgb, var(--dra-accent) 72%, var(--dra-border));
   background: color-mix(in srgb, var(--dra-accent) 8%, var(--dra-layer));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--dra-accent) 45%, transparent), 0 4px 14px rgba(0,0,0,.14);
+  box-shadow: 0 0 0 2px var(--dra-accent-soft);
 }
 .dra-turn[data-dim="true"] { opacity: .32; }
 .dra-turn-badge {
@@ -391,6 +403,8 @@ export const CSS = `
   font-size: 12.5px;
   font-weight: 550;
   white-space: nowrap;
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease,
+    box-shadow .15s ease, filter .15s ease, opacity .15s ease;
 }
 .dra-btn:hover { border-color: var(--dra-border-strong); }
 .dra-btn-primary {
@@ -401,7 +415,7 @@ export const CSS = `
 .dra-btn-primary:hover { filter: brightness(1.06); }
 .dra-btn-danger { color: var(--dra-error); border-color: color-mix(in srgb, var(--dra-error) 40%, var(--dra-border)); background: transparent; }
 .dra-btn-ghost { border-color: transparent; background: transparent; color: var(--dra-text-2); }
-.dra-btn-ghost:hover { background: var(--dra-layer-3); color: var(--dra-text); }
+.dra-btn-ghost:hover { border-color: transparent; background: transparent; color: var(--dra-text); }
 .dra-btn-sm { height: 26px; padding: 0 9px; font-size: 12px; border-radius: 7px; }
 
 /* Custom dropdown: the closed trigger and the open list share one type scale
@@ -600,9 +614,9 @@ export const CSS = `
   gap: 5px;
   height: 22px;
   padding: 0 8px;
-  border: 1px solid var(--dra-border);
+  border: 0;
   border-radius: 999px;
-  background: var(--dra-layer);
+  background: color-mix(in srgb, var(--dra-text) 5%, var(--dra-layer));
   color: var(--dra-text-3);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -632,13 +646,14 @@ export const CSS = `
   border: 1px solid var(--dra-border-strong);
   border-radius: 13px;
   background: color-mix(in srgb, var(--dra-layer) 96%, var(--dra-bg));
-  box-shadow: 0 10px 34px rgba(0,0,0,.22);
+  box-shadow: 0 6px 22px rgba(0,0,0,.12);
   overflow: hidden;
+  transition: border-color .15s ease, box-shadow .15s ease;
 }
 .dra-manual {
   padding: 8px 10px 7px;
   border-bottom: 1px solid var(--dra-border);
-  background: color-mix(in srgb, var(--dra-accent) 7%, transparent);
+  background: color-mix(in srgb, var(--dra-accent) 5%, transparent);
 }
 .dra-manual-head {
   display: flex;
@@ -700,12 +715,13 @@ export const CSS = `
   background: transparent;
   color: var(--dra-text-3);
   font-size: 12px;
+  transition: background-color .15s ease, color .15s ease, box-shadow .15s ease;
 }
 .dra-seg-btn:hover:not(:disabled) { color: var(--dra-text); }
 .dra-seg-btn[data-active="true"] {
   background: var(--dra-layer-3);
   color: var(--dra-text);
-  box-shadow: 0 1px 2px rgba(0,0,0,.12);
+  box-shadow: 0 1px 2px rgba(0,0,0,.06);
 }
 .dra-seg-btn:disabled { opacity: .4; }
 .dra-fork-select { flex: 1 1 auto; min-width: 0; }
@@ -796,7 +812,7 @@ export const CSS = `
   border: 1px solid color-mix(in srgb, var(--dra-accent) 36%, var(--dra-border));
   border-radius: 12px;
   background: color-mix(in srgb, var(--dra-layer) 96%, var(--dra-accent) 3%);
-  box-shadow: 0 8px 26px rgba(0,0,0,.18);
+  box-shadow: 0 4px 14px rgba(0,0,0,.10);
 }
 .dra-proposal[data-auto="true"] { border-color: color-mix(in srgb, var(--dra-warn) 42%, var(--dra-border)); }
 .dra-proposal[data-issue="true"] { border-color: color-mix(in srgb, var(--dra-warn) 48%, var(--dra-border)); }
@@ -851,7 +867,7 @@ export const CSS = `
   border: 1px solid var(--dra-border-strong);
   border-radius: 10px;
   background: color-mix(in srgb, var(--dra-layer) 96%, var(--dra-bg));
-  box-shadow: 0 6px 20px rgba(0,0,0,.14);
+  box-shadow: 0 4px 14px rgba(0,0,0,.08);
   color: var(--dra-text-2);
   font-size: 12.5px;
   line-height: 1.45;
@@ -932,7 +948,7 @@ export const CSS = `
   padding: 10px 8px;
   overflow-y: auto;
   border-right: 1px solid var(--dra-border);
-  background: color-mix(in srgb, var(--dra-layer-3) 55%, var(--dra-layer));
+  background: transparent;
 }
 .dra-settings-menu-item {
   display: flex;
@@ -952,7 +968,7 @@ export const CSS = `
   cursor: pointer;
   transition: background .15s, color .15s;
 }
-.dra-settings-menu-item:hover { background: color-mix(in srgb, var(--dra-text-3) 10%, transparent); color: var(--dra-text); }
+.dra-settings-menu-item:hover { background: transparent; color: var(--dra-text); }
 .dra-settings-menu-item:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--dra-accent-soft); }
 .dra-settings-menu-item[aria-selected="true"] {
   background: var(--dra-accent-soft);
@@ -1112,7 +1128,8 @@ export const CSS = `
   border: 1px solid var(--dra-border);
   border-radius: 9px;
   background: color-mix(in srgb, var(--dra-layer) 92%, transparent);
-  box-shadow: 0 4px 14px rgba(0,0,0,.14);
+  box-shadow: 0 2px 8px rgba(0,0,0,.08);
+  transition: border-color .15s ease, box-shadow .15s ease;
 }
 .dra-zoom .dra-icon-btn { width: 26px; height: 26px; border-radius: 6px; font-size: 13px; }
 .dra-zoom-label { min-width: 38px; text-align: center; color: var(--dra-text-3); font-size: 11px; font-variant-numeric: tabular-nums; }
@@ -1157,69 +1174,27 @@ export const CSS = `
 }
 
 @media (prefers-color-scheme: light) {
-  .dra { --dra-shadow: 0 12px 36px rgba(28,36,52,.14), 0 2px 8px rgba(28,36,52,.08); }
-  .dra-node, .dra-composer, .dra-detail, .dra-modal { box-shadow: 0 8px 26px rgba(28,36,52,.10); }
+  .dra { --dra-shadow: 0 8px 26px rgba(28,36,52,.12), 0 1px 4px rgba(28,36,52,.05); }
 }
 
-/* ---- Borderless surface system: tonal depth via inset and outer shadows ---- */
+/* ---- Quiet surfaces: no inset shadows, light elevation, fewer borders ---- */
 .dra {
-  --dra-rim: inset 0 0 0 1px color-mix(in srgb, var(--dra-text) 12%, transparent);
-  --dra-rim-strong: inset 0 0 0 1px color-mix(in srgb, var(--dra-text) 21%, transparent);
-  --dra-sheen: inset 0 1px 0 rgba(255,255,255,.06);
-  --dra-shadow-sm: 0 1px 2px rgba(0,0,0,.10), 0 4px 12px rgba(0,0,0,.07);
-  --dra-shadow-md: 0 4px 14px rgba(0,0,0,.15), 0 12px 34px rgba(0,0,0,.12);
-  --dra-shadow-lg: 0 12px 42px rgba(0,0,0,.25), 0 2px 9px rgba(0,0,0,.14);
-  --dra-block-neutral: color-mix(in srgb, var(--dra-text) 8%, var(--dra-layer));
-  --dra-block-strong: color-mix(in srgb, var(--dra-text) 13%, var(--dra-layer));
+  --dra-hover: color-mix(in srgb, var(--dra-text) 6%, transparent);
+  --dra-block-neutral: color-mix(in srgb, var(--dra-text) 7%, var(--dra-layer));
+  --dra-block-strong: color-mix(in srgb, var(--dra-text) 11%, var(--dra-layer));
   --dra-fork-color: color-mix(in srgb, var(--dra-accent) 58%, #8b6cf6);
 }
 
-.dra-header, .dra-search, .dra-node, .dra-detail, .dra-turn, .dra-btn,
-.dra-select-trigger, .dra-select-pop, .dra-tip, .dra-input, .dra-chip,
-.dra-composer, .dra-manual, .dra-seg, .dra-proposal, .dra-index-banner,
-.dra-modal, .dra-workspace, .dra-list-row, .dra-check, .dra-zoom, .dra-error,
-.dra-toast { border: 0; }
+.dra-tip-anchor { align-items: center; }
+.dra-attach-btn { line-height: 0; }
 
-.dra-header { box-shadow: inset 0 -1px 0 var(--dra-border); }
-.dra-composer-bar, .dra-modal-head, .dra-modal-foot, .dra-workspace-head, .dra-detail-section {
-  border: 0;
-}
 .dra-edge[data-routed="true"] {
   stroke: var(--dra-fork-color);
   stroke-dasharray: 5 4;
   opacity: .7;
-}
-.dra-search { background: var(--dra-layer); box-shadow: var(--dra-rim), var(--dra-shadow-sm); }
-.dra-search:focus-within {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-accent) 55%, transparent), 0 0 0 3px var(--dra-accent-soft);
-}
-.dra-icon-btn { transition: background .15s, color .15s, box-shadow .15s; }
-.dra-icon-btn:hover {
-  background: color-mix(in srgb, var(--dra-text) 9%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-text) 9%, transparent);
+  transition: opacity .15s ease;
 }
 
-.dra-node {
-  background: var(--dra-layer);
-  box-shadow: var(--dra-rim), var(--dra-sheen), var(--dra-shadow-sm);
-}
-.dra-node:hover {
-  box-shadow: var(--dra-rim-strong), var(--dra-sheen), var(--dra-shadow-md);
-}
-.dra-node[data-selected="true"] {
-  box-shadow:
-    inset 0 0 0 1.5px color-mix(in srgb, var(--dra-accent) 78%, transparent),
-    inset 0 1px 0 rgba(255,255,255,.08),
-    0 0 0 3px var(--dra-accent-soft),
-    0 10px 26px rgba(0,0,0,.16);
-}
-.dra-node[data-pending="true"] {
-  border: 0;
-  box-shadow:
-    inset 0 0 0 1.5px color-mix(in srgb, var(--dra-warn) 78%, transparent),
-    var(--dra-sheen),
-    var(--dra-shadow-md);
-}
 .dra-node-turn-toggle {
   flex: 0 0 auto;
   display: inline-flex;
@@ -1233,190 +1208,35 @@ export const CSS = `
   border-radius: 6px;
   background: transparent;
   color: var(--dra-text-3);
-  box-shadow: none;
+  transition: background-color .15s ease, color .15s ease;
 }
-.dra-node-turn-toggle:hover {
-  background: var(--dra-block-strong);
-  color: var(--dra-text);
-  box-shadow: var(--dra-rim);
-}
+.dra-node-turn-toggle:hover { background: var(--dra-hover); color: var(--dra-text); }
 .dra-node[data-turns-collapsed="true"] .dra-node-turn-toggle {
   color: var(--dra-accent);
-  background: color-mix(in srgb, var(--dra-accent) 16%, transparent);
+  background: color-mix(in srgb, var(--dra-accent) 12%, transparent);
 }
 
-.dra-turn {
-  background: color-mix(in srgb, var(--dra-layer) 96%, var(--dra-bg));
-  box-shadow: var(--dra-rim), var(--dra-shadow-sm);
-}
-.dra-turn:hover {
-  background: var(--dra-block-neutral);
-  box-shadow: var(--dra-rim-strong), var(--dra-shadow-md);
-}
-.dra-turn:focus-visible {
-  box-shadow: inset 0 0 0 1px var(--dra-accent), 0 0 0 3px var(--dra-accent-soft);
-}
-.dra-turn[data-active="true"] {
-  background: color-mix(in srgb, var(--dra-accent) 14%, var(--dra-layer));
-  box-shadow:
-    inset 0 0 0 1.5px color-mix(in srgb, var(--dra-accent) 72%, transparent),
-    0 0 0 3px var(--dra-accent-soft),
-    var(--dra-shadow-md);
-}
-.dra-turn-badge { background: var(--dra-block-strong); color: var(--dra-text); }
-.dra-turn[data-active="true"] .dra-turn-badge {
-  background: color-mix(in srgb, var(--dra-accent) 24%, var(--dra-layer));
-  color: color-mix(in srgb, var(--dra-accent) 76%, var(--dra-text));
-}
-
-.dra-detail {
-  background: color-mix(in srgb, var(--dra-layer) 96%, var(--dra-bg));
-  box-shadow: var(--dra-rim-strong), var(--dra-shadow-lg);
-}
-.dra-detail-section { box-shadow: inset 0 1px 0 var(--dra-border); }
-
-.dra-btn {
-  background: color-mix(in srgb, var(--dra-text) 7%, var(--dra-layer));
-  box-shadow: var(--dra-rim), var(--dra-sheen);
-  transition: background .15s, box-shadow .15s, filter .15s;
-}
-.dra-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--dra-text) 11%, var(--dra-layer));
-  box-shadow: var(--dra-rim-strong), var(--dra-shadow-sm);
-}
-.dra-btn-primary {
-  background: var(--dra-accent);
-  color: var(--dsw-alias-label-primary-foreground, #fff);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.16), 0 3px 10px color-mix(in srgb, var(--dra-accent) 30%, transparent);
-}
-.dra-btn-primary:hover:not(:disabled) {
-  background: var(--dra-accent);
-  filter: brightness(1.06);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.2), 0 5px 14px color-mix(in srgb, var(--dra-accent) 36%, transparent);
-}
-.dra-btn-danger {
-  background: color-mix(in srgb, var(--dra-error) 10%, var(--dra-layer));
-  color: var(--dra-error);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-error) 34%, transparent);
-}
-.dra-btn-danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--dra-error) 16%, var(--dra-layer));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-error) 46%, transparent), var(--dra-shadow-sm);
-}
-.dra-btn-ghost { background: transparent; box-shadow: none; }
-.dra-btn-ghost:hover:not(:disabled) {
-  background: var(--dra-block-neutral);
-  box-shadow: var(--dra-rim);
-}
-
-.dra-select-trigger {
-  background: var(--dra-layer);
-  box-shadow: var(--dra-rim), var(--dra-shadow-sm);
-}
-.dra-select-trigger:hover {
-  background: var(--dra-block-neutral);
-  box-shadow: var(--dra-rim-strong), var(--dra-shadow-sm);
-}
-.dra-select-trigger:focus-visible, .dra-select-trigger[aria-expanded="true"] {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-accent) 55%, transparent), 0 0 0 3px var(--dra-accent-soft);
-}
-.dra-select-pop {
-  background: var(--dra-layer);
-  box-shadow: var(--dra-rim-strong), var(--dra-shadow-lg);
-}
-.dra-select-option[data-active="true"] { background: color-mix(in srgb, var(--dra-text) 9%, transparent); }
-.dra-select-option[data-selected="true"] {
-  background: color-mix(in srgb, var(--dra-accent) 20%, var(--dra-layer));
-  color: color-mix(in srgb, var(--dra-accent) 78%, var(--dra-text));
-}
-
-.dra-input {
-  background: var(--dra-block-neutral);
-  box-shadow: var(--dra-rim), var(--dra-shadow-sm);
-}
-.dra-input:focus {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-accent) 55%, transparent), 0 0 0 3px var(--dra-accent-soft);
-}
-
-.dra-composer {
-  background: color-mix(in srgb, var(--dra-layer) 96%, var(--dra-bg));
-  box-shadow: var(--dra-rim-strong), var(--dra-shadow-lg);
-}
-.dra-manual {
-  background: color-mix(in srgb, var(--dra-accent) 10%, var(--dra-layer));
-  box-shadow: inset 0 -1px 0 var(--dra-border);
-}
-.dra-seg { background: var(--dra-layer); box-shadow: var(--dra-rim), var(--dra-shadow-sm); }
-.dra-seg-btn[data-active="true"] {
-  background: color-mix(in srgb, var(--dra-accent) 18%, var(--dra-layer));
-  color: var(--dra-text);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-accent) 26%, transparent), 0 1px 3px rgba(0,0,0,.12);
-}
-.dra-composer-bar { box-shadow: inset 0 1px 0 var(--dra-border); }
-.dra-switch { box-shadow: inset 0 0 0 1px rgba(0,0,0,.12); }
-
-.dra-zoom {
-  background: color-mix(in srgb, var(--dra-layer) 96%, transparent);
-  box-shadow: var(--dra-rim-strong), var(--dra-shadow-md);
-}
-.dra-zoom .dra-icon-btn:hover { box-shadow: none; }
-.dra-chip { background: var(--dra-block-neutral); box-shadow: var(--dra-rim); }
-.dra-index-banner {
-  background: color-mix(in srgb, var(--dra-layer) 96%, var(--dra-bg));
-  box-shadow: var(--dra-rim-strong), var(--dra-shadow-md);
-}
-.dra-error {
-  background: color-mix(in srgb, var(--dra-error) 12%, var(--dra-layer));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-error) 34%, transparent);
-}
-.dra-toast {
-  position: absolute;
-  z-index: 30;
-  left: 50%;
-  top: 62px;
-  transform: translateX(-50%);
-  width: max-content;
-  max-width: min(520px, calc(100% - 24px));
-  padding: 9px 13px;
-  border-radius: 10px;
-  background: var(--dra-layer);
-  color: var(--dra-text);
-  font-size: 12.5px;
-  font-weight: 600;
-  text-align: center;
-  box-shadow: var(--dra-rim-strong), var(--dra-shadow-lg);
-}
-
-/* ---- Proposal card: high-contrast information blocks in both themes ---- */
+/* ---- Pending proposal: divider-led sections, no colour blocks ---- */
 .dra-proposal {
   --dra-action-color: var(--dra-accent);
+  border-color: var(--dra-border);
   background: var(--dra-layer);
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--dra-action-color) 40%, transparent),
-    inset 0 1px 0 rgba(255,255,255,.08),
-    var(--dra-shadow-lg);
 }
+.dra-proposal[data-auto="true"], .dra-proposal[data-issue="true"] { border-color: var(--dra-border); }
 .dra-proposal[data-action="fork"] { --dra-action-color: var(--dra-fork-color); }
 .dra-proposal[data-action="new"] { --dra-action-color: var(--dra-ok); }
 .dra-proposal[data-action="ask"], .dra-proposal[data-auto="true"], .dra-proposal[data-issue="true"] {
   --dra-action-color: var(--dra-warn);
 }
 .dra-proposal-head { align-items: center; min-width: 0; gap: 7px; }
-.dra-queue-badge {
-  background: var(--dra-block-neutral);
-  color: var(--dra-text);
-  box-shadow: var(--dra-rim);
-}
+.dra-proposal .dra-badge { background: transparent; }
 .dra-action-badge {
-  flex: 0 0 auto;
-  height: 21px;
-  padding: 0 8px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--dra-action-color) 22%, var(--dra-layer));
-  color: color-mix(in srgb, var(--dra-action-color) 78%, var(--dra-text));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-action-color) 36%, transparent);
+  height: auto;
+  padding: 0;
+  color: var(--dra-action-color);
   font-weight: 700;
 }
+.dra-queue-badge { background: transparent; color: var(--dra-text-3); padding: 0 2px; }
 .dra-proposal-title {
   min-width: 0;
   overflow: hidden;
@@ -1426,11 +1246,12 @@ export const CSS = `
   font-size: 12.5px;
   font-weight: 650;
 }
-.dra-proposal-blocks { display: flex; flex-direction: column; gap: 7px; margin-top: 9px; }
+.dra-proposal-blocks { display: flex; flex-direction: column; gap: 9px; margin-top: 9px; }
 .dra-proposal-block {
-  padding: 8px 10px;
-  border-radius: 9px;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-text) 8%, transparent), inset 0 1px 0 rgba(255,255,255,.05);
+  padding: 9px 0 0;
+  border-top: 1px solid var(--dra-border);
+  border-radius: 0;
+  background: transparent;
 }
 .dra-proposal .dra-proposal-task, .dra-proposal .dra-proposal-reason {
   display: block;
@@ -1452,51 +1273,42 @@ export const CSS = `
 }
 .dra-block-label, .dra-fact-label {
   display: block;
-  color: var(--dra-text);
+  color: var(--dra-text-2);
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: .35px;
 }
-.dra-proposal-task { background: var(--dra-block-neutral); }
-.dra-proposal-reason {
-  background: color-mix(in srgb, var(--dra-action-color) 15%, var(--dra-layer));
-  box-shadow:
-    inset 3px 0 0 var(--dra-action-color),
-    inset 0 0 0 1px color-mix(in srgb, var(--dra-action-color) 26%, transparent),
-    inset 0 1px 0 rgba(255,255,255,.05);
+.dra-proposal-files .dra-file-size { color: var(--dra-text); }
+.dra-proposal-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0;
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px solid var(--dra-border);
 }
-.dra-proposal-files {
-  background: color-mix(in srgb, var(--dra-warn) 13%, var(--dra-layer));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-warn) 28%, transparent), inset 0 1px 0 rgba(255,255,255,.05);
-}
-.dra-proposal-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
 .dra-proposal-fact {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
-  min-height: 36px;
-  padding: 7px 10px;
-  border-radius: 9px;
-  background: var(--dra-block-strong);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-text) 11%, transparent), inset 0 1px 0 rgba(255,255,255,.05);
+  min-height: 0;
+  padding: 0 12px 0 0;
+  border-radius: 0;
+  background: transparent;
 }
-.dra-proposal-fact[data-fact="target"] {
-  background: color-mix(in srgb, var(--dra-action-color) 20%, var(--dra-layer));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-action-color) 34%, transparent), inset 0 1px 0 rgba(255,255,255,.05);
+.dra-proposal-fact + .dra-proposal-fact {
+  border-left: 1px solid var(--dra-border);
+  padding-left: 12px;
 }
-.dra-proposal-fact[data-fact="target"] .dra-fact-label {
-  color: color-mix(in srgb, var(--dra-action-color) 48%, var(--dra-text));
-}
-.dra-proposal-fact[data-fact="settings"] {
-  background: color-mix(in srgb, var(--dra-text) 12%, var(--dra-layer));
-}
-.dra-proposal-delta {
+.dra-proposal-fact.dra-proposal-delta {
   grid-column: 1 / -1;
-  background: color-mix(in srgb, var(--dra-warn) 17%, var(--dra-layer));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-warn) 34%, transparent);
+  margin-top: 9px;
+  padding: 9px 0 0;
+  border-left: 0;
+  border-top: 1px solid var(--dra-border);
+  background: transparent;
 }
-.dra-proposal-delta .dra-fact-label { color: color-mix(in srgb, var(--dra-warn) 48%, var(--dra-text)); }
 .dra-fact-value {
   flex: 1 1 auto;
   min-width: 0;
@@ -1509,9 +1321,9 @@ export const CSS = `
 }
 .dra-proposal-queue {
   flex: 0 0 auto;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--dra-warn) 26%, var(--dra-layer));
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   color: color-mix(in srgb, var(--dra-warn) 72%, var(--dra-text));
   font-size: 10.5px;
   font-weight: 700;
@@ -1519,7 +1331,7 @@ export const CSS = `
 .dra-proposal-actions {
   margin-top: 10px;
   padding-top: 10px;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--dra-text) 10%, transparent);
+  border-top: 1px solid var(--dra-border);
 }
 .dra-proposal-row { margin-top: 2px; }
 
@@ -1542,9 +1354,8 @@ export const CSS = `
   height: 24px;
   padding: 0 6px;
   border-radius: 6px;
-  background: color-mix(in srgb, var(--dra-text) 10%, var(--dra-layer));
+  background: var(--dra-hover);
   color: var(--dra-text);
-  box-shadow: var(--dra-rim), inset 0 1px 0 rgba(255,255,255,.04);
   font-size: 11.5px;
 }
 .dra-file-chip > svg { flex: 0 0 auto; color: var(--dra-action-color, var(--dra-accent)); }
@@ -1555,7 +1366,6 @@ export const CSS = `
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.dra-proposal-files .dra-file-size { color: var(--dra-text); }
 .dra-file-size {
   flex: 0 0 auto;
   color: var(--dra-text-2);
@@ -1575,28 +1385,40 @@ export const CSS = `
   border-radius: 4px;
   background: transparent;
   color: var(--dra-text-2);
+  transition: background-color .15s ease, color .15s ease;
 }
-.dra-file-remove:hover { background: color-mix(in srgb, var(--dra-text) 14%, transparent); color: var(--dra-text); }
+.dra-file-remove:hover { background: color-mix(in srgb, var(--dra-text) 10%, transparent); color: var(--dra-text); }
 .dra-spin-sm { width: 11px; height: 11px; border-width: 1.5px; }
 .dra-list-badges { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .dra-file-count { gap: 3px; }
 
 /* ---- Settings, modals and lists ---- */
 .dra-modal {
-  background: var(--dra-layer);
-  box-shadow: var(--dra-rim-strong), var(--dra-shadow-lg);
+  box-shadow: 0 10px 30px rgba(0,0,0,.14), 0 2px 6px rgba(0,0,0,.06);
 }
-.dra-modal-head { box-shadow: inset 0 -1px 0 var(--dra-border); }
-.dra-modal-foot { box-shadow: inset 0 1px 0 var(--dra-border); }
-.dra-settings-menu {
-  border-right: 0;
-  background: color-mix(in srgb, var(--dra-text) 4%, var(--dra-layer));
-  box-shadow: inset -1px 0 0 var(--dra-border);
+.dra-modal-history {
+  width: min(760px, 100%);
+  height: min(560px, calc(100% - 40px));
+  max-height: min(560px, calc(100% - 40px));
 }
-.dra-settings-menu-item[aria-selected="true"] {
-  background: color-mix(in srgb, var(--dra-accent) 20%, var(--dra-layer));
-  color: color-mix(in srgb, var(--dra-accent) 76%, var(--dra-text));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-accent) 22%, transparent);
+.dra-history-list { gap: 0; margin-top: 0; }
+.dra-history-list .dra-list-row {
+  padding: 10px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--dra-border);
+  border-radius: 0;
+  background: transparent;
+}
+.dra-history-list .dra-list-row:last-child { border-bottom: 0; }
+.dra-history-reason {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  margin-top: 3px;
+  line-height: 1.5;
+  white-space: normal;
+  word-break: break-word;
 }
 .dra-settings-title-row { display: flex; align-items: center; gap: 6px; }
 .dra-settings-reset { width: 26px; height: 26px; margin-left: auto; }
@@ -1609,57 +1431,181 @@ export const CSS = `
   color: var(--dra-text-2);
   cursor: help;
 }
-.dra-setting-row { border-bottom: 0; box-shadow: inset 0 -1px 0 var(--dra-border); }
-.dra-setting-row:last-child { box-shadow: none; }
+.dra-prompt-tabs {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 4px 0 8px;
+  border-bottom: 1px solid var(--dra-border);
+}
+.dra-prompt-tab {
+  margin-bottom: -1px;
+  padding: 5px 2px 7px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--dra-text-3);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: color .15s ease, border-color .15s ease;
+}
+.dra-prompt-tab:hover { color: var(--dra-text); }
+.dra-prompt-tab[aria-selected="true"] {
+  border-bottom-color: var(--dra-accent);
+  color: var(--dra-accent);
+  font-weight: 650;
+}
+.dra-prompt-panel { min-height: 0; }
+.dra-prompt-help {
+  margin: 0 0 9px;
+  color: var(--dra-text-2);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
 .dra-prompt-input {
   width: 100%;
-  min-height: 240px;
-  height: 340px;
+  min-height: 170px;
+  height: 230px;
   resize: vertical;
   padding: 10px 11px;
-  border: 0;
+  border: 1px solid var(--dra-border);
   border-radius: 10px;
   outline: 0;
-  background: color-mix(in srgb, var(--dra-text) 7%, var(--dra-layer));
+  background: var(--dra-layer);
   color: var(--dra-text);
   font-family: var(--dsw-font-family-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
   font-size: 12.5px;
   line-height: 1.55;
-  box-shadow: var(--dra-rim), var(--dra-shadow-sm);
+  transition: border-color .15s ease, box-shadow .15s ease;
 }
-.dra-prompt-input::placeholder { color: var(--dra-text-2); }
+.dra-prompt-input::placeholder { color: var(--dra-text-3); }
 .dra-prompt-input:focus {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-accent) 55%, transparent), 0 0 0 3px var(--dra-accent-soft);
+  border-color: color-mix(in srgb, var(--dra-accent) 55%, var(--dra-border));
+  box-shadow: 0 0 0 3px var(--dra-accent-soft);
 }
+.dra-prompt-vars { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 9px; }
+.dra-var-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--dra-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dra-text-2);
+  font-family: var(--dsw-font-family-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+.dra-var-tag:hover {
+  border-color: color-mix(in srgb, var(--dra-accent) 40%, var(--dra-border));
+  background: var(--dra-accent-soft);
+  color: var(--dra-accent);
+}
+
+/* ---- Session index: flat rows, dividers and collapsible workspaces ---- */
 .dra-workspace {
-  background: color-mix(in srgb, var(--dra-text) 3%, var(--dra-layer));
-  box-shadow: var(--dra-rim), var(--dra-shadow-sm);
+  flex: 0 0 auto;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
+.dra-workspace + .dra-workspace { border-top: 1px solid var(--dra-border); }
 .dra-workspace-head {
-  background: var(--dra-block-neutral);
-  box-shadow: inset 0 -1px 0 var(--dra-border);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dra-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
-.dra-workspace-rows .dra-list-row {
-  background: color-mix(in srgb, var(--dra-text) 4%, var(--dra-layer));
-  box-shadow: var(--dra-rim);
+.dra-workspace-head:hover .dra-workspace-name { color: var(--dra-accent); }
+.dra-workspace-chevron {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--dra-text-3);
+  transition: transform .16s ease, color .15s ease;
 }
-.dra-list-row {
-  background: color-mix(in srgb, var(--dra-text) 5%, var(--dra-layer));
-  box-shadow: var(--dra-rim);
+.dra-workspace-head[aria-expanded="false"] .dra-workspace-chevron { transform: rotate(-90deg); }
+.dra-workspace-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 650;
+  transition: color .15s ease;
 }
-.dra-list-row:hover { box-shadow: var(--dra-rim-strong), var(--dra-shadow-sm); }
-.dra-check-row { border: 0; box-shadow: var(--dra-rim); }
-.dra-check-row:hover { box-shadow: var(--dra-rim-strong), var(--dra-shadow-sm); }
-.dra-check-row[data-checked="true"] {
-  background: color-mix(in srgb, var(--dra-accent) 12%, var(--dra-layer));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-accent) 32%, transparent), var(--dra-shadow-sm);
+.dra-workspace-count {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--dra-text-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
-.dra-check { border: 0; box-shadow: var(--dra-rim-strong); }
-.dra-check:checked {
-  background: var(--dra-accent);
-  box-shadow: inset 0 0 0 1px var(--dra-accent), 0 2px 6px color-mix(in srgb, var(--dra-accent) 30%, transparent);
+.dra-workspace-rows { display: flex; flex-direction: column; gap: 0; padding: 0 0 6px 18px; }
+.dra-workspace-rows[hidden] { display: none; }
+.dra-workspace-rows .dra-list-row { padding: 6px 6px; border: 0; border-radius: 7px; background: transparent; }
+.dra-workspace-rows .dra-list-row:hover { background: var(--dra-hover); }
+.dra-workspace-rows .dra-list-title { font-size: 12.5px; font-weight: 500; }
+.dra-workspace-rows .dra-list-sub { margin-top: 1px; font-size: 11px; }
+.dra-check-row { cursor: pointer; user-select: none; }
+.dra-check-row:hover { border-color: transparent; }
+.dra-workspace-rows .dra-check-row[data-checked="true"] { background: transparent; }
+.dra-workspace-rows .dra-check-row[data-checked="true"]:hover { background: var(--dra-hover); }
+
+/* ---- File drop target ---- */
+.dra-drop {
+  position: absolute;
+  inset: 10px;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px dashed color-mix(in srgb, var(--dra-accent) 55%, var(--dra-border));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--dra-layer) 88%, transparent);
+  color: var(--dra-text);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity .18s ease, visibility .18s ease;
 }
-.dra-check:focus-visible { box-shadow: inset 0 0 0 1px var(--dra-accent), 0 0 0 3px var(--dra-accent-soft); }
+.dra-drop[data-drop-active="true"] { opacity: 1; visibility: visible; }
+.dra-drop > svg { color: var(--dra-accent); }
+.dra-drop-title { font-size: 13px; font-weight: 650; }
+.dra-drop-hint { color: var(--dra-text-3); font-size: 11.5px; }
+
+.dra-toast {
+  position: absolute;
+  z-index: 30;
+  left: 50%;
+  top: 62px;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(520px, calc(100% - 24px));
+  padding: 9px 13px;
+  border-radius: 10px;
+  background: var(--dra-layer);
+  color: var(--dra-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: center;
+  box-shadow: 0 4px 16px rgba(0,0,0,.12);
+}
 
 /* ---- Custom tooltip, flipped above or below the anchor ---- */
 .dra-tip-anchor {
@@ -1676,6 +1622,7 @@ export const CSS = `
   width: max-content;
   max-width: min(290px, calc(100% - 16px));
   padding: 6px 9px;
+  border: 0;
   border-radius: 7px;
   background: color-mix(in srgb, var(--dra-text) 92%, var(--dra-layer));
   color: var(--dra-bg);
@@ -1686,7 +1633,7 @@ export const CSS = `
   text-align: left;
   pointer-events: none;
   transform: translate(-50%, -100%);
-  box-shadow: var(--dra-rim-strong), var(--dra-shadow-md);
+  box-shadow: 0 2px 8px rgba(0,0,0,.14);
 }
 .dra-tip[data-side="bottom"] { transform: translate(-50%, 0); }
 @keyframes dra-tip-fade { from { opacity: 0; } to { opacity: 1; } }
@@ -1703,9 +1650,19 @@ export const CSS = `
 }
 .dra-tip[data-side="bottom"]::after { bottom: auto; top: -3px; }
 
+@container (max-width: 680px) {
+  .dra-modal-settings, .dra-modal-history { width: min(620px, 100%); }
+}
 @container (max-width: 520px) {
   .dra-proposal-facts { grid-template-columns: 1fr; }
-  .dra-proposal-delta { grid-column: auto; }
+  .dra-proposal-fact + .dra-proposal-fact {
+    margin-top: 8px;
+    padding-top: 8px;
+    padding-left: 0;
+    border-left: 0;
+    border-top: 1px solid var(--dra-border);
+  }
+  .dra-proposal-fact.dra-proposal-delta { margin-top: 8px; padding-top: 8px; }
   .dra-file-name { max-width: 110px; }
   .dra-composer-files { max-height: 72px; }
 }

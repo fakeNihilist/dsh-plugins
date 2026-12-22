@@ -1,8 +1,14 @@
-import React, { useState } from 'react';
-import { CloseIcon, FileIcon, InfoIcon, ResetIcon } from './icons.jsx';
+import React, { useEffect, useRef, useState } from 'react';
+import { ChevronDownIcon, CloseIcon, FileIcon, InfoIcon, ResetIcon } from './icons.jsx';
 import { Select } from './Select.jsx';
 import { Tip } from './Tooltip.jsx';
 import { formatBytes } from './format.js';
+import {
+  DEFAULT_RA_SYSTEM_PROMPT,
+  DEFAULT_ROUTER_PROMPT,
+  RA_SYSTEM_PROMPT_VARIABLES,
+  ROUTER_PROMPT_VARIABLES,
+} from '../shared/router-prompt.js';
 
 function tokens(value) {
   if (value === null || value === undefined) return '—';
@@ -104,7 +110,16 @@ export function SettingsModal({
   const [autoAsk, setAutoAsk] = useState(settings?.autoAsk ?? 'keep');
   const [trackingDays, setTrackingDays] = useState(String(settings?.trackingDays ?? 7));
   const [showTurns, setShowTurns] = useState(!!settings?.showTurns);
-  const [routerPrompt, setRouterPrompt] = useState(settings?.routerPrompt ?? '');
+  // The editor always shows the effective prompt: a saved custom prompt or the
+  // built-in default. Saving the untouched default stores '' so it keeps
+  // following the default prompt in later versions.
+  const [routerPrompt, setRouterPrompt] = useState(() =>
+    settings?.routerPrompt?.trim() ? settings.routerPrompt : DEFAULT_ROUTER_PROMPT,
+  );
+  const [raSystemPrompt, setRaSystemPrompt] = useState(() =>
+    settings?.raSystemPrompt?.trim() ? settings.raSystemPrompt : DEFAULT_RA_SYSTEM_PROMPT,
+  );
+  const [promptTab, setPromptTab] = useState('router');
   const [busy, setBusy] = useState(false);
   const [section, setSection] = useState('display');
   const [sessionGroups, setSessionGroups] = useState(null);
@@ -113,6 +128,10 @@ export function SettingsModal({
   const [sessionsBusy, setSessionsBusy] = useState(false);
   const [sessionsError, setSessionsError] = useState('');
   const [workspaceFilter, setWorkspaceFilter] = useState('');
+  const [collapsedGroups, setCollapsedGroups] = useState(() => new Set());
+  const promptInputRef = useRef(null);
+  const promptSelection = useRef(null);
+  const promptPendingCaret = useRef(null);
   const groups = models?.groups ?? [];
   // The dropdown no longer offers a "deployment default" row. When the user
   // leaves the preselected default untouched, saving null keeps following the
@@ -160,6 +179,73 @@ export function SettingsModal({
     if (track.length || untrack.length) changes.push({ project: group.project, track, untrack });
   }
   const changedCount = changes.reduce((sum, change) => sum + change.track.length + change.untrack.length, 0);
+  const promptIsDefault = routerPrompt.trim() === DEFAULT_ROUTER_PROMPT.trim();
+  const raSystemPromptIsDefault =
+    raSystemPrompt.trim() === DEFAULT_RA_SYSTEM_PROMPT.trim();
+  const activePromptIsDefault =
+    promptTab === 'router' ? promptIsDefault : raSystemPromptIsDefault;
+  const activePromptVariables =
+    promptTab === 'router' ? ROUTER_PROMPT_VARIABLES : RA_SYSTEM_PROMPT_VARIABLES;
+
+  // Focus the prompt editor after a variable-tag insertion and restore the
+  // caret right after the inserted text.
+  useEffect(() => {
+    if (promptPendingCaret.current === null) return;
+    const caret = promptPendingCaret.current;
+    promptPendingCaret.current = null;
+    const area = promptInputRef.current;
+    if (!area) return;
+    area.focus();
+    area.setSelectionRange(caret, caret);
+  }, [routerPrompt, raSystemPrompt]);
+
+  const rememberPromptSelection = () => {
+    const area = promptInputRef.current;
+    if (!area) return;
+    promptSelection.current = { start: area.selectionStart, end: area.selectionEnd };
+  };
+
+  const insertPromptVariable = (token) => {
+    const area = promptInputRef.current;
+    const current = promptTab === 'router' ? routerPrompt : raSystemPrompt;
+    const focused = area && document.activeElement === area;
+    const start = focused
+      ? area.selectionStart
+      : promptSelection.current?.start ?? current.length;
+    const end = focused
+      ? area.selectionEnd
+      : promptSelection.current?.end ?? start;
+    const next = current.slice(0, start) + token + current.slice(end);
+    if (next.length > 8000) return;
+    promptPendingCaret.current = start + token.length;
+    if (promptTab === 'router') setRouterPrompt(next);
+    else setRaSystemPrompt(next);
+  };
+
+  const showPromptTab = (next) => {
+    if (next === promptTab) return;
+    promptSelection.current = null;
+    setPromptTab(next);
+  };
+
+  const resetActivePrompt = () => {
+    if (promptTab === 'router') {
+      promptPendingCaret.current = DEFAULT_ROUTER_PROMPT.length;
+      setRouterPrompt(DEFAULT_ROUTER_PROMPT);
+    } else {
+      promptPendingCaret.current = DEFAULT_RA_SYSTEM_PROMPT.length;
+      setRaSystemPrompt(DEFAULT_RA_SYSTEM_PROMPT);
+    }
+  };
+
+  const toggleGroup = (project) => {
+    setCollapsedGroups((current) => {
+      const next = new Set(current);
+      if (next.has(project)) next.delete(project);
+      else next.add(project);
+      return next;
+    });
+  };
 
   const fetchGroups = async () => {
     const list = await onLoadWorkspaces?.();
@@ -227,7 +313,8 @@ export function SettingsModal({
         autoAsk,
         trackingDays: Number(trackingDays),
         showTurns,
-        routerPrompt,
+        routerPrompt: promptIsDefault ? '' : routerPrompt,
+        raSystemPrompt: raSystemPromptIsDefault ? '' : raSystemPrompt,
       });
       onClose?.();
     } catch {
@@ -424,29 +511,93 @@ export function SettingsModal({
           {section === 'prompt' ? (
             <div className="dra-settings-group" data-settings-panel="prompt">
               <div className="dra-settings-title dra-settings-title-row">
-                <span>Router 提示词</span>
+                <span>提示词</span>
                 <Tip asChild label="恢复默认">
                   <button
                     className="dra-icon-btn dra-settings-reset"
                     type="button"
-                    aria-label="恢复默认提示词"
-                    disabled={!routerPrompt.trim()}
-                    onClick={() => setRouterPrompt('')}
+                    aria-label={promptTab === 'router' ? '恢复默认提示词' : '恢复默认系统提示词'}
+                    disabled={activePromptIsDefault}
+                    onClick={resetActivePrompt}
                   >
                     <ResetIcon width={14} height={14} />
                   </button>
                 </Tip>
               </div>
-              <textarea
-                id="dra-router-prompt"
-                className="dra-prompt-input"
-                value={routerPrompt}
-                onChange={(event) => setRouterPrompt(event.target.value)}
-                placeholder="留空使用内置提示词"
-                aria-label="Router 自定义提示词"
-                maxLength={8000}
-                spellCheck={false}
-              />
+              <div className="dra-prompt-tabs" role="tablist" aria-label="提示词类型">
+                <button
+                  className="dra-prompt-tab"
+                  type="button"
+                  role="tab"
+                  id="dra-prompt-tab-router"
+                  aria-selected={promptTab === 'router'}
+                  aria-controls="dra-prompt-panel-router"
+                  data-prompt-tab="router"
+                  onClick={() => showPromptTab('router')}
+                >
+                  Router 提示词
+                </button>
+                <button
+                  className="dra-prompt-tab"
+                  type="button"
+                  role="tab"
+                  id="dra-prompt-tab-system"
+                  aria-selected={promptTab === 'system'}
+                  aria-controls="dra-prompt-panel-system"
+                  data-prompt-tab="system"
+                  onClick={() => showPromptTab('system')}
+                >
+                  RA 系统提示词
+                </button>
+              </div>
+              <div
+                className="dra-prompt-panel"
+                id={`dra-prompt-panel-${promptTab}`}
+                role="tabpanel"
+                aria-labelledby={`dra-prompt-tab-${promptTab}`}
+                data-prompt-panel={promptTab}
+              >
+                <p className="dra-prompt-help">
+                  {promptTab === 'router'
+                    ? '每次把任务交给 Router 时追加的项目级指令，适合写“优先延续哪类会话”等路由偏好；支持下方变量。'
+                    : 'Router Agent 的系统提示词，定义它的角色、路由原则与工具用法；适合调整整体行为，修改时请保留四个 ra_* 工具的调用约束。'}
+                </p>
+                <textarea
+                  id={promptTab === 'router' ? 'dra-router-prompt' : 'dra-ra-system-prompt'}
+                  ref={promptInputRef}
+                  className="dra-prompt-input"
+                  value={promptTab === 'router' ? routerPrompt : raSystemPrompt}
+                  onChange={(event) => {
+                    if (promptTab === 'router') setRouterPrompt(event.target.value);
+                    else setRaSystemPrompt(event.target.value);
+                  }}
+                  onSelect={rememberPromptSelection}
+                  onKeyUp={rememberPromptSelection}
+                  onClick={rememberPromptSelection}
+                  onBlur={rememberPromptSelection}
+                  placeholder={promptTab === 'router' ? '输入 Router 提示词…' : '输入 RA 系统提示词…'}
+                  aria-label={promptTab === 'router' ? 'Router 自定义提示词' : 'RA 系统提示词'}
+                  maxLength={8000}
+                  spellCheck={false}
+                  data-prompt-default={activePromptIsDefault ? 'true' : 'false'}
+                />
+                <div className="dra-prompt-vars" aria-label="可用变量">
+                  {activePromptVariables.map((item) => (
+                    <Tip key={item.key} asChild label={`${item.label} · ${item.description}`}>
+                      <button
+                        className="dra-var-tag"
+                        type="button"
+                        aria-label={`插入变量 ${item.token}`}
+                        data-var={item.token}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => insertPromptVariable(item.token)}
+                      >
+                        {item.token}
+                      </button>
+                    </Tip>
+                  ))}
+                </div>
+              </div>
             </div>
           ) : null}
 
@@ -491,18 +642,32 @@ export function SettingsModal({
               ) : null}
               {sessionGroups && sessionGroups.length > 0 ? (
                 <div className="dra-workspace-groups">
-                  {visibleGroups.map((group) => {
+                  {visibleGroups.map((group, groupIndex) => {
                     const items = group.sessions ?? [];
                     const checkedCount = items.filter((item) => ticks[item.sessionId]).length;
+                    const collapsed = collapsedGroups.has(group.project);
                     return (
                       <section className="dra-workspace" data-workspace={group.project} key={group.project}>
-                        <div className="dra-workspace-head">
+                        <button
+                          className="dra-workspace-head"
+                          type="button"
+                          aria-expanded={!collapsed}
+                          aria-controls={`dra-workspace-rows-${groupIndex}`}
+                          onClick={() => toggleGroup(group.project)}
+                        >
+                          <span className="dra-workspace-chevron" aria-hidden="true">
+                            <ChevronDownIcon width={13} height={13} />
+                          </span>
                           <Tip asChild label={group.project}>
                             <span className="dra-workspace-name">{group.name}</span>
                           </Tip>
                           <span className="dra-workspace-count">已索引 {checkedCount} / {items.length}</span>
-                        </div>
-                        <div className="dra-workspace-rows">
+                        </button>
+                        <div
+                          className="dra-workspace-rows"
+                          id={`dra-workspace-rows-${groupIndex}`}
+                          hidden={collapsed}
+                        >
                           {items.map((item) => {
                             const checked = !!ticks[item.sessionId];
                             return (
@@ -591,25 +756,13 @@ export function SettingsModal({
 export function HistoryModal({ ra, history, onOpenRA, onClose }) {
   const rows = history ?? [];
   return (
-    <Mask onClose={onClose} label="派发记录">
+    <Mask onClose={onClose} label="派发记录" className="dra-modal-history">
       <Head title="派发记录" onClose={onClose} />
       <div className="dra-modal-body">
-        <div className="dra-detail-row" style={{ marginTop: 0 }}>
-          <Tip label={ra?.sessionId ? '在 DSH 中打开 Router 会话' : '还没有 Router 会话'}>
-            <button
-              className="dra-btn dra-btn-sm"
-              type="button"
-              disabled={!ra?.sessionId}
-              onClick={() => onOpenRA?.(ra.sessionId)}
-            >
-              打开 RA 会话
-            </button>
-          </Tip>
-        </div>
         {rows.length === 0 ? (
           <div className="dra-settings-empty">暂无记录</div>
         ) : (
-          <div className="dra-list" style={{ marginTop: 10 }}>
+          <div className="dra-list dra-history-list">
             {rows.map((row) => (
               <div className="dra-list-row" key={row.id}>
                 <div className="dra-grow">
@@ -618,7 +771,9 @@ export function HistoryModal({ ra, history, onOpenRA, onClose }) {
                     {actionLabel(row.action)} · {row.targetTitle ?? row.targetSessionId ?? '新会话'} ·{' '}
                     {resultLabel(row.result)} · {new Date(row.at).toLocaleString('zh-CN', { hour12: false })}
                   </div>
-                  {row.reason ? <div className="dra-list-sub">{row.reason}</div> : null}
+                  {row.reason ? (
+                    <div className="dra-list-sub dra-history-reason">{row.reason}</div>
+                  ) : null}
                 </div>
                 <div className="dra-list-badges">
                   {row.attachments?.length ? (
@@ -640,6 +795,22 @@ export function HistoryModal({ ra, history, onOpenRA, onClose }) {
             ))}
           </div>
         )}
+      </div>
+      <div className="dra-modal-foot">
+        <Tip label={ra?.sessionId ? '在 DSH 中打开 Router 会话' : '还没有 Router 会话'}>
+          <button
+            className="dra-btn"
+            type="button"
+            disabled={!ra?.sessionId}
+            onClick={() => onOpenRA?.(ra.sessionId)}
+          >
+            打开 RA 会话
+          </button>
+        </Tip>
+        <span className="dra-spacer" />
+        <button className="dra-btn" type="button" onClick={onClose}>
+          关闭
+        </button>
       </div>
     </Mask>
   );

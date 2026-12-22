@@ -97,7 +97,10 @@ export function StopIcon(props) {
 
 export function PaperclipIcon(props) {
   return (
-    <svg {...base} {...props}>
+    // The glyph's own bounds are off-centre in the 24×24 grid (its ink centre is
+    // about 9.1, 10.3). A tight viewBox centred on that ink keeps the upload
+    // entry visually centred inside its button at every size.
+    <svg {...base} viewBox="0.14 1.27 18 18" {...props}>
       <path d="m9.5 7.2-4.7 4.7a2.7 2.7 0 0 0 3.8 3.8l6.1-6.1a4.1 4.1 0 0 0-5.8-5.8L3.6 9.1a5.4 5.4 0 0 0 7.6 7.6l4.3-4.3" />
     </svg>
   );

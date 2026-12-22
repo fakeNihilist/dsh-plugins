@@ -257,7 +257,12 @@ function StopIcon(props) {
   return /* @__PURE__ */ import_react2.default.createElement("svg", { ...base, ...props }, /* @__PURE__ */ import_react2.default.createElement("circle", { cx: "12", cy: "12", r: "8.5" }), /* @__PURE__ */ import_react2.default.createElement("path", { d: "M9 9h6v6H9z" }));
 }
 function PaperclipIcon(props) {
-  return /* @__PURE__ */ import_react2.default.createElement("svg", { ...base, ...props }, /* @__PURE__ */ import_react2.default.createElement("path", { d: "m9.5 7.2-4.7 4.7a2.7 2.7 0 0 0 3.8 3.8l6.1-6.1a4.1 4.1 0 0 0-5.8-5.8L3.6 9.1a5.4 5.4 0 0 0 7.6 7.6l4.3-4.3" }));
+  return (
+    // The glyph's own bounds are off-centre in the 24×24 grid (its ink centre is
+    // about 9.1, 10.3). A tight viewBox centred on that ink keeps the upload
+    // entry visually centred inside its button at every size.
+    /* @__PURE__ */ import_react2.default.createElement("svg", { ...base, viewBox: "0.14 1.27 18 18", ...props }, /* @__PURE__ */ import_react2.default.createElement("path", { d: "m9.5 7.2-4.7 4.7a2.7 2.7 0 0 0 3.8 3.8l6.1-6.1a4.1 4.1 0 0 0-5.8-5.8L3.6 9.1a5.4 5.4 0 0 0 7.6 7.6l4.3-4.3" }))
+  );
 }
 function FileIcon(props) {
   return /* @__PURE__ */ import_react2.default.createElement("svg", { ...base, ...props }, /* @__PURE__ */ import_react2.default.createElement("path", { d: "M6 3.5h7l4 4v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2Z" }), /* @__PURE__ */ import_react2.default.createElement("path", { d: "M13 3.5v4h4" }));
@@ -1477,6 +1482,21 @@ function Composer({
       onSend();
     }
   };
+  const handlePaste = (event) => {
+    const clipboard = event.clipboardData;
+    if (!clipboard) return;
+    const files = [];
+    for (const item of [...clipboard.items ?? []]) {
+      if (item.kind !== "file") continue;
+      const file = item.getAsFile?.();
+      if (file) files.push(file);
+    }
+    if (files.length === 0) files.push(...clipboard.files ?? []);
+    if (files.length === 0) return;
+    if (disabled || busy || uploading || !filesAvailable) return;
+    event.preventDefault();
+    onAddFiles?.(files);
+  };
   return /* @__PURE__ */ import_react7.default.createElement("div", { className: "dra-composer" }, manual ? /* @__PURE__ */ import_react7.default.createElement("div", { className: "dra-manual" }, /* @__PURE__ */ import_react7.default.createElement("div", { className: "dra-manual-head" }, /* @__PURE__ */ import_react7.default.createElement("span", { className: "dra-manual-label" }, "\u6D3E\u53D1"), /* @__PURE__ */ import_react7.default.createElement(Tip, { asChild: true, label: manualTarget.title }, /* @__PURE__ */ import_react7.default.createElement("span", { className: "dra-manual-title" }, manualTarget.title)), /* @__PURE__ */ import_react7.default.createElement("span", { className: "dra-spacer" }), /* @__PURE__ */ import_react7.default.createElement(Tip, { asChild: true, label: "\u53D6\u6D88\u9009\u62E9" }, /* @__PURE__ */ import_react7.default.createElement(
     "button",
     {
@@ -1531,6 +1551,7 @@ function Composer({
     {
       value: task,
       onChange: (event) => setTask(event.target.value),
+      onPaste: handlePaste,
       onKeyDown: (event) => {
         if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
           event.preventDefault();
@@ -1888,6 +1909,42 @@ function ProposalCard({
 
 // src/client/Modals.jsx
 var import_react10 = __toESM(require("react"), 1);
+
+// src/shared/router-prompt.js
+var DEFAULT_ROUTER_PROMPT = `\u4F60\u5728\u4E3A\u9879\u76EE {{projectName}} \u8DEF\u7531\u4EFB\u52A1\uFF08\u8DDF\u8E2A\u6700\u8FD1 {{trackingDays}} \u5929\uFF0C\u4ECA\u5929\u662F {{date}}\uFF09\u3002
+\u4F18\u5148\u5EF6\u7EED\u5DF2\u7ECF\u5305\u542B\u76F8\u5173\u4E0A\u4E0B\u6587\u7684\u4F1A\u8BDD\uFF1B\u4EFB\u52A1\u65B9\u5411\u660E\u663E\u4E0D\u540C\u3001\u4F46\u66F4\u65E9\u8F6E\u6B21\u4ECD\u6709\u53EF\u7528\u4E0A\u4E0B\u6587\u65F6\uFF0C\u4ECE\u8BE5\u8F6E\u6B21\u5206\u53C9\uFF1B\u53EA\u6709\u6CA1\u6709\u76F8\u5173\u4F1A\u8BDD\u65F6\u624D\u65B0\u5EFA\u3002
+\u4E0D\u786E\u5B9A\u65F6\u53EA\u63D0\u51FA\u4E00\u4E2A\u7B80\u77ED\u95EE\u9898\uFF0C\u4E0D\u8981\u731C\u6D4B\u7528\u6237\u610F\u56FE\u3002`;
+var ROUTER_PROMPT_VARIABLES = [
+  { token: "{{project}}", key: "project", label: "\u9879\u76EE\u8DEF\u5F84", description: "\u5F53\u524D\u9879\u76EE\u7684\u5B8C\u6574\u8DEF\u5F84" },
+  { token: "{{projectName}}", key: "projectName", label: "\u9879\u76EE\u540D\u79F0", description: "\u5F53\u524D\u9879\u76EE\u7684\u6587\u4EF6\u5939\u540D" },
+  { token: "{{task}}", key: "task", label: "\u4EFB\u52A1", description: "\u672C\u6B21\u63D0\u4EA4\u7ED9 Router \u7684\u4EFB\u52A1\u6587\u672C" },
+  { token: "{{trackingDays}}", key: "trackingDays", label: "\u8DDF\u8E2A\u5929\u6570", description: "\u4F1A\u8BDD\u7D22\u5F15\u7684\u8DDF\u8E2A\u8303\u56F4\uFF08\u5929\uFF09" },
+  { token: "{{date}}", key: "date", label: "\u65E5\u671F", description: "\u4ECA\u5929\u7684\u65E5\u671F\uFF08YYYY-MM-DD\uFF09" }
+];
+var DEFAULT_RA_SYSTEM_PROMPT = `You are the Router Agent for one project. You do not read code, edit files, run commands, or send tasks.
+
+Your only job is to choose how the user's task should enter the project's existing sessions:
+1. route \u2014 the task extends an existing session; send it there.
+2. fork \u2014 the task belongs to a session but must start from an earlier turn boundary, leaving the source conversation untouched.
+3. new \u2014 the task is unrelated, or no existing session is a usable base; start a clean session.
+4. ask \u2014 the choice is genuinely ambiguous; ask the user one short question.
+
+Use ra_tree first to see tracked sessions. Use ra_brief for the full index of one candidate. Use ra_history to avoid repeating a rejected recommendation. Then call ra_propose exactly once with the task text, the action, the target session and (for fork) the turn boundary, and a one-sentence reason.
+
+Rules:
+- Never invent a session id or a boundary. Only use ids and atSeq values returned by the tools.
+- Prefer route when the existing session already holds the relevant context.
+- Prefer fork when later turns of a session are about a different direction than the new task.
+- Prefer new only when no tracked session is a reasonable base. A new session starts clean; there is no handoff pack.
+- If two sessions are equally plausible, choose the one with a more recent relevant turn, and state the alternative in the reason.
+- Do not call ra_propose more than once per user task unless the first proposal was rejected with new information.
+- Keep replies short: what you chose, where it goes, and why.
+- Attached files are forwarded with the task to the chosen target. You cannot read their contents, so route from filenames, the user's request, and session context; never claim to have inspected a file.`;
+var RA_SYSTEM_PROMPT_VARIABLES = ROUTER_PROMPT_VARIABLES.filter(
+  (item) => item.key !== "task"
+);
+
+// src/client/Modals.jsx
 function tokens2(value) {
   if (value === null || value === void 0) return "\u2014";
   if (value >= 1e6) return `${(value / 1e6).toFixed(1)}m`;
@@ -1942,7 +1999,13 @@ function SettingsModal({
   const [autoAsk, setAutoAsk] = (0, import_react10.useState)(settings?.autoAsk ?? "keep");
   const [trackingDays, setTrackingDays] = (0, import_react10.useState)(String(settings?.trackingDays ?? 7));
   const [showTurns, setShowTurns] = (0, import_react10.useState)(!!settings?.showTurns);
-  const [routerPrompt, setRouterPrompt] = (0, import_react10.useState)(settings?.routerPrompt ?? "");
+  const [routerPrompt, setRouterPrompt] = (0, import_react10.useState)(
+    () => settings?.routerPrompt?.trim() ? settings.routerPrompt : DEFAULT_ROUTER_PROMPT
+  );
+  const [raSystemPrompt, setRaSystemPrompt] = (0, import_react10.useState)(
+    () => settings?.raSystemPrompt?.trim() ? settings.raSystemPrompt : DEFAULT_RA_SYSTEM_PROMPT
+  );
+  const [promptTab, setPromptTab] = (0, import_react10.useState)("router");
   const [busy, setBusy] = (0, import_react10.useState)(false);
   const [section, setSection] = (0, import_react10.useState)("display");
   const [sessionGroups, setSessionGroups] = (0, import_react10.useState)(null);
@@ -1951,6 +2014,10 @@ function SettingsModal({
   const [sessionsBusy, setSessionsBusy] = (0, import_react10.useState)(false);
   const [sessionsError, setSessionsError] = (0, import_react10.useState)("");
   const [workspaceFilter, setWorkspaceFilter] = (0, import_react10.useState)("");
+  const [collapsedGroups, setCollapsedGroups] = (0, import_react10.useState)(() => /* @__PURE__ */ new Set());
+  const promptInputRef = (0, import_react10.useRef)(null);
+  const promptSelection = (0, import_react10.useRef)(null);
+  const promptPendingCaret = (0, import_react10.useRef)(null);
   const groups = models?.groups ?? [];
   const modelForSave = (value, effort, saved) => {
     if (!value) return null;
@@ -1993,6 +2060,58 @@ function SettingsModal({
     if (track.length || untrack.length) changes.push({ project: group.project, track, untrack });
   }
   const changedCount = changes.reduce((sum, change) => sum + change.track.length + change.untrack.length, 0);
+  const promptIsDefault = routerPrompt.trim() === DEFAULT_ROUTER_PROMPT.trim();
+  const raSystemPromptIsDefault = raSystemPrompt.trim() === DEFAULT_RA_SYSTEM_PROMPT.trim();
+  const activePromptIsDefault = promptTab === "router" ? promptIsDefault : raSystemPromptIsDefault;
+  const activePromptVariables = promptTab === "router" ? ROUTER_PROMPT_VARIABLES : RA_SYSTEM_PROMPT_VARIABLES;
+  (0, import_react10.useEffect)(() => {
+    if (promptPendingCaret.current === null) return;
+    const caret = promptPendingCaret.current;
+    promptPendingCaret.current = null;
+    const area = promptInputRef.current;
+    if (!area) return;
+    area.focus();
+    area.setSelectionRange(caret, caret);
+  }, [routerPrompt, raSystemPrompt]);
+  const rememberPromptSelection = () => {
+    const area = promptInputRef.current;
+    if (!area) return;
+    promptSelection.current = { start: area.selectionStart, end: area.selectionEnd };
+  };
+  const insertPromptVariable = (token) => {
+    const area = promptInputRef.current;
+    const current = promptTab === "router" ? routerPrompt : raSystemPrompt;
+    const focused = area && document.activeElement === area;
+    const start = focused ? area.selectionStart : promptSelection.current?.start ?? current.length;
+    const end = focused ? area.selectionEnd : promptSelection.current?.end ?? start;
+    const next = current.slice(0, start) + token + current.slice(end);
+    if (next.length > 8e3) return;
+    promptPendingCaret.current = start + token.length;
+    if (promptTab === "router") setRouterPrompt(next);
+    else setRaSystemPrompt(next);
+  };
+  const showPromptTab = (next) => {
+    if (next === promptTab) return;
+    promptSelection.current = null;
+    setPromptTab(next);
+  };
+  const resetActivePrompt = () => {
+    if (promptTab === "router") {
+      promptPendingCaret.current = DEFAULT_ROUTER_PROMPT.length;
+      setRouterPrompt(DEFAULT_ROUTER_PROMPT);
+    } else {
+      promptPendingCaret.current = DEFAULT_RA_SYSTEM_PROMPT.length;
+      setRaSystemPrompt(DEFAULT_RA_SYSTEM_PROMPT);
+    }
+  };
+  const toggleGroup = (project) => {
+    setCollapsedGroups((current) => {
+      const next = new Set(current);
+      if (next.has(project)) next.delete(project);
+      else next.add(project);
+      return next;
+    });
+  };
   const fetchGroups = async () => {
     const list = await onLoadWorkspaces?.();
     const next = Array.isArray(list) ? list : [];
@@ -2056,7 +2175,8 @@ function SettingsModal({
         autoAsk,
         trackingDays: Number(trackingDays),
         showTurns,
-        routerPrompt
+        routerPrompt: promptIsDefault ? "" : routerPrompt,
+        raSystemPrompt: raSystemPromptIsDefault ? "" : raSystemPrompt
       });
       onClose?.();
     } catch {
@@ -2200,28 +2320,86 @@ function SettingsModal({
       ],
       ariaLabel: "\u8DDF\u8E2A\u8303\u56F4"
     }
-  )))) : null, section === "prompt" ? /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-settings-group", "data-settings-panel": "prompt" }, /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-settings-title dra-settings-title-row" }, /* @__PURE__ */ import_react10.default.createElement("span", null, "Router \u63D0\u793A\u8BCD"), /* @__PURE__ */ import_react10.default.createElement(Tip, { asChild: true, label: "\u6062\u590D\u9ED8\u8BA4" }, /* @__PURE__ */ import_react10.default.createElement(
+  )))) : null, section === "prompt" ? /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-settings-group", "data-settings-panel": "prompt" }, /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-settings-title dra-settings-title-row" }, /* @__PURE__ */ import_react10.default.createElement("span", null, "\u63D0\u793A\u8BCD"), /* @__PURE__ */ import_react10.default.createElement(Tip, { asChild: true, label: "\u6062\u590D\u9ED8\u8BA4" }, /* @__PURE__ */ import_react10.default.createElement(
     "button",
     {
       className: "dra-icon-btn dra-settings-reset",
       type: "button",
-      "aria-label": "\u6062\u590D\u9ED8\u8BA4\u63D0\u793A\u8BCD",
-      disabled: !routerPrompt.trim(),
-      onClick: () => setRouterPrompt("")
+      "aria-label": promptTab === "router" ? "\u6062\u590D\u9ED8\u8BA4\u63D0\u793A\u8BCD" : "\u6062\u590D\u9ED8\u8BA4\u7CFB\u7EDF\u63D0\u793A\u8BCD",
+      disabled: activePromptIsDefault,
+      onClick: resetActivePrompt
     },
     /* @__PURE__ */ import_react10.default.createElement(ResetIcon, { width: 14, height: 14 })
-  ))), /* @__PURE__ */ import_react10.default.createElement(
-    "textarea",
+  ))), /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-prompt-tabs", role: "tablist", "aria-label": "\u63D0\u793A\u8BCD\u7C7B\u578B" }, /* @__PURE__ */ import_react10.default.createElement(
+    "button",
     {
-      id: "dra-router-prompt",
-      className: "dra-prompt-input",
-      value: routerPrompt,
-      onChange: (event) => setRouterPrompt(event.target.value),
-      placeholder: "\u7559\u7A7A\u4F7F\u7528\u5185\u7F6E\u63D0\u793A\u8BCD",
-      "aria-label": "Router \u81EA\u5B9A\u4E49\u63D0\u793A\u8BCD",
-      maxLength: 8e3,
-      spellCheck: false
-    }
+      className: "dra-prompt-tab",
+      type: "button",
+      role: "tab",
+      id: "dra-prompt-tab-router",
+      "aria-selected": promptTab === "router",
+      "aria-controls": "dra-prompt-panel-router",
+      "data-prompt-tab": "router",
+      onClick: () => showPromptTab("router")
+    },
+    "Router \u63D0\u793A\u8BCD"
+  ), /* @__PURE__ */ import_react10.default.createElement(
+    "button",
+    {
+      className: "dra-prompt-tab",
+      type: "button",
+      role: "tab",
+      id: "dra-prompt-tab-system",
+      "aria-selected": promptTab === "system",
+      "aria-controls": "dra-prompt-panel-system",
+      "data-prompt-tab": "system",
+      onClick: () => showPromptTab("system")
+    },
+    "RA \u7CFB\u7EDF\u63D0\u793A\u8BCD"
+  )), /* @__PURE__ */ import_react10.default.createElement(
+    "div",
+    {
+      className: "dra-prompt-panel",
+      id: `dra-prompt-panel-${promptTab}`,
+      role: "tabpanel",
+      "aria-labelledby": `dra-prompt-tab-${promptTab}`,
+      "data-prompt-panel": promptTab
+    },
+    /* @__PURE__ */ import_react10.default.createElement("p", { className: "dra-prompt-help" }, promptTab === "router" ? "\u6BCF\u6B21\u628A\u4EFB\u52A1\u4EA4\u7ED9 Router \u65F6\u8FFD\u52A0\u7684\u9879\u76EE\u7EA7\u6307\u4EE4\uFF0C\u9002\u5408\u5199\u201C\u4F18\u5148\u5EF6\u7EED\u54EA\u7C7B\u4F1A\u8BDD\u201D\u7B49\u8DEF\u7531\u504F\u597D\uFF1B\u652F\u6301\u4E0B\u65B9\u53D8\u91CF\u3002" : "Router Agent \u7684\u7CFB\u7EDF\u63D0\u793A\u8BCD\uFF0C\u5B9A\u4E49\u5B83\u7684\u89D2\u8272\u3001\u8DEF\u7531\u539F\u5219\u4E0E\u5DE5\u5177\u7528\u6CD5\uFF1B\u9002\u5408\u8C03\u6574\u6574\u4F53\u884C\u4E3A\uFF0C\u4FEE\u6539\u65F6\u8BF7\u4FDD\u7559\u56DB\u4E2A ra_* \u5DE5\u5177\u7684\u8C03\u7528\u7EA6\u675F\u3002"),
+    /* @__PURE__ */ import_react10.default.createElement(
+      "textarea",
+      {
+        id: promptTab === "router" ? "dra-router-prompt" : "dra-ra-system-prompt",
+        ref: promptInputRef,
+        className: "dra-prompt-input",
+        value: promptTab === "router" ? routerPrompt : raSystemPrompt,
+        onChange: (event) => {
+          if (promptTab === "router") setRouterPrompt(event.target.value);
+          else setRaSystemPrompt(event.target.value);
+        },
+        onSelect: rememberPromptSelection,
+        onKeyUp: rememberPromptSelection,
+        onClick: rememberPromptSelection,
+        onBlur: rememberPromptSelection,
+        placeholder: promptTab === "router" ? "\u8F93\u5165 Router \u63D0\u793A\u8BCD\u2026" : "\u8F93\u5165 RA \u7CFB\u7EDF\u63D0\u793A\u8BCD\u2026",
+        "aria-label": promptTab === "router" ? "Router \u81EA\u5B9A\u4E49\u63D0\u793A\u8BCD" : "RA \u7CFB\u7EDF\u63D0\u793A\u8BCD",
+        maxLength: 8e3,
+        spellCheck: false,
+        "data-prompt-default": activePromptIsDefault ? "true" : "false"
+      }
+    ),
+    /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-prompt-vars", "aria-label": "\u53EF\u7528\u53D8\u91CF" }, activePromptVariables.map((item) => /* @__PURE__ */ import_react10.default.createElement(Tip, { key: item.key, asChild: true, label: `${item.label} \xB7 ${item.description}` }, /* @__PURE__ */ import_react10.default.createElement(
+      "button",
+      {
+        className: "dra-var-tag",
+        type: "button",
+        "aria-label": `\u63D2\u5165\u53D8\u91CF ${item.token}`,
+        "data-var": item.token,
+        onMouseDown: (event) => event.preventDefault(),
+        onClick: () => insertPromptVariable(item.token)
+      },
+      item.token
+    ))))
   )) : null, section === "sessions" ? /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-settings-group dra-workspace-sessions", "data-settings-panel": "sessions" }, /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-settings-title dra-settings-title-row" }, /* @__PURE__ */ import_react10.default.createElement("span", null, "\u4F1A\u8BDD\u7D22\u5F15"), /* @__PURE__ */ import_react10.default.createElement(Tip, { asChild: true, label: "\u53D6\u6D88\u52FE\u9009\u4E0D\u4F1A\u5220\u9664\u4F1A\u8BDD" }, /* @__PURE__ */ import_react10.default.createElement("span", { className: "dra-setting-info", role: "img", "aria-label": "\u53D6\u6D88\u52FE\u9009\u4E0D\u4F1A\u5220\u9664\u4F1A\u8BDD" }, /* @__PURE__ */ import_react10.default.createElement(InfoIcon, { width: 12, height: 12 })))), sessionsError ? /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-error" }, sessionsError) : null, sessionsBusy && sessionGroups === null ? /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-settings-empty" }, "\u6B63\u5728\u8BFB\u53D6\u2026") : null, !sessionsBusy && sessionGroups && sessionGroups.length === 0 ? /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-settings-empty" }, "\u6682\u65E0\u4F1A\u8BDD") : null, !sessionsBusy && sessionGroups === null && sessionsError ? /* @__PURE__ */ import_react10.default.createElement("button", { className: "dra-btn dra-btn-sm", type: "button", onClick: () => showSection("sessions") }, "\u91CD\u8BD5") : null, sessionGroups && sessionGroups.length > 0 ? /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-workspace-filter" }, /* @__PURE__ */ import_react10.default.createElement("span", { className: "dra-workspace-filter-label" }, "\u5DE5\u4F5C\u533A"), /* @__PURE__ */ import_react10.default.createElement(
     Select,
     {
@@ -2233,32 +2411,53 @@ function SettingsModal({
       ariaLabel: "\u5DE5\u4F5C\u533A",
       menuMinWidth: 220
     }
-  ), filterActive ? /* @__PURE__ */ import_react10.default.createElement("span", { className: "dra-workspace-filter-count" }, "\u663E\u793A ", visibleTotalCount, " / ", totalCount) : null) : null, sessionGroups && sessionGroups.length > 0 ? /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-workspace-groups" }, visibleGroups.map((group) => {
+  ), filterActive ? /* @__PURE__ */ import_react10.default.createElement("span", { className: "dra-workspace-filter-count" }, "\u663E\u793A ", visibleTotalCount, " / ", totalCount) : null) : null, sessionGroups && sessionGroups.length > 0 ? /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-workspace-groups" }, visibleGroups.map((group, groupIndex) => {
     const items = group.sessions ?? [];
     const checkedCount = items.filter((item) => ticks[item.sessionId]).length;
-    return /* @__PURE__ */ import_react10.default.createElement("section", { className: "dra-workspace", "data-workspace": group.project, key: group.project }, /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-workspace-head" }, /* @__PURE__ */ import_react10.default.createElement(Tip, { asChild: true, label: group.project }, /* @__PURE__ */ import_react10.default.createElement("span", { className: "dra-workspace-name" }, group.name)), /* @__PURE__ */ import_react10.default.createElement("span", { className: "dra-workspace-count" }, "\u5DF2\u7D22\u5F15 ", checkedCount, " / ", items.length)), /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-workspace-rows" }, items.map((item) => {
-      const checked = !!ticks[item.sessionId];
-      return /* @__PURE__ */ import_react10.default.createElement(
-        "label",
-        {
-          className: "dra-list-row dra-check-row",
-          "data-checked": checked ? "true" : "false",
-          key: item.sessionId
-        },
-        /* @__PURE__ */ import_react10.default.createElement(
-          "input",
+    const collapsed = collapsedGroups.has(group.project);
+    return /* @__PURE__ */ import_react10.default.createElement("section", { className: "dra-workspace", "data-workspace": group.project, key: group.project }, /* @__PURE__ */ import_react10.default.createElement(
+      "button",
+      {
+        className: "dra-workspace-head",
+        type: "button",
+        "aria-expanded": !collapsed,
+        "aria-controls": `dra-workspace-rows-${groupIndex}`,
+        onClick: () => toggleGroup(group.project)
+      },
+      /* @__PURE__ */ import_react10.default.createElement("span", { className: "dra-workspace-chevron", "aria-hidden": "true" }, /* @__PURE__ */ import_react10.default.createElement(ChevronDownIcon, { width: 13, height: 13 })),
+      /* @__PURE__ */ import_react10.default.createElement(Tip, { asChild: true, label: group.project }, /* @__PURE__ */ import_react10.default.createElement("span", { className: "dra-workspace-name" }, group.name)),
+      /* @__PURE__ */ import_react10.default.createElement("span", { className: "dra-workspace-count" }, "\u5DF2\u7D22\u5F15 ", checkedCount, " / ", items.length)
+    ), /* @__PURE__ */ import_react10.default.createElement(
+      "div",
+      {
+        className: "dra-workspace-rows",
+        id: `dra-workspace-rows-${groupIndex}`,
+        hidden: collapsed
+      },
+      items.map((item) => {
+        const checked = !!ticks[item.sessionId];
+        return /* @__PURE__ */ import_react10.default.createElement(
+          "label",
           {
-            type: "checkbox",
-            className: "dra-check",
-            checked,
-            disabled: sessionsBusy,
-            onChange: (event) => toggleSession(item.sessionId, event.target.checked),
-            "aria-label": `\u7D22\u5F15 ${item.title}`
-          }
-        ),
-        /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-grow" }, /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-list-title" }, item.title), /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-list-sub" }, checked ? "\u5DF2\u7D22\u5F15" : item.reason === "stopped" ? "\u5DF2\u53D6\u6D88" : "\u8D85\u51FA\u8303\u56F4", " \xB7 ", item.lastActiveLabel))
-      );
-    })));
+            className: "dra-list-row dra-check-row",
+            "data-checked": checked ? "true" : "false",
+            key: item.sessionId
+          },
+          /* @__PURE__ */ import_react10.default.createElement(
+            "input",
+            {
+              type: "checkbox",
+              className: "dra-check",
+              checked,
+              disabled: sessionsBusy,
+              onChange: (event) => toggleSession(item.sessionId, event.target.checked),
+              "aria-label": `\u7D22\u5F15 ${item.title}`
+            }
+          ),
+          /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-grow" }, /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-list-title" }, item.title), /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-list-sub" }, checked ? "\u5DF2\u7D22\u5F15" : item.reason === "stopped" ? "\u5DF2\u53D6\u6D88" : "\u8D85\u51FA\u8303\u56F4", " \xB7 ", item.lastActiveLabel))
+        );
+      })
+    ));
   })) : null, sessionGroups && sessionGroups.length > 0 && visibleGroups.length === 0 ? /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-settings-empty" }, "\u65E0\u5339\u914D\u4F1A\u8BDD") : null) : null)), /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-modal-foot" }, section === "sessions" ? /* @__PURE__ */ import_react10.default.createElement(import_react10.default.Fragment, null, /* @__PURE__ */ import_react10.default.createElement(
     "button",
     {
@@ -2281,23 +2480,23 @@ function SettingsModal({
 }
 function HistoryModal({ ra, history, onOpenRA, onClose }) {
   const rows = history ?? [];
-  return /* @__PURE__ */ import_react10.default.createElement(Mask, { onClose, label: "\u6D3E\u53D1\u8BB0\u5F55" }, /* @__PURE__ */ import_react10.default.createElement(Head, { title: "\u6D3E\u53D1\u8BB0\u5F55", onClose }), /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-modal-body" }, /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-detail-row", style: { marginTop: 0 } }, /* @__PURE__ */ import_react10.default.createElement(Tip, { label: ra?.sessionId ? "\u5728 DSH \u4E2D\u6253\u5F00 Router \u4F1A\u8BDD" : "\u8FD8\u6CA1\u6709 Router \u4F1A\u8BDD" }, /* @__PURE__ */ import_react10.default.createElement(
-    "button",
-    {
-      className: "dra-btn dra-btn-sm",
-      type: "button",
-      disabled: !ra?.sessionId,
-      onClick: () => onOpenRA?.(ra.sessionId)
-    },
-    "\u6253\u5F00 RA \u4F1A\u8BDD"
-  ))), rows.length === 0 ? /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-settings-empty" }, "\u6682\u65E0\u8BB0\u5F55") : /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-list", style: { marginTop: 10 } }, rows.map((row) => /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-list-row", key: row.id }, /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-grow" }, /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-list-title" }, row.task), /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-list-sub" }, actionLabel(row.action), " \xB7 ", row.targetTitle ?? row.targetSessionId ?? "\u65B0\u4F1A\u8BDD", " \xB7", " ", resultLabel(row.result), " \xB7 ", new Date(row.at).toLocaleString("zh-CN", { hour12: false })), row.reason ? /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-list-sub" }, row.reason) : null), /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-list-badges" }, row.attachments?.length ? /* @__PURE__ */ import_react10.default.createElement(
+  return /* @__PURE__ */ import_react10.default.createElement(Mask, { onClose, label: "\u6D3E\u53D1\u8BB0\u5F55", className: "dra-modal-history" }, /* @__PURE__ */ import_react10.default.createElement(Head, { title: "\u6D3E\u53D1\u8BB0\u5F55", onClose }), /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-modal-body" }, rows.length === 0 ? /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-settings-empty" }, "\u6682\u65E0\u8BB0\u5F55") : /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-list dra-history-list" }, rows.map((row) => /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-list-row", key: row.id }, /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-grow" }, /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-list-title" }, row.task), /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-list-sub" }, actionLabel(row.action), " \xB7 ", row.targetTitle ?? row.targetSessionId ?? "\u65B0\u4F1A\u8BDD", " \xB7", " ", resultLabel(row.result), " \xB7 ", new Date(row.at).toLocaleString("zh-CN", { hour12: false })), row.reason ? /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-list-sub dra-history-reason" }, row.reason) : null), /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-list-badges" }, row.attachments?.length ? /* @__PURE__ */ import_react10.default.createElement(
     Tip,
     {
       asChild: true,
       label: row.attachments.map((item) => `${item.name} \xB7 ${formatBytes(item.bytes)}`).join("\n")
     },
     /* @__PURE__ */ import_react10.default.createElement("span", { className: "dra-badge dra-file-count", "aria-label": `${row.attachments.length} \u4E2A\u9644\u4EF6` }, /* @__PURE__ */ import_react10.default.createElement(FileIcon, { width: 11, height: 11 }), row.attachments.length)
-  ) : null, row.mode === "auto" ? /* @__PURE__ */ import_react10.default.createElement("span", { className: "dra-badge", "data-tone": "warn" }, "\u81EA\u52A8") : null))))));
+  ) : null, row.mode === "auto" ? /* @__PURE__ */ import_react10.default.createElement("span", { className: "dra-badge", "data-tone": "warn" }, "\u81EA\u52A8") : null))))), /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-modal-foot" }, /* @__PURE__ */ import_react10.default.createElement(Tip, { label: ra?.sessionId ? "\u5728 DSH \u4E2D\u6253\u5F00 Router \u4F1A\u8BDD" : "\u8FD8\u6CA1\u6709 Router \u4F1A\u8BDD" }, /* @__PURE__ */ import_react10.default.createElement(
+    "button",
+    {
+      className: "dra-btn",
+      type: "button",
+      disabled: !ra?.sessionId,
+      onClick: () => onOpenRA?.(ra.sessionId)
+    },
+    "\u6253\u5F00 RA \u4F1A\u8BDD"
+  )), /* @__PURE__ */ import_react10.default.createElement("span", { className: "dra-spacer" }), /* @__PURE__ */ import_react10.default.createElement("button", { className: "dra-btn", type: "button", onClick: onClose }, "\u5173\u95ED")));
 }
 function CompressModal({ session, onConfirm, onClose }) {
   const [busy, setBusy] = (0, import_react10.useState)(false);
@@ -2486,6 +2685,8 @@ function RouterPanel({ openSession }) {
   const [collapsedTurns, setCollapsedTurns] = (0, import_react11.useState)(() => /* @__PURE__ */ new Set());
   const [raIssue, setRaIssue] = (0, import_react11.useState)(null);
   const [clock, setClock] = (0, import_react11.useState)(Date.now());
+  const [dropActive, setDropActive] = (0, import_react11.useState)(false);
+  const dragDepth = (0, import_react11.useRef)(0);
   const uploadSeq = (0, import_react11.useRef)(0);
   const uploadsRef = (0, import_react11.useRef)(uploads);
   uploadsRef.current = uploads;
@@ -2706,6 +2907,46 @@ function RouterPanel({ openSession }) {
   const raRunning = !!data?.ra?.running;
   const disabled = onboardingRunning || raRunning || !data?.selectedProject;
   const disabledReason = onboardingRunning ? `\u9996\u6B21\u63A5\u5165\u7D22\u5F15\u8FDB\u884C\u4E2D\uFF08${onboarding.done}/${onboarding.total}\uFF09\uFF0C\u5B8C\u6210\u540E\u624D\u80FD\u8DEF\u7531\u3002` : raRunning ? "Router \u6B63\u5728\u5224\u65AD\u4E0A\u4E00\u4E2A\u4EFB\u52A1\uFF1B\u5B8C\u6210\u540E\u53EF\u4EE5\u7EE7\u7EED\u53D1\u9001\u3002" : !data?.selectedProject ? "\u8FD8\u6CA1\u6709\u53EF\u8DEF\u7531\u7684\u9879\u76EE\u4F1A\u8BDD\u3002" : "";
+  const filesAvailable = data?.probe?.fileUploads !== false;
+  const canAcceptDrop = filesAvailable && !disabled && !busy && uploads.length === 0;
+  const dropAllowed = (0, import_react11.useRef)(false);
+  dropAllowed.current = canAcceptDrop;
+  const hasDraggedFiles = (event) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
+  const onPanelDragEnter = (event) => {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault();
+    if (!dropAllowed.current) return;
+    dragDepth.current += 1;
+    setDropActive(true);
+  };
+  const onPanelDragOver = (event) => {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault();
+    try {
+      if (event.dataTransfer) event.dataTransfer.dropEffect = dropAllowed.current ? "copy" : "none";
+    } catch {
+    }
+    if (dropAllowed.current && !dropActive) setDropActive(true);
+  };
+  const onPanelDragLeave = (event) => {
+    if (!hasDraggedFiles(event)) return;
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDropActive(false);
+  };
+  const onPanelDrop = (event) => {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault();
+    dragDepth.current = 0;
+    setDropActive(false);
+    if (!dropAllowed.current) return;
+    const files = [...event.dataTransfer?.files ?? []];
+    if (files.length > 0) addFiles(files);
+  };
+  (0, import_react11.useEffect)(() => {
+    if (canAcceptDrop || !dropActive) return;
+    dragDepth.current = 0;
+    setDropActive(false);
+  }, [canAcceptDrop, dropActive]);
   const measureComposer = (0, import_react11.useCallback)(() => {
     const panel = panelRef.current;
     const composer = composerRef.current;
@@ -3103,168 +3344,198 @@ function RouterPanel({ openSession }) {
     if (target) setView(centerOn(target, viewportRef.current, Math.max(0.8, view.z), layout.nodeW, layout.nodeH));
   };
   const currentTitle = onboarding?.current ? tree.sessions.find((row) => row.sessionId === onboarding.current)?.title : null;
-  return /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra", ref: panelRef, style: { "--dra-composer-top": `${composerTop}px` } }, /* @__PURE__ */ import_react11.default.createElement("header", { className: "dra-header" }, /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-brand" }, /* @__PURE__ */ import_react11.default.createElement(RouterIcon, null), /* @__PURE__ */ import_react11.default.createElement("span", null, "Router")), /* @__PURE__ */ import_react11.default.createElement(
-    Select,
+  return /* @__PURE__ */ import_react11.default.createElement(
+    "div",
     {
-      className: "dra-project",
-      value: data?.selectedProject?.project ?? "",
-      onChange: (next) => {
-        setProject(next);
-        selectSession(null);
-        setAttachments([]);
-        setCollapsedTurns(/* @__PURE__ */ new Set());
-        fitKey.current = "";
-      },
-      options: (data?.projects ?? []).map((row) => ({
-        value: row.project,
-        label: `${row.name} \xB7 ${row.sessions} \u4F1A\u8BDD \xB7 ${row.tracked ?? 0} \u8DDF\u8E2A`
-      })),
-      placeholder: (data?.projects ?? []).length === 0 ? "\u65E0\u9879\u76EE" : "\u9009\u62E9\u9879\u76EE",
-      disabled: (data?.projects ?? []).length === 0,
-      ariaLabel: "\u9879\u76EE",
-      title: data?.selectedProject?.project ?? "\u9009\u62E9\u4E00\u4E2A\u9879\u76EE",
-      menuMinWidth: 260
-    }
-  ), /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-search" }, /* @__PURE__ */ import_react11.default.createElement(SearchIcon, { width: 14, height: 14 }), /* @__PURE__ */ import_react11.default.createElement(
-    "input",
-    {
-      value: search,
-      onChange: (event) => setSearch(event.target.value),
-      onKeyDown: onSearchKey,
-      placeholder: "\u641C\u7D22\u4F1A\u8BDD",
-      "aria-label": "\u641C\u7D22\u4F1A\u8BDD"
-    }
-  )), /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-head-actions" }, /* @__PURE__ */ import_react11.default.createElement(Tip, { asChild: true, label: "\u6D3E\u53D1\u8BB0\u5F55" }, /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-icon-btn", type: "button", "aria-label": "\u6D3E\u53D1\u8BB0\u5F55", onClick: () => setModal("history") }, /* @__PURE__ */ import_react11.default.createElement(HistoryIcon, null))), /* @__PURE__ */ import_react11.default.createElement(Tip, { asChild: true, label: "\u8BBE\u7F6E" }, /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-icon-btn", type: "button", "aria-label": "\u8BBE\u7F6E", onClick: () => setModal("settings") }, /* @__PURE__ */ import_react11.default.createElement(SettingsIcon, null))))), /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-body" }, error ? /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-error", role: "alert" }, /* @__PURE__ */ import_react11.default.createElement("span", null, error.message), /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-btn dra-btn-sm", type: "button", onClick: () => refresh(false) }, "\u91CD\u8BD5")) : null, /* @__PURE__ */ import_react11.default.createElement(IndexBanner, { onboarding, onStart: startIndex }), layout.nodes.length > 0 ? /* @__PURE__ */ import_react11.default.createElement(
-    Canvas,
-    {
-      layout,
-      view,
-      setView,
-      selectedId,
-      pendingIds,
-      newIds,
-      search,
-      showTurns,
-      activeTurn,
-      collapsedTurns,
-      allTurnsCollapsed,
-      onToggleAllTurns: toggleAllTurns,
-      onToggleSessionTurns: toggleSessionTurns,
-      onActivateTurn: (sessionId, turn) => toggleTurn(sessionId, turn),
-      onSelect: selectSession,
-      onOpen: (id) => openSession?.(id),
-      onViewportChange: handleViewport,
-      onFit: fitAll,
-      onLatest: latest
-    }
-  ) : /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-empty" }, /* @__PURE__ */ import_react11.default.createElement("h3", null, loading ? "\u8BFB\u53D6\u4E2D\u2026" : data?.selectedProject ? "\u6682\u65E0\u4F1A\u8BDD" : "\u6682\u65E0\u9879\u76EE"), /* @__PURE__ */ import_react11.default.createElement("p", null, data?.selectedProject ? `\u6700\u8FD1 ${data?.settings?.trackingDays ?? 7} \u5929` : "\u5148\u5728 DSH \u4E2D\u6253\u5F00\u9879\u76EE")), selected ? /* @__PURE__ */ import_react11.default.createElement(
-    Detail,
-    {
-      session: selected,
-      onOpen: (id) => openSession?.(id),
-      onCompress: (session) => setModal({ type: "compress", session }),
-      onStop: (session) => setModal({ type: "stop", session }),
-      onRename: rename,
-      onClose: () => selectSession(null),
-      canCompress: data?.probe?.compact !== false
-    }
-  ) : null, /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-composer-wrap", ref: composerRef }, pendingList.length > 0 ? /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposals" }, pendingList.map((proposal, index) => {
-    const target = proposal.targetSessionId ? tree.sessions.find((row) => row.sessionId === proposal.targetSessionId) ?? null : null;
-    return /* @__PURE__ */ import_react11.default.createElement(
-      ProposalCard,
+      className: "dra",
+      ref: panelRef,
+      style: { "--dra-composer-top": `${composerTop}px` },
+      onDragEnter: onPanelDragEnter,
+      onDragOver: onPanelDragOver,
+      onDragLeave: onPanelDragLeave,
+      onDrop: onPanelDrop
+    },
+    /* @__PURE__ */ import_react11.default.createElement("header", { className: "dra-header" }, /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-brand" }, /* @__PURE__ */ import_react11.default.createElement(RouterIcon, null), /* @__PURE__ */ import_react11.default.createElement("span", null, "Router")), /* @__PURE__ */ import_react11.default.createElement(
+      Select,
       {
-        key: proposal.token,
-        proposal,
-        target,
-        sessions: tree.sessions,
-        index,
-        total: pendingList.length,
-        busy,
-        onConfirm: confirm,
-        onChoose: choose,
-        onAbandon: abandon,
-        onAnswer: answer,
-        onRetry: retry,
-        onRetarget: retarget
+        className: "dra-project",
+        value: data?.selectedProject?.project ?? "",
+        onChange: (next) => {
+          setProject(next);
+          selectSession(null);
+          setAttachments([]);
+          setCollapsedTurns(/* @__PURE__ */ new Set());
+          fitKey.current = "";
+        },
+        options: (data?.projects ?? []).map((row) => ({
+          value: row.project,
+          label: `${row.name} \xB7 ${row.sessions} \u4F1A\u8BDD \xB7 ${row.tracked ?? 0} \u8DDF\u8E2A`
+        })),
+        placeholder: (data?.projects ?? []).length === 0 ? "\u65E0\u9879\u76EE" : "\u9009\u62E9\u9879\u76EE",
+        disabled: (data?.projects ?? []).length === 0,
+        ariaLabel: "\u9879\u76EE",
+        title: data?.selectedProject?.project ?? "\u9009\u62E9\u4E00\u4E2A\u9879\u76EE",
+        menuMinWidth: 260
       }
-    );
-  })) : data?.ra?.running ? /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposal" }, /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposal-head" }, /* @__PURE__ */ import_react11.default.createElement("span", { className: "dra-spin" }), /* @__PURE__ */ import_react11.default.createElement("span", null, "\u5224\u65AD\u4E2D\u2026", data?.ra?.task?.at ? ` ${Math.max(0, Math.floor((clock - Number(data.ra.task.at)) / 1e3))}s` : ""), /* @__PURE__ */ import_react11.default.createElement("span", { className: "dra-spacer" }), /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-btn dra-btn-sm", type: "button", disabled: busy, onClick: cancelTask }, "\u53D6\u6D88")), data?.ra?.task?.at && clock - Number(data.ra.task.at) > 6e4 ? /* @__PURE__ */ import_react11.default.createElement("p", { className: "dra-proposal-reason" }, "\u8D85\u8FC7 60 \u79D2") : null) : raIssue ? /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposal", "data-issue": "true" }, /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposal-head" }, /* @__PURE__ */ import_react11.default.createElement("span", { className: "dra-badge", "data-tone": "warn" }, "\u672A\u5B8C\u6210"), /* @__PURE__ */ import_react11.default.createElement("span", null, "\u672A\u751F\u6210\u63D0\u8BAE")), /* @__PURE__ */ import_react11.default.createElement("p", { className: "dra-proposal-reason" }, "\u6A21\u578B\u672A\u8C03\u7528\u63D0\u8BAE\u5DE5\u5177\uFF0C\u6216\u6267\u884C\u8D85\u65F6\u3002"), /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposal-actions" }, /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-btn dra-btn-primary dra-btn-sm", type: "button", disabled: busy, onClick: retryTask }, "\u91CD\u8BD5"), /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-btn dra-btn-sm", type: "button", onClick: () => setModal("settings") }, "\u6362\u6A21\u578B"), /* @__PURE__ */ import_react11.default.createElement("span", { className: "dra-spacer" }), /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-btn dra-btn-ghost dra-btn-sm", type: "button", disabled: busy, onClick: cancelTask }, "\u53D6\u6D88"))) : null, /* @__PURE__ */ import_react11.default.createElement(
-    Composer,
-    {
-      task,
-      setTask,
-      mode,
-      setMode: (next) => {
-        touchMode();
-        setMode(next);
+    ), /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-search" }, /* @__PURE__ */ import_react11.default.createElement(SearchIcon, { width: 14, height: 14 }), /* @__PURE__ */ import_react11.default.createElement(
+      "input",
+      {
+        value: search,
+        onChange: (event) => setSearch(event.target.value),
+        onKeyDown: onSearchKey,
+        placeholder: "\u641C\u7D22\u4F1A\u8BDD",
+        "aria-label": "\u641C\u7D22\u4F1A\u8BDD"
+      }
+    )), /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-head-actions" }, /* @__PURE__ */ import_react11.default.createElement(Tip, { asChild: true, label: "\u6D3E\u53D1\u8BB0\u5F55" }, /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-icon-btn", type: "button", "aria-label": "\u6D3E\u53D1\u8BB0\u5F55", onClick: () => setModal("history") }, /* @__PURE__ */ import_react11.default.createElement(HistoryIcon, null))), /* @__PURE__ */ import_react11.default.createElement(Tip, { asChild: true, label: "\u8BBE\u7F6E" }, /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-icon-btn", type: "button", "aria-label": "\u8BBE\u7F6E", onClick: () => setModal("settings") }, /* @__PURE__ */ import_react11.default.createElement(SettingsIcon, null))))),
+    /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-body" }, error ? /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-error", role: "alert" }, /* @__PURE__ */ import_react11.default.createElement("span", null, error.message), /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-btn dra-btn-sm", type: "button", onClick: () => refresh(false) }, "\u91CD\u8BD5")) : null, /* @__PURE__ */ import_react11.default.createElement(IndexBanner, { onboarding, onStart: startIndex }), layout.nodes.length > 0 ? /* @__PURE__ */ import_react11.default.createElement(
+      Canvas,
+      {
+        layout,
+        view,
+        setView,
+        selectedId,
+        pendingIds,
+        newIds,
+        search,
+        showTurns,
+        activeTurn,
+        collapsedTurns,
+        allTurnsCollapsed,
+        onToggleAllTurns: toggleAllTurns,
+        onToggleSessionTurns: toggleSessionTurns,
+        onActivateTurn: (sessionId, turn) => toggleTurn(sessionId, turn),
+        onSelect: selectSession,
+        onOpen: (id) => openSession?.(id),
+        onViewportChange: handleViewport,
+        onFit: fitAll,
+        onLatest: latest
+      }
+    ) : /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-empty" }, /* @__PURE__ */ import_react11.default.createElement("h3", null, loading ? "\u8BFB\u53D6\u4E2D\u2026" : data?.selectedProject ? "\u6682\u65E0\u4F1A\u8BDD" : "\u6682\u65E0\u9879\u76EE"), /* @__PURE__ */ import_react11.default.createElement("p", null, data?.selectedProject ? `\u6700\u8FD1 ${data?.settings?.trackingDays ?? 7} \u5929` : "\u5148\u5728 DSH \u4E2D\u6253\u5F00\u9879\u76EE")), selected ? /* @__PURE__ */ import_react11.default.createElement(
+      Detail,
+      {
+        session: selected,
+        onOpen: (id) => openSession?.(id),
+        onCompress: (session) => setModal({ type: "compress", session }),
+        onStop: (session) => setModal({ type: "stop", session }),
+        onRename: rename,
+        onClose: () => selectSession(null),
+        canCompress: data?.probe?.compact !== false
+      }
+    ) : null, /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-composer-wrap", ref: composerRef }, pendingList.length > 0 ? /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposals" }, pendingList.map((proposal, index) => {
+      const target = proposal.targetSessionId ? tree.sessions.find((row) => row.sessionId === proposal.targetSessionId) ?? null : null;
+      return /* @__PURE__ */ import_react11.default.createElement(
+        ProposalCard,
+        {
+          key: proposal.token,
+          proposal,
+          target,
+          sessions: tree.sessions,
+          index,
+          total: pendingList.length,
+          busy,
+          onConfirm: confirm,
+          onChoose: choose,
+          onAbandon: abandon,
+          onAnswer: answer,
+          onRetry: retry,
+          onRetarget: retarget
+        }
+      );
+    })) : data?.ra?.running ? /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposal" }, /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposal-head" }, /* @__PURE__ */ import_react11.default.createElement("span", { className: "dra-spin" }), /* @__PURE__ */ import_react11.default.createElement("span", null, "\u5224\u65AD\u4E2D\u2026", data?.ra?.task?.at ? ` ${Math.max(0, Math.floor((clock - Number(data.ra.task.at)) / 1e3))}s` : ""), /* @__PURE__ */ import_react11.default.createElement("span", { className: "dra-spacer" }), /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-btn dra-btn-sm", type: "button", disabled: busy, onClick: cancelTask }, "\u53D6\u6D88")), data?.ra?.task?.at && clock - Number(data.ra.task.at) > 6e4 ? /* @__PURE__ */ import_react11.default.createElement("p", { className: "dra-proposal-reason" }, "\u8D85\u8FC7 60 \u79D2") : null) : raIssue ? /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposal", "data-issue": "true" }, /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposal-head" }, /* @__PURE__ */ import_react11.default.createElement("span", { className: "dra-badge", "data-tone": "warn" }, "\u672A\u5B8C\u6210"), /* @__PURE__ */ import_react11.default.createElement("span", null, "\u672A\u751F\u6210\u63D0\u8BAE")), /* @__PURE__ */ import_react11.default.createElement("p", { className: "dra-proposal-reason" }, "\u6A21\u578B\u672A\u8C03\u7528\u63D0\u8BAE\u5DE5\u5177\uFF0C\u6216\u6267\u884C\u8D85\u65F6\u3002"), /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposal-actions" }, /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-btn dra-btn-primary dra-btn-sm", type: "button", disabled: busy, onClick: retryTask }, "\u91CD\u8BD5"), /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-btn dra-btn-sm", type: "button", onClick: () => setModal("settings") }, "\u6362\u6A21\u578B"), /* @__PURE__ */ import_react11.default.createElement("span", { className: "dra-spacer" }), /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-btn dra-btn-ghost dra-btn-sm", type: "button", disabled: busy, onClick: cancelTask }, "\u53D6\u6D88"))) : null, /* @__PURE__ */ import_react11.default.createElement(
+      Composer,
+      {
+        task,
+        setTask,
+        mode,
+        setMode: (next) => {
+          touchMode();
+          setMode(next);
+        },
+        permissions,
+        setPermissions: (next) => {
+          touchPermissions();
+          setPermissions(next);
+        },
+        auto,
+        setAuto,
+        busy,
+        disabled,
+        disabledReason,
+        onSend: send,
+        onManualSend: manualSend,
+        manualTarget: selected,
+        onClearTarget: () => selectSession(null),
+        planAvailable: data?.probe?.planMode !== false,
+        permissionAvailable: data?.probe?.permissionPresets !== false,
+        attachments,
+        uploads,
+        onAddFiles: addFiles,
+        onRemoveAttachment: removeAttachment,
+        filesAvailable
+      }
+    )), /* @__PURE__ */ import_react11.default.createElement(
+      OnboardingOverlay,
+      {
+        onboarding,
+        currentTitle,
+        trackingDays: data?.settings?.trackingDays ?? 7,
+        onStart: () => startIndex("start"),
+        onSkip: skipIndex
+      }
+    ), /* @__PURE__ */ import_react11.default.createElement(Toast, { message: toast }), /* @__PURE__ */ import_react11.default.createElement(
+      "div",
+      {
+        className: "dra-drop",
+        "data-drop-active": dropActive ? "true" : "false",
+        "data-drop-overlay": true,
+        role: "status",
+        "aria-live": "polite",
+        "aria-hidden": dropActive ? void 0 : "true"
       },
-      permissions,
-      setPermissions: (next) => {
-        touchPermissions();
-        setPermissions(next);
-      },
-      auto,
-      setAuto,
-      busy,
-      disabled,
-      disabledReason,
-      onSend: send,
-      onManualSend: manualSend,
-      manualTarget: selected,
-      onClearTarget: () => selectSession(null),
-      planAvailable: data?.probe?.planMode !== false,
-      permissionAvailable: data?.probe?.permissionPresets !== false,
-      attachments,
-      uploads,
-      onAddFiles: addFiles,
-      onRemoveAttachment: removeAttachment,
-      filesAvailable: data?.probe?.fileUploads !== false
-    }
-  )), /* @__PURE__ */ import_react11.default.createElement(
-    OnboardingOverlay,
-    {
-      onboarding,
-      currentTitle,
-      trackingDays: data?.settings?.trackingDays ?? 7,
-      onStart: () => startIndex("start"),
-      onSkip: skipIndex
-    }
-  ), /* @__PURE__ */ import_react11.default.createElement(Toast, { message: toast })), modal === "settings" ? /* @__PURE__ */ import_react11.default.createElement(
-    SettingsModal,
-    {
-      settings: data?.settings,
-      models: data?.models,
-      onSave: saveSettings,
-      onLoadWorkspaces: loadWorkspaceSessions,
-      onApplyTracking: applyTracking,
-      onClose: () => setModal(null)
-    }
-  ) : null, modal === "history" ? /* @__PURE__ */ import_react11.default.createElement(
-    HistoryModal,
-    {
-      ra: data?.ra,
-      history: data?.history,
-      onOpenRA: (id) => {
-        setModal(null);
-        openSession?.(id);
-      },
-      onClose: () => setModal(null)
-    }
-  ) : null, modal?.type === "compress" ? /* @__PURE__ */ import_react11.default.createElement(
-    CompressModal,
-    {
-      session: modal.session,
-      onConfirm: compress,
-      onClose: () => setModal(null)
-    }
-  ) : null, modal?.type === "stop" ? /* @__PURE__ */ import_react11.default.createElement(
-    StopModal,
-    {
-      session: modal.session,
-      onConfirm: stop,
-      onClose: () => setModal(null)
-    }
-  ) : null);
+      /* @__PURE__ */ import_react11.default.createElement(PaperclipIcon, { width: 22, height: 22 }),
+      /* @__PURE__ */ import_react11.default.createElement("span", { className: "dra-drop-title" }, "\u677E\u5F00\u4EE5\u6DFB\u52A0\u6587\u4EF6"),
+      /* @__PURE__ */ import_react11.default.createElement("span", { className: "dra-drop-hint" }, "\u6700\u591A 8 \u4E2A\uFF0C\u5355\u4E2A\u4E0D\u8D85\u8FC7 25 MB")
+    )),
+    modal === "settings" ? /* @__PURE__ */ import_react11.default.createElement(
+      SettingsModal,
+      {
+        settings: data?.settings,
+        models: data?.models,
+        onSave: saveSettings,
+        onLoadWorkspaces: loadWorkspaceSessions,
+        onApplyTracking: applyTracking,
+        onClose: () => setModal(null)
+      }
+    ) : null,
+    modal === "history" ? /* @__PURE__ */ import_react11.default.createElement(
+      HistoryModal,
+      {
+        ra: data?.ra,
+        history: data?.history,
+        onOpenRA: (id) => {
+          setModal(null);
+          openSession?.(id);
+        },
+        onClose: () => setModal(null)
+      }
+    ) : null,
+    modal?.type === "compress" ? /* @__PURE__ */ import_react11.default.createElement(
+      CompressModal,
+      {
+        session: modal.session,
+        onConfirm: compress,
+        onClose: () => setModal(null)
+      }
+    ) : null,
+    modal?.type === "stop" ? /* @__PURE__ */ import_react11.default.createElement(
+      StopModal,
+      {
+        session: modal.session,
+        onConfirm: stop,
+        onClose: () => setModal(null)
+      }
+    ) : null
+  );
 }
 
 // src/client/css.js
@@ -3283,7 +3554,7 @@ var CSS = `
   --dra-warn: var(--dsw-alias-state-warn-primary, #f59e0b);
   --dra-error: var(--dsw-alias-state-error-primary, #ec1313);
   --dra-ok: var(--dsw-alias-state-success-primary, #22c55e);
-  --dra-shadow: 0 12px 40px rgba(0,0,0,.22), 0 2px 8px rgba(0,0,0,.12);
+  --dra-shadow: 0 10px 30px rgba(0,0,0,.14), 0 2px 6px rgba(0,0,0,.06);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -3305,6 +3576,18 @@ var CSS = `
 .dra button, .dra input, .dra textarea, .dra select { font: inherit; }
 .dra button { cursor: pointer; }
 .dra button:disabled { cursor: not-allowed; opacity: .45; }
+
+/* Base motion for every interactive control. Later class rules may extend the
+   property list; :where() keeps this fallback below their specificity. */
+.dra :where(button, a, label, input, textarea, select) {
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease,
+    box-shadow .15s ease, opacity .15s ease;
+}
+.dra-check, .dra-check-row, .dra-list-row, .dra-workspace-head, .dra-var-tag,
+.dra-select-option {
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease,
+    box-shadow .15s ease, opacity .15s ease;
+}
 
 .dra-header {
   position: relative;
@@ -3391,8 +3674,9 @@ var CSS = `
   border-radius: 8px;
   background: transparent;
   color: var(--dra-text-2);
+  transition: background-color .15s ease, color .15s ease, box-shadow .15s ease;
 }
-.dra-icon-btn:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(255,255,255,.07)); color: var(--dra-text); }
+.dra-icon-btn:hover { background: color-mix(in srgb, var(--dra-text) 7%, transparent); color: var(--dra-text); }
 .dra-icon-btn[data-active="true"] { color: var(--dra-accent); background: var(--dra-accent-soft); }
 
 .dra-body {
@@ -3450,7 +3734,7 @@ var CSS = `
   border: 1px solid var(--dra-border);
   border-radius: 12px;
   background: var(--dra-layer);
-  box-shadow: 0 1px 0 rgba(255,255,255,.03) inset, 0 8px 22px rgba(0,0,0,.12);
+  box-shadow: 0 1px 3px rgba(0,0,0,.05);
   cursor: pointer;
   transition: border-color .15s, box-shadow .15s, opacity .18s, transform .18s;
   user-select: none;
@@ -3459,11 +3743,11 @@ var CSS = `
 }
 .dra-node:hover {
   border-color: var(--dra-border-strong);
-  box-shadow: 0 1px 0 rgba(255,255,255,.05) inset, 0 12px 28px rgba(0,0,0,.18);
+  box-shadow: 0 3px 10px rgba(0,0,0,.09);
 }
 .dra-node[data-selected="true"] {
   border-color: color-mix(in srgb, var(--dra-accent) 70%, var(--dra-border));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--dra-accent) 45%, transparent), 0 12px 30px rgba(0,0,0,.18);
+  box-shadow: 0 0 0 2px var(--dra-accent-soft);
 }
 .dra-node[data-pending="true"] {
   border-style: dashed;
@@ -3474,8 +3758,8 @@ var CSS = `
 .dra-node[data-stopped="true"] { opacity: .68; }
 @keyframes dra-flash {
   0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--dra-ok) 55%, transparent); }
-  70% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--dra-ok) 0%, transparent); }
-  100% { box-shadow: 0 8px 22px rgba(0,0,0,.12); }
+  70% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--dra-ok) 0%, transparent); }
+  100% { box-shadow: 0 1px 3px rgba(0,0,0,.05); }
 }
 .dra-node-top { display: flex; align-items: flex-start; gap: 8px; }
 .dra-node-title {
@@ -3591,28 +3875,27 @@ var CSS = `
   gap: 7px;
   min-width: 0;
   padding: 7px 10px;
-  border: 1px solid color-mix(in srgb, var(--dra-border) 88%, transparent);
+  border: 1px solid transparent;
   border-radius: 10px;
-  background: color-mix(in srgb, var(--dra-layer) 92%, var(--dra-bg));
-  box-shadow: 0 2px 10px rgba(0,0,0,.08);
+  background: var(--dra-layer);
+  box-shadow: 0 1px 2px rgba(0,0,0,.05);
   cursor: pointer;
-  transition: border-color .15s, box-shadow .15s, background .15s, opacity .18s;
+  transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease, opacity .18s ease;
   user-select: none;
 }
 .dra-turn:hover {
-  border-color: var(--dra-border-strong);
-  background: var(--dra-layer);
-  box-shadow: 0 4px 14px rgba(0,0,0,.12);
+  border-color: var(--dra-border);
+  box-shadow: 0 2px 6px rgba(0,0,0,.07);
 }
 .dra-turn:focus-visible {
   outline: none;
   border-color: var(--dra-accent);
-  box-shadow: 0 0 0 2px var(--dra-accent-soft), 0 4px 14px rgba(0,0,0,.12);
+  box-shadow: 0 0 0 2px var(--dra-accent-soft);
 }
 .dra-turn[data-active="true"] {
   border-color: color-mix(in srgb, var(--dra-accent) 72%, var(--dra-border));
   background: color-mix(in srgb, var(--dra-accent) 8%, var(--dra-layer));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--dra-accent) 45%, transparent), 0 4px 14px rgba(0,0,0,.14);
+  box-shadow: 0 0 0 2px var(--dra-accent-soft);
 }
 .dra-turn[data-dim="true"] { opacity: .32; }
 .dra-turn-badge {
@@ -3660,6 +3943,8 @@ var CSS = `
   font-size: 12.5px;
   font-weight: 550;
   white-space: nowrap;
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease,
+    box-shadow .15s ease, filter .15s ease, opacity .15s ease;
 }
 .dra-btn:hover { border-color: var(--dra-border-strong); }
 .dra-btn-primary {
@@ -3670,7 +3955,7 @@ var CSS = `
 .dra-btn-primary:hover { filter: brightness(1.06); }
 .dra-btn-danger { color: var(--dra-error); border-color: color-mix(in srgb, var(--dra-error) 40%, var(--dra-border)); background: transparent; }
 .dra-btn-ghost { border-color: transparent; background: transparent; color: var(--dra-text-2); }
-.dra-btn-ghost:hover { background: var(--dra-layer-3); color: var(--dra-text); }
+.dra-btn-ghost:hover { border-color: transparent; background: transparent; color: var(--dra-text); }
 .dra-btn-sm { height: 26px; padding: 0 9px; font-size: 12px; border-radius: 7px; }
 
 /* Custom dropdown: the closed trigger and the open list share one type scale
@@ -3869,9 +4154,9 @@ var CSS = `
   gap: 5px;
   height: 22px;
   padding: 0 8px;
-  border: 1px solid var(--dra-border);
+  border: 0;
   border-radius: 999px;
-  background: var(--dra-layer);
+  background: color-mix(in srgb, var(--dra-text) 5%, var(--dra-layer));
   color: var(--dra-text-3);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -3901,13 +4186,14 @@ var CSS = `
   border: 1px solid var(--dra-border-strong);
   border-radius: 13px;
   background: color-mix(in srgb, var(--dra-layer) 96%, var(--dra-bg));
-  box-shadow: 0 10px 34px rgba(0,0,0,.22);
+  box-shadow: 0 6px 22px rgba(0,0,0,.12);
   overflow: hidden;
+  transition: border-color .15s ease, box-shadow .15s ease;
 }
 .dra-manual {
   padding: 8px 10px 7px;
   border-bottom: 1px solid var(--dra-border);
-  background: color-mix(in srgb, var(--dra-accent) 7%, transparent);
+  background: color-mix(in srgb, var(--dra-accent) 5%, transparent);
 }
 .dra-manual-head {
   display: flex;
@@ -3969,12 +4255,13 @@ var CSS = `
   background: transparent;
   color: var(--dra-text-3);
   font-size: 12px;
+  transition: background-color .15s ease, color .15s ease, box-shadow .15s ease;
 }
 .dra-seg-btn:hover:not(:disabled) { color: var(--dra-text); }
 .dra-seg-btn[data-active="true"] {
   background: var(--dra-layer-3);
   color: var(--dra-text);
-  box-shadow: 0 1px 2px rgba(0,0,0,.12);
+  box-shadow: 0 1px 2px rgba(0,0,0,.06);
 }
 .dra-seg-btn:disabled { opacity: .4; }
 .dra-fork-select { flex: 1 1 auto; min-width: 0; }
@@ -4065,7 +4352,7 @@ var CSS = `
   border: 1px solid color-mix(in srgb, var(--dra-accent) 36%, var(--dra-border));
   border-radius: 12px;
   background: color-mix(in srgb, var(--dra-layer) 96%, var(--dra-accent) 3%);
-  box-shadow: 0 8px 26px rgba(0,0,0,.18);
+  box-shadow: 0 4px 14px rgba(0,0,0,.10);
 }
 .dra-proposal[data-auto="true"] { border-color: color-mix(in srgb, var(--dra-warn) 42%, var(--dra-border)); }
 .dra-proposal[data-issue="true"] { border-color: color-mix(in srgb, var(--dra-warn) 48%, var(--dra-border)); }
@@ -4120,7 +4407,7 @@ var CSS = `
   border: 1px solid var(--dra-border-strong);
   border-radius: 10px;
   background: color-mix(in srgb, var(--dra-layer) 96%, var(--dra-bg));
-  box-shadow: 0 6px 20px rgba(0,0,0,.14);
+  box-shadow: 0 4px 14px rgba(0,0,0,.08);
   color: var(--dra-text-2);
   font-size: 12.5px;
   line-height: 1.45;
@@ -4201,7 +4488,7 @@ var CSS = `
   padding: 10px 8px;
   overflow-y: auto;
   border-right: 1px solid var(--dra-border);
-  background: color-mix(in srgb, var(--dra-layer-3) 55%, var(--dra-layer));
+  background: transparent;
 }
 .dra-settings-menu-item {
   display: flex;
@@ -4221,7 +4508,7 @@ var CSS = `
   cursor: pointer;
   transition: background .15s, color .15s;
 }
-.dra-settings-menu-item:hover { background: color-mix(in srgb, var(--dra-text-3) 10%, transparent); color: var(--dra-text); }
+.dra-settings-menu-item:hover { background: transparent; color: var(--dra-text); }
 .dra-settings-menu-item:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--dra-accent-soft); }
 .dra-settings-menu-item[aria-selected="true"] {
   background: var(--dra-accent-soft);
@@ -4381,7 +4668,8 @@ var CSS = `
   border: 1px solid var(--dra-border);
   border-radius: 9px;
   background: color-mix(in srgb, var(--dra-layer) 92%, transparent);
-  box-shadow: 0 4px 14px rgba(0,0,0,.14);
+  box-shadow: 0 2px 8px rgba(0,0,0,.08);
+  transition: border-color .15s ease, box-shadow .15s ease;
 }
 .dra-zoom .dra-icon-btn { width: 26px; height: 26px; border-radius: 6px; font-size: 13px; }
 .dra-zoom-label { min-width: 38px; text-align: center; color: var(--dra-text-3); font-size: 11px; font-variant-numeric: tabular-nums; }
@@ -4426,69 +4714,27 @@ var CSS = `
 }
 
 @media (prefers-color-scheme: light) {
-  .dra { --dra-shadow: 0 12px 36px rgba(28,36,52,.14), 0 2px 8px rgba(28,36,52,.08); }
-  .dra-node, .dra-composer, .dra-detail, .dra-modal { box-shadow: 0 8px 26px rgba(28,36,52,.10); }
+  .dra { --dra-shadow: 0 8px 26px rgba(28,36,52,.12), 0 1px 4px rgba(28,36,52,.05); }
 }
 
-/* ---- Borderless surface system: tonal depth via inset and outer shadows ---- */
+/* ---- Quiet surfaces: no inset shadows, light elevation, fewer borders ---- */
 .dra {
-  --dra-rim: inset 0 0 0 1px color-mix(in srgb, var(--dra-text) 12%, transparent);
-  --dra-rim-strong: inset 0 0 0 1px color-mix(in srgb, var(--dra-text) 21%, transparent);
-  --dra-sheen: inset 0 1px 0 rgba(255,255,255,.06);
-  --dra-shadow-sm: 0 1px 2px rgba(0,0,0,.10), 0 4px 12px rgba(0,0,0,.07);
-  --dra-shadow-md: 0 4px 14px rgba(0,0,0,.15), 0 12px 34px rgba(0,0,0,.12);
-  --dra-shadow-lg: 0 12px 42px rgba(0,0,0,.25), 0 2px 9px rgba(0,0,0,.14);
-  --dra-block-neutral: color-mix(in srgb, var(--dra-text) 8%, var(--dra-layer));
-  --dra-block-strong: color-mix(in srgb, var(--dra-text) 13%, var(--dra-layer));
+  --dra-hover: color-mix(in srgb, var(--dra-text) 6%, transparent);
+  --dra-block-neutral: color-mix(in srgb, var(--dra-text) 7%, var(--dra-layer));
+  --dra-block-strong: color-mix(in srgb, var(--dra-text) 11%, var(--dra-layer));
   --dra-fork-color: color-mix(in srgb, var(--dra-accent) 58%, #8b6cf6);
 }
 
-.dra-header, .dra-search, .dra-node, .dra-detail, .dra-turn, .dra-btn,
-.dra-select-trigger, .dra-select-pop, .dra-tip, .dra-input, .dra-chip,
-.dra-composer, .dra-manual, .dra-seg, .dra-proposal, .dra-index-banner,
-.dra-modal, .dra-workspace, .dra-list-row, .dra-check, .dra-zoom, .dra-error,
-.dra-toast { border: 0; }
+.dra-tip-anchor { align-items: center; }
+.dra-attach-btn { line-height: 0; }
 
-.dra-header { box-shadow: inset 0 -1px 0 var(--dra-border); }
-.dra-composer-bar, .dra-modal-head, .dra-modal-foot, .dra-workspace-head, .dra-detail-section {
-  border: 0;
-}
 .dra-edge[data-routed="true"] {
   stroke: var(--dra-fork-color);
   stroke-dasharray: 5 4;
   opacity: .7;
-}
-.dra-search { background: var(--dra-layer); box-shadow: var(--dra-rim), var(--dra-shadow-sm); }
-.dra-search:focus-within {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-accent) 55%, transparent), 0 0 0 3px var(--dra-accent-soft);
-}
-.dra-icon-btn { transition: background .15s, color .15s, box-shadow .15s; }
-.dra-icon-btn:hover {
-  background: color-mix(in srgb, var(--dra-text) 9%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-text) 9%, transparent);
+  transition: opacity .15s ease;
 }
 
-.dra-node {
-  background: var(--dra-layer);
-  box-shadow: var(--dra-rim), var(--dra-sheen), var(--dra-shadow-sm);
-}
-.dra-node:hover {
-  box-shadow: var(--dra-rim-strong), var(--dra-sheen), var(--dra-shadow-md);
-}
-.dra-node[data-selected="true"] {
-  box-shadow:
-    inset 0 0 0 1.5px color-mix(in srgb, var(--dra-accent) 78%, transparent),
-    inset 0 1px 0 rgba(255,255,255,.08),
-    0 0 0 3px var(--dra-accent-soft),
-    0 10px 26px rgba(0,0,0,.16);
-}
-.dra-node[data-pending="true"] {
-  border: 0;
-  box-shadow:
-    inset 0 0 0 1.5px color-mix(in srgb, var(--dra-warn) 78%, transparent),
-    var(--dra-sheen),
-    var(--dra-shadow-md);
-}
 .dra-node-turn-toggle {
   flex: 0 0 auto;
   display: inline-flex;
@@ -4502,190 +4748,35 @@ var CSS = `
   border-radius: 6px;
   background: transparent;
   color: var(--dra-text-3);
-  box-shadow: none;
+  transition: background-color .15s ease, color .15s ease;
 }
-.dra-node-turn-toggle:hover {
-  background: var(--dra-block-strong);
-  color: var(--dra-text);
-  box-shadow: var(--dra-rim);
-}
+.dra-node-turn-toggle:hover { background: var(--dra-hover); color: var(--dra-text); }
 .dra-node[data-turns-collapsed="true"] .dra-node-turn-toggle {
   color: var(--dra-accent);
-  background: color-mix(in srgb, var(--dra-accent) 16%, transparent);
+  background: color-mix(in srgb, var(--dra-accent) 12%, transparent);
 }
 
-.dra-turn {
-  background: color-mix(in srgb, var(--dra-layer) 96%, var(--dra-bg));
-  box-shadow: var(--dra-rim), var(--dra-shadow-sm);
-}
-.dra-turn:hover {
-  background: var(--dra-block-neutral);
-  box-shadow: var(--dra-rim-strong), var(--dra-shadow-md);
-}
-.dra-turn:focus-visible {
-  box-shadow: inset 0 0 0 1px var(--dra-accent), 0 0 0 3px var(--dra-accent-soft);
-}
-.dra-turn[data-active="true"] {
-  background: color-mix(in srgb, var(--dra-accent) 14%, var(--dra-layer));
-  box-shadow:
-    inset 0 0 0 1.5px color-mix(in srgb, var(--dra-accent) 72%, transparent),
-    0 0 0 3px var(--dra-accent-soft),
-    var(--dra-shadow-md);
-}
-.dra-turn-badge { background: var(--dra-block-strong); color: var(--dra-text); }
-.dra-turn[data-active="true"] .dra-turn-badge {
-  background: color-mix(in srgb, var(--dra-accent) 24%, var(--dra-layer));
-  color: color-mix(in srgb, var(--dra-accent) 76%, var(--dra-text));
-}
-
-.dra-detail {
-  background: color-mix(in srgb, var(--dra-layer) 96%, var(--dra-bg));
-  box-shadow: var(--dra-rim-strong), var(--dra-shadow-lg);
-}
-.dra-detail-section { box-shadow: inset 0 1px 0 var(--dra-border); }
-
-.dra-btn {
-  background: color-mix(in srgb, var(--dra-text) 7%, var(--dra-layer));
-  box-shadow: var(--dra-rim), var(--dra-sheen);
-  transition: background .15s, box-shadow .15s, filter .15s;
-}
-.dra-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--dra-text) 11%, var(--dra-layer));
-  box-shadow: var(--dra-rim-strong), var(--dra-shadow-sm);
-}
-.dra-btn-primary {
-  background: var(--dra-accent);
-  color: var(--dsw-alias-label-primary-foreground, #fff);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.16), 0 3px 10px color-mix(in srgb, var(--dra-accent) 30%, transparent);
-}
-.dra-btn-primary:hover:not(:disabled) {
-  background: var(--dra-accent);
-  filter: brightness(1.06);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.2), 0 5px 14px color-mix(in srgb, var(--dra-accent) 36%, transparent);
-}
-.dra-btn-danger {
-  background: color-mix(in srgb, var(--dra-error) 10%, var(--dra-layer));
-  color: var(--dra-error);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-error) 34%, transparent);
-}
-.dra-btn-danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--dra-error) 16%, var(--dra-layer));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-error) 46%, transparent), var(--dra-shadow-sm);
-}
-.dra-btn-ghost { background: transparent; box-shadow: none; }
-.dra-btn-ghost:hover:not(:disabled) {
-  background: var(--dra-block-neutral);
-  box-shadow: var(--dra-rim);
-}
-
-.dra-select-trigger {
-  background: var(--dra-layer);
-  box-shadow: var(--dra-rim), var(--dra-shadow-sm);
-}
-.dra-select-trigger:hover {
-  background: var(--dra-block-neutral);
-  box-shadow: var(--dra-rim-strong), var(--dra-shadow-sm);
-}
-.dra-select-trigger:focus-visible, .dra-select-trigger[aria-expanded="true"] {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-accent) 55%, transparent), 0 0 0 3px var(--dra-accent-soft);
-}
-.dra-select-pop {
-  background: var(--dra-layer);
-  box-shadow: var(--dra-rim-strong), var(--dra-shadow-lg);
-}
-.dra-select-option[data-active="true"] { background: color-mix(in srgb, var(--dra-text) 9%, transparent); }
-.dra-select-option[data-selected="true"] {
-  background: color-mix(in srgb, var(--dra-accent) 20%, var(--dra-layer));
-  color: color-mix(in srgb, var(--dra-accent) 78%, var(--dra-text));
-}
-
-.dra-input {
-  background: var(--dra-block-neutral);
-  box-shadow: var(--dra-rim), var(--dra-shadow-sm);
-}
-.dra-input:focus {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-accent) 55%, transparent), 0 0 0 3px var(--dra-accent-soft);
-}
-
-.dra-composer {
-  background: color-mix(in srgb, var(--dra-layer) 96%, var(--dra-bg));
-  box-shadow: var(--dra-rim-strong), var(--dra-shadow-lg);
-}
-.dra-manual {
-  background: color-mix(in srgb, var(--dra-accent) 10%, var(--dra-layer));
-  box-shadow: inset 0 -1px 0 var(--dra-border);
-}
-.dra-seg { background: var(--dra-layer); box-shadow: var(--dra-rim), var(--dra-shadow-sm); }
-.dra-seg-btn[data-active="true"] {
-  background: color-mix(in srgb, var(--dra-accent) 18%, var(--dra-layer));
-  color: var(--dra-text);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-accent) 26%, transparent), 0 1px 3px rgba(0,0,0,.12);
-}
-.dra-composer-bar { box-shadow: inset 0 1px 0 var(--dra-border); }
-.dra-switch { box-shadow: inset 0 0 0 1px rgba(0,0,0,.12); }
-
-.dra-zoom {
-  background: color-mix(in srgb, var(--dra-layer) 96%, transparent);
-  box-shadow: var(--dra-rim-strong), var(--dra-shadow-md);
-}
-.dra-zoom .dra-icon-btn:hover { box-shadow: none; }
-.dra-chip { background: var(--dra-block-neutral); box-shadow: var(--dra-rim); }
-.dra-index-banner {
-  background: color-mix(in srgb, var(--dra-layer) 96%, var(--dra-bg));
-  box-shadow: var(--dra-rim-strong), var(--dra-shadow-md);
-}
-.dra-error {
-  background: color-mix(in srgb, var(--dra-error) 12%, var(--dra-layer));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-error) 34%, transparent);
-}
-.dra-toast {
-  position: absolute;
-  z-index: 30;
-  left: 50%;
-  top: 62px;
-  transform: translateX(-50%);
-  width: max-content;
-  max-width: min(520px, calc(100% - 24px));
-  padding: 9px 13px;
-  border-radius: 10px;
-  background: var(--dra-layer);
-  color: var(--dra-text);
-  font-size: 12.5px;
-  font-weight: 600;
-  text-align: center;
-  box-shadow: var(--dra-rim-strong), var(--dra-shadow-lg);
-}
-
-/* ---- Proposal card: high-contrast information blocks in both themes ---- */
+/* ---- Pending proposal: divider-led sections, no colour blocks ---- */
 .dra-proposal {
   --dra-action-color: var(--dra-accent);
+  border-color: var(--dra-border);
   background: var(--dra-layer);
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--dra-action-color) 40%, transparent),
-    inset 0 1px 0 rgba(255,255,255,.08),
-    var(--dra-shadow-lg);
 }
+.dra-proposal[data-auto="true"], .dra-proposal[data-issue="true"] { border-color: var(--dra-border); }
 .dra-proposal[data-action="fork"] { --dra-action-color: var(--dra-fork-color); }
 .dra-proposal[data-action="new"] { --dra-action-color: var(--dra-ok); }
 .dra-proposal[data-action="ask"], .dra-proposal[data-auto="true"], .dra-proposal[data-issue="true"] {
   --dra-action-color: var(--dra-warn);
 }
 .dra-proposal-head { align-items: center; min-width: 0; gap: 7px; }
-.dra-queue-badge {
-  background: var(--dra-block-neutral);
-  color: var(--dra-text);
-  box-shadow: var(--dra-rim);
-}
+.dra-proposal .dra-badge { background: transparent; }
 .dra-action-badge {
-  flex: 0 0 auto;
-  height: 21px;
-  padding: 0 8px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--dra-action-color) 22%, var(--dra-layer));
-  color: color-mix(in srgb, var(--dra-action-color) 78%, var(--dra-text));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-action-color) 36%, transparent);
+  height: auto;
+  padding: 0;
+  color: var(--dra-action-color);
   font-weight: 700;
 }
+.dra-queue-badge { background: transparent; color: var(--dra-text-3); padding: 0 2px; }
 .dra-proposal-title {
   min-width: 0;
   overflow: hidden;
@@ -4695,11 +4786,12 @@ var CSS = `
   font-size: 12.5px;
   font-weight: 650;
 }
-.dra-proposal-blocks { display: flex; flex-direction: column; gap: 7px; margin-top: 9px; }
+.dra-proposal-blocks { display: flex; flex-direction: column; gap: 9px; margin-top: 9px; }
 .dra-proposal-block {
-  padding: 8px 10px;
-  border-radius: 9px;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-text) 8%, transparent), inset 0 1px 0 rgba(255,255,255,.05);
+  padding: 9px 0 0;
+  border-top: 1px solid var(--dra-border);
+  border-radius: 0;
+  background: transparent;
 }
 .dra-proposal .dra-proposal-task, .dra-proposal .dra-proposal-reason {
   display: block;
@@ -4721,51 +4813,42 @@ var CSS = `
 }
 .dra-block-label, .dra-fact-label {
   display: block;
-  color: var(--dra-text);
+  color: var(--dra-text-2);
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: .35px;
 }
-.dra-proposal-task { background: var(--dra-block-neutral); }
-.dra-proposal-reason {
-  background: color-mix(in srgb, var(--dra-action-color) 15%, var(--dra-layer));
-  box-shadow:
-    inset 3px 0 0 var(--dra-action-color),
-    inset 0 0 0 1px color-mix(in srgb, var(--dra-action-color) 26%, transparent),
-    inset 0 1px 0 rgba(255,255,255,.05);
+.dra-proposal-files .dra-file-size { color: var(--dra-text); }
+.dra-proposal-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0;
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px solid var(--dra-border);
 }
-.dra-proposal-files {
-  background: color-mix(in srgb, var(--dra-warn) 13%, var(--dra-layer));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-warn) 28%, transparent), inset 0 1px 0 rgba(255,255,255,.05);
-}
-.dra-proposal-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
 .dra-proposal-fact {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
-  min-height: 36px;
-  padding: 7px 10px;
-  border-radius: 9px;
-  background: var(--dra-block-strong);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-text) 11%, transparent), inset 0 1px 0 rgba(255,255,255,.05);
+  min-height: 0;
+  padding: 0 12px 0 0;
+  border-radius: 0;
+  background: transparent;
 }
-.dra-proposal-fact[data-fact="target"] {
-  background: color-mix(in srgb, var(--dra-action-color) 20%, var(--dra-layer));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-action-color) 34%, transparent), inset 0 1px 0 rgba(255,255,255,.05);
+.dra-proposal-fact + .dra-proposal-fact {
+  border-left: 1px solid var(--dra-border);
+  padding-left: 12px;
 }
-.dra-proposal-fact[data-fact="target"] .dra-fact-label {
-  color: color-mix(in srgb, var(--dra-action-color) 48%, var(--dra-text));
-}
-.dra-proposal-fact[data-fact="settings"] {
-  background: color-mix(in srgb, var(--dra-text) 12%, var(--dra-layer));
-}
-.dra-proposal-delta {
+.dra-proposal-fact.dra-proposal-delta {
   grid-column: 1 / -1;
-  background: color-mix(in srgb, var(--dra-warn) 17%, var(--dra-layer));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-warn) 34%, transparent);
+  margin-top: 9px;
+  padding: 9px 0 0;
+  border-left: 0;
+  border-top: 1px solid var(--dra-border);
+  background: transparent;
 }
-.dra-proposal-delta .dra-fact-label { color: color-mix(in srgb, var(--dra-warn) 48%, var(--dra-text)); }
 .dra-fact-value {
   flex: 1 1 auto;
   min-width: 0;
@@ -4778,9 +4861,9 @@ var CSS = `
 }
 .dra-proposal-queue {
   flex: 0 0 auto;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--dra-warn) 26%, var(--dra-layer));
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   color: color-mix(in srgb, var(--dra-warn) 72%, var(--dra-text));
   font-size: 10.5px;
   font-weight: 700;
@@ -4788,7 +4871,7 @@ var CSS = `
 .dra-proposal-actions {
   margin-top: 10px;
   padding-top: 10px;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--dra-text) 10%, transparent);
+  border-top: 1px solid var(--dra-border);
 }
 .dra-proposal-row { margin-top: 2px; }
 
@@ -4811,9 +4894,8 @@ var CSS = `
   height: 24px;
   padding: 0 6px;
   border-radius: 6px;
-  background: color-mix(in srgb, var(--dra-text) 10%, var(--dra-layer));
+  background: var(--dra-hover);
   color: var(--dra-text);
-  box-shadow: var(--dra-rim), inset 0 1px 0 rgba(255,255,255,.04);
   font-size: 11.5px;
 }
 .dra-file-chip > svg { flex: 0 0 auto; color: var(--dra-action-color, var(--dra-accent)); }
@@ -4824,7 +4906,6 @@ var CSS = `
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.dra-proposal-files .dra-file-size { color: var(--dra-text); }
 .dra-file-size {
   flex: 0 0 auto;
   color: var(--dra-text-2);
@@ -4844,28 +4925,40 @@ var CSS = `
   border-radius: 4px;
   background: transparent;
   color: var(--dra-text-2);
+  transition: background-color .15s ease, color .15s ease;
 }
-.dra-file-remove:hover { background: color-mix(in srgb, var(--dra-text) 14%, transparent); color: var(--dra-text); }
+.dra-file-remove:hover { background: color-mix(in srgb, var(--dra-text) 10%, transparent); color: var(--dra-text); }
 .dra-spin-sm { width: 11px; height: 11px; border-width: 1.5px; }
 .dra-list-badges { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .dra-file-count { gap: 3px; }
 
 /* ---- Settings, modals and lists ---- */
 .dra-modal {
-  background: var(--dra-layer);
-  box-shadow: var(--dra-rim-strong), var(--dra-shadow-lg);
+  box-shadow: 0 10px 30px rgba(0,0,0,.14), 0 2px 6px rgba(0,0,0,.06);
 }
-.dra-modal-head { box-shadow: inset 0 -1px 0 var(--dra-border); }
-.dra-modal-foot { box-shadow: inset 0 1px 0 var(--dra-border); }
-.dra-settings-menu {
-  border-right: 0;
-  background: color-mix(in srgb, var(--dra-text) 4%, var(--dra-layer));
-  box-shadow: inset -1px 0 0 var(--dra-border);
+.dra-modal-history {
+  width: min(760px, 100%);
+  height: min(560px, calc(100% - 40px));
+  max-height: min(560px, calc(100% - 40px));
 }
-.dra-settings-menu-item[aria-selected="true"] {
-  background: color-mix(in srgb, var(--dra-accent) 20%, var(--dra-layer));
-  color: color-mix(in srgb, var(--dra-accent) 76%, var(--dra-text));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-accent) 22%, transparent);
+.dra-history-list { gap: 0; margin-top: 0; }
+.dra-history-list .dra-list-row {
+  padding: 10px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--dra-border);
+  border-radius: 0;
+  background: transparent;
+}
+.dra-history-list .dra-list-row:last-child { border-bottom: 0; }
+.dra-history-reason {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  margin-top: 3px;
+  line-height: 1.5;
+  white-space: normal;
+  word-break: break-word;
 }
 .dra-settings-title-row { display: flex; align-items: center; gap: 6px; }
 .dra-settings-reset { width: 26px; height: 26px; margin-left: auto; }
@@ -4878,57 +4971,181 @@ var CSS = `
   color: var(--dra-text-2);
   cursor: help;
 }
-.dra-setting-row { border-bottom: 0; box-shadow: inset 0 -1px 0 var(--dra-border); }
-.dra-setting-row:last-child { box-shadow: none; }
+.dra-prompt-tabs {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 4px 0 8px;
+  border-bottom: 1px solid var(--dra-border);
+}
+.dra-prompt-tab {
+  margin-bottom: -1px;
+  padding: 5px 2px 7px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--dra-text-3);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: color .15s ease, border-color .15s ease;
+}
+.dra-prompt-tab:hover { color: var(--dra-text); }
+.dra-prompt-tab[aria-selected="true"] {
+  border-bottom-color: var(--dra-accent);
+  color: var(--dra-accent);
+  font-weight: 650;
+}
+.dra-prompt-panel { min-height: 0; }
+.dra-prompt-help {
+  margin: 0 0 9px;
+  color: var(--dra-text-2);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
 .dra-prompt-input {
   width: 100%;
-  min-height: 240px;
-  height: 340px;
+  min-height: 170px;
+  height: 230px;
   resize: vertical;
   padding: 10px 11px;
-  border: 0;
+  border: 1px solid var(--dra-border);
   border-radius: 10px;
   outline: 0;
-  background: color-mix(in srgb, var(--dra-text) 7%, var(--dra-layer));
+  background: var(--dra-layer);
   color: var(--dra-text);
   font-family: var(--dsw-font-family-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
   font-size: 12.5px;
   line-height: 1.55;
-  box-shadow: var(--dra-rim), var(--dra-shadow-sm);
+  transition: border-color .15s ease, box-shadow .15s ease;
 }
-.dra-prompt-input::placeholder { color: var(--dra-text-2); }
+.dra-prompt-input::placeholder { color: var(--dra-text-3); }
 .dra-prompt-input:focus {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-accent) 55%, transparent), 0 0 0 3px var(--dra-accent-soft);
+  border-color: color-mix(in srgb, var(--dra-accent) 55%, var(--dra-border));
+  box-shadow: 0 0 0 3px var(--dra-accent-soft);
 }
+.dra-prompt-vars { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 9px; }
+.dra-var-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--dra-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dra-text-2);
+  font-family: var(--dsw-font-family-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+.dra-var-tag:hover {
+  border-color: color-mix(in srgb, var(--dra-accent) 40%, var(--dra-border));
+  background: var(--dra-accent-soft);
+  color: var(--dra-accent);
+}
+
+/* ---- Session index: flat rows, dividers and collapsible workspaces ---- */
 .dra-workspace {
-  background: color-mix(in srgb, var(--dra-text) 3%, var(--dra-layer));
-  box-shadow: var(--dra-rim), var(--dra-shadow-sm);
+  flex: 0 0 auto;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
+.dra-workspace + .dra-workspace { border-top: 1px solid var(--dra-border); }
 .dra-workspace-head {
-  background: var(--dra-block-neutral);
-  box-shadow: inset 0 -1px 0 var(--dra-border);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dra-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
-.dra-workspace-rows .dra-list-row {
-  background: color-mix(in srgb, var(--dra-text) 4%, var(--dra-layer));
-  box-shadow: var(--dra-rim);
+.dra-workspace-head:hover .dra-workspace-name { color: var(--dra-accent); }
+.dra-workspace-chevron {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--dra-text-3);
+  transition: transform .16s ease, color .15s ease;
 }
-.dra-list-row {
-  background: color-mix(in srgb, var(--dra-text) 5%, var(--dra-layer));
-  box-shadow: var(--dra-rim);
+.dra-workspace-head[aria-expanded="false"] .dra-workspace-chevron { transform: rotate(-90deg); }
+.dra-workspace-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 650;
+  transition: color .15s ease;
 }
-.dra-list-row:hover { box-shadow: var(--dra-rim-strong), var(--dra-shadow-sm); }
-.dra-check-row { border: 0; box-shadow: var(--dra-rim); }
-.dra-check-row:hover { box-shadow: var(--dra-rim-strong), var(--dra-shadow-sm); }
-.dra-check-row[data-checked="true"] {
-  background: color-mix(in srgb, var(--dra-accent) 12%, var(--dra-layer));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dra-accent) 32%, transparent), var(--dra-shadow-sm);
+.dra-workspace-count {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--dra-text-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
-.dra-check { border: 0; box-shadow: var(--dra-rim-strong); }
-.dra-check:checked {
-  background: var(--dra-accent);
-  box-shadow: inset 0 0 0 1px var(--dra-accent), 0 2px 6px color-mix(in srgb, var(--dra-accent) 30%, transparent);
+.dra-workspace-rows { display: flex; flex-direction: column; gap: 0; padding: 0 0 6px 18px; }
+.dra-workspace-rows[hidden] { display: none; }
+.dra-workspace-rows .dra-list-row { padding: 6px 6px; border: 0; border-radius: 7px; background: transparent; }
+.dra-workspace-rows .dra-list-row:hover { background: var(--dra-hover); }
+.dra-workspace-rows .dra-list-title { font-size: 12.5px; font-weight: 500; }
+.dra-workspace-rows .dra-list-sub { margin-top: 1px; font-size: 11px; }
+.dra-check-row { cursor: pointer; user-select: none; }
+.dra-check-row:hover { border-color: transparent; }
+.dra-workspace-rows .dra-check-row[data-checked="true"] { background: transparent; }
+.dra-workspace-rows .dra-check-row[data-checked="true"]:hover { background: var(--dra-hover); }
+
+/* ---- File drop target ---- */
+.dra-drop {
+  position: absolute;
+  inset: 10px;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px dashed color-mix(in srgb, var(--dra-accent) 55%, var(--dra-border));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--dra-layer) 88%, transparent);
+  color: var(--dra-text);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity .18s ease, visibility .18s ease;
 }
-.dra-check:focus-visible { box-shadow: inset 0 0 0 1px var(--dra-accent), 0 0 0 3px var(--dra-accent-soft); }
+.dra-drop[data-drop-active="true"] { opacity: 1; visibility: visible; }
+.dra-drop > svg { color: var(--dra-accent); }
+.dra-drop-title { font-size: 13px; font-weight: 650; }
+.dra-drop-hint { color: var(--dra-text-3); font-size: 11.5px; }
+
+.dra-toast {
+  position: absolute;
+  z-index: 30;
+  left: 50%;
+  top: 62px;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(520px, calc(100% - 24px));
+  padding: 9px 13px;
+  border-radius: 10px;
+  background: var(--dra-layer);
+  color: var(--dra-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: center;
+  box-shadow: 0 4px 16px rgba(0,0,0,.12);
+}
 
 /* ---- Custom tooltip, flipped above or below the anchor ---- */
 .dra-tip-anchor {
@@ -4945,6 +5162,7 @@ var CSS = `
   width: max-content;
   max-width: min(290px, calc(100% - 16px));
   padding: 6px 9px;
+  border: 0;
   border-radius: 7px;
   background: color-mix(in srgb, var(--dra-text) 92%, var(--dra-layer));
   color: var(--dra-bg);
@@ -4955,7 +5173,7 @@ var CSS = `
   text-align: left;
   pointer-events: none;
   transform: translate(-50%, -100%);
-  box-shadow: var(--dra-rim-strong), var(--dra-shadow-md);
+  box-shadow: 0 2px 8px rgba(0,0,0,.14);
 }
 .dra-tip[data-side="bottom"] { transform: translate(-50%, 0); }
 @keyframes dra-tip-fade { from { opacity: 0; } to { opacity: 1; } }
@@ -4972,9 +5190,19 @@ var CSS = `
 }
 .dra-tip[data-side="bottom"]::after { bottom: auto; top: -3px; }
 
+@container (max-width: 680px) {
+  .dra-modal-settings, .dra-modal-history { width: min(620px, 100%); }
+}
 @container (max-width: 520px) {
   .dra-proposal-facts { grid-template-columns: 1fr; }
-  .dra-proposal-delta { grid-column: auto; }
+  .dra-proposal-fact + .dra-proposal-fact {
+    margin-top: 8px;
+    padding-top: 8px;
+    padding-left: 0;
+    border-left: 0;
+    border-top: 1px solid var(--dra-border);
+  }
+  .dra-proposal-fact.dra-proposal-delta { margin-top: 8px; padding-top: 8px; }
   .dra-file-name { max-width: 110px; }
   .dra-composer-files { max-height: 72px; }
 }

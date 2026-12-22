@@ -5,7 +5,7 @@ import { Composer } from './Composer.jsx';
 import { Detail } from './Detail.jsx';
 import { ProposalCard } from './ProposalCard.jsx';
 import { Select } from './Select.jsx';
-import { HistoryIcon, RouterIcon, SearchIcon, SettingsIcon } from './icons.jsx';
+import { HistoryIcon, PaperclipIcon, RouterIcon, SearchIcon, SettingsIcon } from './icons.jsx';
 import { Tip } from './Tooltip.jsx';
 import {
   CompressModal,
@@ -53,6 +53,8 @@ export function RouterPanel({ openSession }) {
   const [collapsedTurns, setCollapsedTurns] = useState(() => new Set());
   const [raIssue, setRaIssue] = useState(null);
   const [clock, setClock] = useState(Date.now());
+  const [dropActive, setDropActive] = useState(false);
+  const dragDepth = useRef(0);
   const uploadSeq = useRef(0);
   const uploadsRef = useRef(uploads);
   uploadsRef.current = uploads;
@@ -313,6 +315,52 @@ export function RouterPanel({ openSession }) {
       : !data?.selectedProject
         ? '还没有可路由的项目会话。'
         : '';
+
+  // Files can be dropped anywhere on the panel; the drag depth counter keeps
+  // the overlay visible while the pointer crosses child elements.
+  const filesAvailable = data?.probe?.fileUploads !== false;
+  const canAcceptDrop = filesAvailable && !disabled && !busy && uploads.length === 0;
+  const dropAllowed = useRef(false);
+  dropAllowed.current = canAcceptDrop;
+  const hasDraggedFiles = (event) =>
+    Array.from(event.dataTransfer?.types ?? []).includes('Files');
+  const onPanelDragEnter = (event) => {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault();
+    if (!dropAllowed.current) return;
+    dragDepth.current += 1;
+    setDropActive(true);
+  };
+  const onPanelDragOver = (event) => {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault();
+    try {
+      if (event.dataTransfer) event.dataTransfer.dropEffect = dropAllowed.current ? 'copy' : 'none';
+    } catch {
+      // Synthetic drag events may expose a read-only DataTransfer.
+    }
+    if (dropAllowed.current && !dropActive) setDropActive(true);
+  };
+  const onPanelDragLeave = (event) => {
+    if (!hasDraggedFiles(event)) return;
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDropActive(false);
+  };
+  const onPanelDrop = (event) => {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault();
+    dragDepth.current = 0;
+    setDropActive(false);
+    if (!dropAllowed.current) return;
+    const files = [...(event.dataTransfer?.files ?? [])];
+    if (files.length > 0) addFiles(files);
+  };
+
+  useEffect(() => {
+    if (canAcceptDrop || !dropActive) return;
+    dragDepth.current = 0;
+    setDropActive(false);
+  }, [canAcceptDrop, dropActive]);
 
   // The composer floats over the canvas. Measuring the whole stack (proposal
   // card + input) lets the zoom controls and the fit logic stay clear of it at
@@ -797,7 +845,15 @@ export function RouterPanel({ openSession }) {
     : null;
 
   return (
-    <div className="dra" ref={panelRef} style={{ '--dra-composer-top': `${composerTop}px` }}>
+    <div
+      className="dra"
+      ref={panelRef}
+      style={{ '--dra-composer-top': `${composerTop}px` }}
+      onDragEnter={onPanelDragEnter}
+      onDragOver={onPanelDragOver}
+      onDragLeave={onPanelDragLeave}
+      onDrop={onPanelDrop}
+    >
       <header className="dra-header">
         <div className="dra-brand">
           <RouterIcon />
@@ -1000,7 +1056,7 @@ export function RouterPanel({ openSession }) {
             uploads={uploads}
             onAddFiles={addFiles}
             onRemoveAttachment={removeAttachment}
-            filesAvailable={data?.probe?.fileUploads !== false}
+            filesAvailable={filesAvailable}
           />
         </div>
 
@@ -1012,6 +1068,18 @@ export function RouterPanel({ openSession }) {
           onSkip={skipIndex}
         />
         <Toast message={toast} />
+        <div
+          className="dra-drop"
+          data-drop-active={dropActive ? 'true' : 'false'}
+          data-drop-overlay
+          role="status"
+          aria-live="polite"
+          aria-hidden={dropActive ? undefined : 'true'}
+        >
+          <PaperclipIcon width={22} height={22} />
+          <span className="dra-drop-title">松开以添加文件</span>
+          <span className="dra-drop-hint">最多 8 个，单个不超过 25 MB</span>
+        </div>
       </div>
 
       {modal === 'settings' ? (

@@ -11,6 +11,12 @@ import { cp, copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/p
 import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  DEFAULT_RA_SYSTEM_PROMPT,
+  DEFAULT_ROUTER_PROMPT,
+  RA_SYSTEM_PROMPT_VARIABLES,
+  ROUTER_PROMPT_VARIABLES,
+} from '../../src/shared/router-prompt.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../..');
@@ -80,11 +86,17 @@ async function ensureProfile() {
     try {
       // Deterministic light screenshots by default; DSH_RA_UI_THEME=dark keeps
       // the source preference so the same suite can refresh the dark set.
-      if (process.env.DSH_RA_UI_THEME !== 'dark') {
-        const settingsPath = join(HOME, 'settings.yaml');
-        const text = await readFile(settingsPath, 'utf8');
-        await writeFile(settingsPath, text.replace(/preference:\s*dark/g, 'preference: light'));
+      const settingsPath = join(HOME, 'settings.yaml');
+      let text = await readFile(settingsPath, 'utf8');
+      if (FORCE_DARK) {
+        // The emulated `prefers-color-scheme` only drives the panel when the
+        // profile's theme preference is not pinned to light. Pin the isolated
+        // profile to dark so the dark suite is reproducible.
+        text = text.replace(/preference:\s*(?:light|dark|system)/g, 'preference: dark');
+      } else if (process.env.DSH_RA_UI_THEME !== 'dark') {
+        text = text.replace(/preference:\s*dark/g, 'preference: light');
       }
+      await writeFile(settingsPath, text);
     } catch {}
   } catch {
     // A credential-free profile still exercises extractive briefs and all UI.
@@ -215,7 +227,9 @@ async function seed() {
       targetTitle: child.title,
       atSeq: boundary.atSeq,
       turn: boundary.turn,
-      reason: '后续方向不同，从第 2 轮之后分叉。',
+      reason:
+        '后续方向不同，从第 2 轮之后分叉。' +
+        '这段很长的理由用于验证派发记录中的原因超过三行时会被截断，不再把卡片和弹窗撑高。'.repeat(12),
       result: 'forked',
       mode: 'confirm',
       composer: { mode: 'standard', permissions: 'workspace-write', auto: false },
@@ -694,13 +708,38 @@ async function main() {
     assert.match(proposalView.fileText, /验证码刷新清单\.txt/);
     assert.ok(proposalView.blocks.length >= 4, `proposal renders its information blocks, got ${proposalView.blocks.length}`);
     assert.ok(
-      proposalView.blocks.every((block) => block.border === '0px' && block.shadow !== 'none'),
-      'proposal blocks are borderless with inset and outer shadows',
+      proposalView.blocks.every((block) => block.shadow === 'none'),
+      'proposal blocks have no shadows (no inset rings or colour-block elevation)',
     );
     assert.ok(
-      proposalView.blocks.every((block) => block.background && block.background !== 'rgba(0, 0, 0, 0)'),
-      'every information block has an opaque tonal fill',
+      proposalView.blocks.every((block) => block.background === 'rgba(0, 0, 0, 0)'),
+      'proposal sections are dividers, not colour blocks',
     );
+    assert.ok(
+      proposalView.blocks.some((block) => Number.parseFloat(block.border) > 0),
+      'proposal sections are separated by hairline dividers',
+    );
+    const surfaceAudit = await evaluate(`(() => {
+      const panel = document.querySelector('.dra');
+      const all = [...panel.querySelectorAll('*')];
+      const inset = all.filter((el) => getComputedStyle(el).boxShadow.includes('inset')).map((el) => el.className);
+      const unstyled = [...panel.querySelectorAll('button')]
+        .filter((el) => getComputedStyle(el).transitionDuration === '0s')
+        .map((el) => el.className || el.textContent.trim().slice(0, 20));
+      const style = getComputedStyle(panel);
+      return {
+        inset,
+        unstyled,
+        rim: style.getPropertyValue('--dra-rim'),
+        shadowSm: style.getPropertyValue('--dra-shadow-sm'),
+        nodeShadow: getComputedStyle(document.querySelector('.dra-node')).boxShadow,
+      };
+    })()`);
+    assert.deepEqual(surfaceAudit.inset, [], 'no element in the panel uses an inset box-shadow');
+    assert.deepEqual(surfaceAudit.unstyled, [], 'every panel button has a transition for its state changes');
+    assert.equal(surfaceAudit.rim, '', 'the old --dra-rim surface token is gone');
+    assert.equal(surfaceAudit.shadowSm, '', 'the old --dra-shadow-sm token is gone');
+    assert.doesNotMatch(surfaceAudit.nodeShadow, /inset/);
     const minProposalContrast = Math.min(...proposalView.texts.map((item) => item.ratio));
     assert.ok(
       minProposalContrast >= 4.5,
@@ -802,6 +841,99 @@ async function main() {
     await evaluate("document.querySelector('.dra-composer-files .dra-file-remove')?.click()");
     await waitFor(evaluate, "document.querySelectorAll('.dra-composer-files .dra-file-chip').length === 0", 3000);
     assert.equal(await evaluate("document.querySelector('[data-send]')?.disabled"), true, 'removing the file returns the empty composer to disabled');
+
+    // Dragging files onto the panel is the second upload entry: the overlay
+    // highlights during the drag, the same upload pipeline runs on drop, and
+    // plain text drags (without a Files payload) never activate the target.
+    const dropHover = await evaluate(`(() => {
+      const panel = document.querySelector('.dra');
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(['dropped bytes'], '拖拽附件.txt', { type: 'text/plain' }));
+      const enter = new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: transfer });
+      panel.dispatchEvent(enter);
+      const over = new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: transfer });
+      panel.dispatchEvent(over);
+      return {
+        prevented: enter.defaultPrevented && over.defaultPrevented,
+        types: [...transfer.types],
+      };
+    })()`);
+    assert.equal(dropHover.prevented, true, 'file drags over the panel call preventDefault');
+    assert.ok(dropHover.types.includes('Files'));
+    await sleep(100);
+    const dropOverlay = await evaluate(`(() => {
+      const overlay = document.querySelector('[data-drop-overlay]');
+      return {
+        active: overlay?.dataset.dropActive ?? null,
+        title: overlay?.querySelector('.dra-drop-title')?.textContent ?? '',
+        visibility: overlay ? getComputedStyle(overlay).visibility : '',
+      };
+    })()`);
+    assert.equal(dropOverlay.active, 'true', 'drop overlay highlights while files hover the panel');
+    assert.match(dropOverlay.title, /松开以添加文件/);
+    await sleep(240);
+    assert.equal(
+      await evaluate("getComputedStyle(document.querySelector('[data-drop-overlay]')).visibility"),
+      'visible',
+      'drop overlay fades in for file drags',
+    );
+    await screenshot('12-drop-overlay');
+    await evaluate(`(() => {
+      const panel = document.querySelector('.dra');
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(['dropped bytes'], '拖拽附件.txt', { type: 'text/plain' }));
+      panel.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }));
+    })()`);
+    await waitFor(evaluate, "document.querySelectorAll('.dra-composer-files .dra-file-chip[data-file-id]').length === 1", 6000);
+    const droppedChip = await evaluate("document.querySelector('.dra-composer-files .dra-file-chip[data-file-id]')?.innerText ?? ''");
+    assert.match(droppedChip, /拖拽附件\.txt/, 'dropped file reaches the attachment list');
+    assert.equal(await evaluate("document.querySelector('[data-drop-overlay]')?.dataset.dropActive"), 'false', 'drop overlay hides after drop');
+    await evaluate("document.querySelector('.dra-composer-files .dra-file-remove')?.click()");
+    await waitFor(evaluate, "document.querySelectorAll('.dra-composer-files .dra-file-chip').length === 0", 3000);
+    const textDrag = await evaluate(`(() => {
+      const panel = document.querySelector('.dra');
+      const transfer = new DataTransfer();
+      transfer.setData('text/plain', 'not a file');
+      panel.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: transfer }));
+      panel.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: transfer }));
+      return {
+        active: document.querySelector('[data-drop-overlay]')?.dataset.dropActive ?? null,
+        types: [...transfer.types],
+      };
+    })()`);
+    assert.equal(textDrag.active, 'false', 'plain text drags never activate the file drop target');
+
+    // Pasting a file (e.g. a screenshot) into the task field queues the same
+    // upload; a text-only clipboard stays untouched for the browser default.
+    const pasteFile = await evaluate(`(() => {
+      const area = document.querySelector('[data-composer-input]');
+      area.focus();
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(['pasted bytes'], '粘贴附件.txt', { type: 'text/plain' }));
+      const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: transfer });
+      area.dispatchEvent(event);
+      return { prevented: event.defaultPrevented };
+    })()`);
+    assert.equal(pasteFile.prevented, true, 'pasting a file is intercepted for upload');
+    await waitFor(evaluate, "document.querySelectorAll('.dra-composer-files .dra-file-chip[data-file-id]').length === 1", 6000);
+    const pastedChip = await evaluate(`(() => {
+      const chip = document.querySelector('.dra-composer-files .dra-file-chip[data-file-id]');
+      return { text: chip?.innerText ?? '', sendDisabled: document.querySelector('[data-send]')?.disabled ?? null };
+    })()`);
+    assert.match(pastedChip.text, /粘贴附件\.txt/, 'the pasted file becomes an attachment chip');
+    assert.equal(pastedChip.sendDisabled, false, 'a pasted attachment enables attachment-only send');
+    await screenshot('12-paste-attachment');
+    await evaluate("document.querySelector('.dra-composer-files .dra-file-remove')?.click()");
+    await waitFor(evaluate, "document.querySelectorAll('.dra-composer-files .dra-file-chip').length === 0", 3000);
+    const textPaste = await evaluate(`(() => {
+      const area = document.querySelector('[data-composer-input]');
+      const transfer = new DataTransfer();
+      transfer.setData('text/plain', 'just text');
+      const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: transfer });
+      area.dispatchEvent(event);
+      return { prevented: event.defaultPrevented, types: [...transfer.types] };
+    })()`);
+    assert.equal(textPaste.prevented, false, 'a text-only paste is not intercepted');
 
     const caretBefore = await evaluate(`(() => {
       const caret = document.querySelector('.dra-project .dra-caret');
@@ -1129,9 +1261,32 @@ async function main() {
     assert.match(settingsBehavior.text, /自动执行追问/);
     assert.match(settingsBehavior.text, /跟踪范围/);
     await screenshot('03-settings-behavior');
-    // Prompt group: custom Router instructions survive tab changes and reset.
+    // Prompt group: two tabs (Router prompt / RA system prompt), each with its
+    // own default, variable tags, reset button and concise explanation.
     await evaluate("document.querySelector('[data-settings-tab=\\\"prompt\\\"]')?.click()");
     await waitFor(evaluate, "!!document.querySelector('#dra-router-prompt')", 4000);
+    const promptTabs = await evaluate(`(() => {
+      const tabs = [...document.querySelectorAll('[data-prompt-tab]')];
+      const pane = document.querySelector('[data-settings-panel="prompt"]');
+      return {
+        labels: tabs.map((tab) => tab.textContent.trim()),
+        roles: tabs.map((tab) => tab.getAttribute('role')),
+        selected: tabs.map((tab) => tab.getAttribute('aria-selected')),
+        panel: document.querySelector('[data-prompt-panel]')?.dataset.promptPanel ?? '',
+        help: document.querySelector('.dra-prompt-help')?.textContent ?? '',
+        hasOldHint: pane?.innerText.includes('当前使用默认提示词') ?? false,
+        hasInsertLabel: pane?.innerText.includes('插入变量') ?? false,
+        varLabels: document.querySelectorAll('.dra-prompt-vars-label').length,
+      };
+    })()`);
+    assert.deepEqual(promptTabs.labels, ['Router 提示词', 'RA 系统提示词']);
+    assert.deepEqual(promptTabs.roles, ['tab', 'tab']);
+    assert.deepEqual(promptTabs.selected, ['true', 'false']);
+    assert.equal(promptTabs.panel, 'router');
+    assert.match(promptTabs.help, /路由偏好/);
+    assert.equal(promptTabs.hasOldHint, false, 'the old default-prompt helper text is removed');
+    assert.equal(promptTabs.hasInsertLabel, false, 'the 插入变量 label is removed');
+    assert.equal(promptTabs.varLabels, 0);
     const promptTab = await evaluate(`(() => {
       const area = document.querySelector('#dra-router-prompt');
       const reset = document.querySelector('[aria-label="恢复默认提示词"]');
@@ -1140,16 +1295,58 @@ async function main() {
         placeholder: area?.placeholder ?? '',
         resetLabel: reset?.getAttribute('aria-label') ?? '',
         resetDisabled: Boolean(reset?.disabled),
+        isDefault: area?.dataset.promptDefault ?? '',
         borderWidth: area ? getComputedStyle(area).borderTopWidth : '',
         boxShadow: area ? getComputedStyle(area).boxShadow : '',
+        vars: [...document.querySelectorAll('.dra-var-tag')].map((tag) => tag.dataset.var ?? ''),
+        transition: area ? getComputedStyle(area).transitionDuration : '',
       };
     })()`);
-    assert.equal(promptTab.value, '', 'custom prompt starts empty');
-    assert.match(promptTab.placeholder, /留空使用内置提示词/);
+    assert.equal(promptTab.value, DEFAULT_ROUTER_PROMPT, 'the prompt editor displays the built-in default prompt');
+    assert.equal(promptTab.isDefault, 'true');
+    assert.match(promptTab.placeholder, /输入 Router 提示词/);
     assert.ok(promptTab.resetLabel.length > 0, 'prompt reset exposes an accessible label');
-    assert.equal(promptTab.resetDisabled, true, 'reset is disabled when the prompt is already empty');
-    assert.equal(promptTab.borderWidth, '0px', 'prompt textarea uses borderless styling');
-    assert.notEqual(promptTab.boxShadow, 'none', 'prompt textarea uses inset and outer shadows');
+    assert.equal(promptTab.resetDisabled, true, 'reset is disabled while the default prompt is untouched');
+    assert.equal(promptTab.borderWidth, '1px', 'prompt textarea is a bordered input, not a shadowed block');
+    assert.equal(promptTab.boxShadow, 'none', 'prompt textarea has no idle shadow');
+    assert.deepEqual(
+      promptTab.vars,
+      ROUTER_PROMPT_VARIABLES.map((item) => item.token),
+      'the variable tags list every supported prompt variable',
+    );
+    assert.notEqual(promptTab.transition, '0s', 'prompt textarea style changes are transitioned');
+    assert.ok(DEFAULT_ROUTER_PROMPT.includes('{{projectName}}'), 'the default prompt demonstrates variables');
+
+    // Clicking a variable tag inserts it at the caret (not at the end).
+    await evaluate(`(() => {
+      const area = document.querySelector('#dra-router-prompt');
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(area, '前缀后缀');
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await sleep(100);
+    await evaluate(`(() => {
+      const area = document.querySelector('#dra-router-prompt');
+      area.focus();
+      area.setSelectionRange(2, 2);
+      const tag = [...document.querySelectorAll('.dra-var-tag')].find((item) => item.dataset.var === '{{task}}');
+      tag?.click();
+    })()`);
+    await sleep(150);
+    const insertedPrompt = await evaluate(`(() => {
+      const area = document.querySelector('#dra-router-prompt');
+      return {
+        value: area.value,
+        start: area.selectionStart,
+        end: area.selectionEnd,
+        focused: document.activeElement === area,
+        resetDisabled: Boolean(document.querySelector('[aria-label="恢复默认提示词"]')?.disabled),
+      };
+    })()`);
+    assert.equal(insertedPrompt.value, '前缀{{task}}后缀', 'a variable tag is inserted at the caret');
+    assert.equal(insertedPrompt.start, 2 + '{{task}}'.length, 'the caret sits after the inserted variable');
+    assert.equal(insertedPrompt.focused, true, 'the prompt editor regains focus after insertion');
+    assert.equal(insertedPrompt.resetDisabled, false, 'editing the default prompt enables reset');
     await evaluate(`(() => {
       const area = document.querySelector('#dra-router-prompt');
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
@@ -1169,13 +1366,116 @@ async function main() {
     );
     await screenshot('03-settings-prompt');
     await evaluate("document.querySelector('[aria-label=\\\"恢复默认提示词\\\"]')?.click()");
-    assert.equal(await evaluate("document.querySelector('#dra-router-prompt')?.value ?? ''"), '', 'reset clears the custom prompt');
+    await sleep(120);
+    assert.equal(
+      await evaluate("document.querySelector('#dra-router-prompt')?.value ?? ''"),
+      DEFAULT_ROUTER_PROMPT,
+      'reset restores the displayed default prompt',
+    );
+    assert.equal(
+      await evaluate("document.querySelector('#dra-router-prompt')?.dataset.promptDefault ?? ''"),
+      'true',
+      'the restored prompt is treated as the default again',
+    );
+    assert.equal(
+      await evaluate("document.querySelector('[aria-label=\\\"恢复默认提示词\\\"]')?.disabled"),
+      true,
+      'reset is disabled again after restoring the default',
+    );
+    await screenshot('03-settings-prompt-default');
     await evaluate(`(() => {
       const area = document.querySelector('#dra-router-prompt');
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
       setter.call(area, '优先继续父会话。');
       area.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
+
+    // RA system prompt tab: its own default, variables and reset/draft states.
+    const customRaSystemPrompt =
+      '你是 {{projectName}} 的 Router。\n必须先用 ra_tree 查看会话，再用 ra_propose 提交提议。';
+    await evaluate("document.querySelector('[data-prompt-tab=\\\"system\\\"]')?.click()");
+    await waitFor(evaluate, "!!document.querySelector('#dra-ra-system-prompt')", 4000);
+    const systemPromptTab = await evaluate(`(() => {
+      const area = document.querySelector('#dra-ra-system-prompt');
+      const reset = document.querySelector('[aria-label="恢复默认系统提示词"]');
+      return {
+        value: area?.value ?? '',
+        placeholder: area?.placeholder ?? '',
+        isDefault: area?.dataset.promptDefault ?? '',
+        resetDisabled: Boolean(reset?.disabled),
+        vars: [...document.querySelectorAll('.dra-var-tag')].map((tag) => tag.dataset.var ?? ''),
+        help: document.querySelector('.dra-prompt-help')?.textContent ?? '',
+        selected: [...document.querySelectorAll('[data-prompt-tab]')].map((tab) => tab.getAttribute('aria-selected')),
+        panel: document.querySelector('[data-prompt-panel]')?.dataset.promptPanel ?? '',
+      };
+    })()`);
+    assert.equal(systemPromptTab.value, DEFAULT_RA_SYSTEM_PROMPT, 'RA system prompt tab shows its default');
+    assert.match(systemPromptTab.placeholder, /RA 系统提示词/);
+    assert.equal(systemPromptTab.isDefault, 'true');
+    assert.equal(systemPromptTab.resetDisabled, true);
+    assert.deepEqual(systemPromptTab.vars, RA_SYSTEM_PROMPT_VARIABLES.map((item) => item.token));
+    assert.equal(systemPromptTab.vars.includes('{{task}}'), false, 'task is not a system-prompt variable');
+    assert.match(systemPromptTab.help, /系统提示词/);
+    assert.deepEqual(systemPromptTab.selected, ['false', 'true']);
+    assert.equal(systemPromptTab.panel, 'system');
+
+    // A variable in the RA system prompt inserts at the caret too.
+    await evaluate(`(() => {
+      const area = document.querySelector('#dra-ra-system-prompt');
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(area, '前后');
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await sleep(100);
+    await evaluate(`(() => {
+      const area = document.querySelector('#dra-ra-system-prompt');
+      area.focus();
+      area.setSelectionRange(1, 1);
+      [...document.querySelectorAll('.dra-var-tag')].find((item) => item.dataset.var === '{{projectName}}')?.click();
+    })()`);
+    await sleep(150);
+    const insertedSystemPrompt = await evaluate(`(() => {
+      const area = document.querySelector('#dra-ra-system-prompt');
+      return { value: area.value, start: area.selectionStart, focused: document.activeElement === area };
+    })()`);
+    assert.equal(insertedSystemPrompt.value, '前{{projectName}}后');
+    assert.equal(insertedSystemPrompt.start, 1 + '{{projectName}}'.length);
+    assert.equal(insertedSystemPrompt.focused, true);
+    assert.equal(await evaluate("document.querySelector('[aria-label=\\\"恢复默认系统提示词\\\"]')?.disabled"), false);
+
+    await evaluate("document.querySelector('[aria-label=\\\"恢复默认系统提示词\\\"]')?.click()");
+    await sleep(120);
+    assert.equal(
+      await evaluate("document.querySelector('#dra-ra-system-prompt')?.value ?? ''"),
+      DEFAULT_RA_SYSTEM_PROMPT,
+      'reset restores the RA system prompt default',
+    );
+    await evaluate(`(() => {
+      const area = document.querySelector('#dra-ra-system-prompt');
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(area, ${JSON.stringify(customRaSystemPrompt)});
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await sleep(120);
+    await screenshot('03-settings-prompt-system');
+
+    // Switching prompt tabs preserves both drafts.
+    await evaluate("document.querySelector('[data-prompt-tab=\\\"router\\\"]')?.click()");
+    await waitFor(evaluate, "!!document.querySelector('#dra-router-prompt')", 4000);
+    assert.equal(
+      await evaluate("document.querySelector('#dra-router-prompt')?.value ?? ''"),
+      '优先继续父会话。',
+      'the Router prompt draft survives switching prompt tabs',
+    );
+    await evaluate("document.querySelector('[data-prompt-tab=\\\"system\\\"]')?.click()");
+    await waitFor(evaluate, "!!document.querySelector('#dra-ra-system-prompt')", 4000);
+    assert.equal(
+      await evaluate("document.querySelector('#dra-ra-system-prompt')?.value ?? ''"),
+      customRaSystemPrompt,
+      'the RA system prompt draft survives switching prompt tabs',
+    );
+    await evaluate("document.querySelector('[data-prompt-tab=\\\"router\\\"]')?.click()");
+    await waitFor(evaluate, "!!document.querySelector('#dra-router-prompt')", 4000);
 
     // All sessions lives in settings, grouped by workspace (both fixture projects).
     await evaluate("document.querySelector('[data-settings-tab=\\\"sessions\\\"]')?.click()");
@@ -1253,6 +1553,108 @@ async function main() {
     assert.equal(settingsSessions.modalOverflow, 'hidden', 'the dialog itself does not scroll');
     assert.equal(settingsSessions.footOutsidePane, true, 'the action row sits outside the scrolling pane');
     await screenshot('05-all-sessions');
+
+    // The reworked session index is a flat list: workspaces and rows have no
+    // card fills or shadows; dividers and the checkbox carry the hierarchy.
+    const sessionIndexStyle = await evaluate(`(() => {
+      const modal = document.querySelector('.dra-modal-settings');
+      const workspace = modal?.querySelector('.dra-workspace');
+      const head = modal?.querySelector('.dra-workspace-head');
+      const row = modal?.querySelector('.dra-workspace-rows .dra-list-row');
+      const checkedRow = modal?.querySelector('.dra-workspace-rows .dra-check-row[data-checked="true"]');
+      const style = (el) => {
+        if (!el) return null;
+        const computed = getComputedStyle(el);
+        return {
+          background: computed.backgroundColor,
+          shadow: computed.boxShadow,
+          border: computed.borderTopWidth,
+        };
+      };
+      const main = [...(modal?.querySelectorAll('.dra-workspace') ?? [])]
+        .find((group) => group.querySelector('.dra-workspace-name')?.textContent === 'dsh-ra-ui-test');
+      const nested = main?.querySelector('.dra-workspace-rows .dra-list-row');
+      return {
+        workspace: style(workspace),
+        head: style(head),
+        row: style(nested ?? row),
+        checkedRow: style(checkedRow),
+        headTag: head?.tagName ?? '',
+        headControls: head?.getAttribute('aria-controls') ?? '',
+      };
+    })()`);
+    assert.ok(sessionIndexStyle.workspace, 'workspace group missing');
+    assert.equal(sessionIndexStyle.workspace.shadow, 'none', 'workspace groups are not raised cards');
+    assert.equal(sessionIndexStyle.workspace.border, '0px', 'workspace groups drop the card border');
+    assert.equal(sessionIndexStyle.workspace.background, 'rgba(0, 0, 0, 0)', 'workspace groups have no colour block');
+    assert.equal(sessionIndexStyle.head.background, 'rgba(0, 0, 0, 0)', 'workspace headers have no fill');
+    assert.equal(sessionIndexStyle.row.background, 'rgba(0, 0, 0, 0)', 'session rows have no colour block');
+    assert.equal(sessionIndexStyle.row.shadow, 'none', 'session rows carry no shadow');
+    assert.equal(sessionIndexStyle.checkedRow.background, 'rgba(0, 0, 0, 0)', 'checked rows are marked by the checkbox');
+    assert.equal(sessionIndexStyle.headTag, 'BUTTON', 'workspace headers are buttons');
+    assert.ok(sessionIndexStyle.headControls.length > 0, 'workspace headers reference their rows');
+
+    // Each workspace folds from its header without touching the others.
+    await evaluate(`(() => {
+      const group = [...document.querySelectorAll('.dra-workspace')]
+        .find((item) => item.querySelector('.dra-workspace-name')?.textContent === 'dsh-ra-ui-other');
+      group?.querySelector('.dra-workspace-head')?.click();
+      group?.scrollIntoView({ block: 'nearest' });
+    })()`);
+    await sleep(150);
+    const folded = await evaluate(`(() => {
+      const group = [...document.querySelectorAll('.dra-workspace')]
+        .find((item) => item.querySelector('.dra-workspace-name')?.textContent === 'dsh-ra-ui-other');
+      const head = group?.querySelector('.dra-workspace-head');
+      const rows = group?.querySelector('.dra-workspace-rows');
+      const other = [...document.querySelectorAll('.dra-workspace')]
+        .find((item) => item.querySelector('.dra-workspace-name')?.textContent === 'dsh-ra-ui-test');
+      return {
+        expanded: head?.getAttribute('aria-expanded'),
+        hidden: rows?.hasAttribute('hidden'),
+        display: rows ? getComputedStyle(rows).display : '',
+        controls: head?.getAttribute('aria-controls') ?? '',
+        rowsId: rows?.id ?? '',
+        otherExpanded: other?.querySelector('.dra-workspace-head')?.getAttribute('aria-expanded'),
+        otherDisplay: other ? getComputedStyle(other.querySelector('.dra-workspace-rows')).display : '',
+        chevron: group ? getComputedStyle(group.querySelector('.dra-workspace-chevron')).transform : '',
+      };
+    })()`);
+    assert.equal(folded.expanded, 'false', 'the folded workspace reports aria-expanded=false');
+    assert.equal(folded.hidden, true, 'folding hides the workspace rows');
+    assert.equal(folded.display, 'none');
+    assert.equal(folded.controls, folded.rowsId, 'aria-controls points at the rows container');
+    assert.equal(folded.otherExpanded, 'true', 'folding one workspace leaves the other open');
+    assert.notEqual(folded.otherDisplay, 'none');
+    assert.notEqual(folded.chevron, 'none', 'the chevron rotates to show the folded state');
+    await screenshot('05-all-sessions-folded');
+    assert.equal(
+      await evaluate(`(() => {
+        const group = [...document.querySelectorAll('.dra-workspace')]
+          .find((item) => item.querySelector('.dra-workspace-name')?.textContent === 'dsh-ra-ui-other');
+        const check = group?.querySelector('.dra-check');
+        return Boolean(check) && check.getBoundingClientRect().height === 0;
+      })()`),
+      true,
+      'the folded workspace contributes no layout height',
+    );
+    await evaluate(`(() => {
+      const group = [...document.querySelectorAll('.dra-workspace')]
+        .find((item) => item.querySelector('.dra-workspace-name')?.textContent === 'dsh-ra-ui-other');
+      group?.querySelector('.dra-workspace-head')?.click();
+    })()`);
+    await sleep(150);
+    assert.equal(
+      await evaluate(`(() => {
+        const group = [...document.querySelectorAll('.dra-workspace')]
+          .find((item) => item.querySelector('.dra-workspace-name')?.textContent === 'dsh-ra-ui-other');
+        return group?.querySelector('.dra-workspace-head')?.getAttribute('aria-expanded') ?? '';
+      })()`),
+      'true',
+      'expanding the workspace restores its rows',
+    );
+    assert.equal(await evaluate("document.querySelectorAll('.dra-workspace .dra-check').length"), 17, 'expanding restores every workspace session');
+
     // The dropdown above the workspace list filters by workspace; choosing one
     // shows all of its Sessions, not a single Session.
     await evaluate("document.querySelector('#dra-workspace-filter')?.click()");
@@ -1372,6 +1774,34 @@ async function main() {
     assert.equal(savedSettings.settings.indexModel, null, 'untouched model defaults stay unset');
     assert.equal(savedSettings.settings.defaultSessionModel, null, 'untouched model defaults stay unset');
     assert.equal(savedSettings.settings.routerPrompt, '优先继续父会话。', 'custom Router prompt is persisted');
+    assert.equal(
+      savedSettings.settings.raSystemPrompt,
+      customRaSystemPrompt,
+      'custom RA system prompt is persisted',
+    );
+    // The Router Agent system prompt section picks the saved prompt and fills
+    // its variables the next time DSH assembles the session prompt.
+    const promptProbe = await postJson(`${server.base}/api/router/api`, server.cookie, {
+      op: 'createTestSession',
+      cwd: PROJECT,
+      agentPreset: 'router',
+    });
+    const promptDebug = await postJson(`${server.base}/api/router/api`, server.cookie, {
+      op: 'debugAgent',
+      sessionId: promptProbe.sessionId,
+    });
+    assert.match(promptDebug.systemPrompt ?? '', /你是 dsh-ra-ui-test 的 Router/);
+    assert.match(promptDebug.systemPrompt ?? '', /ra_propose/);
+    assert.doesNotMatch(
+      promptDebug.systemPrompt ?? '',
+      /\{\{projectName\}\}/,
+      'system prompt variables are filled',
+    );
+    assert.doesNotMatch(
+      promptDebug.systemPrompt ?? '',
+      /You are the Router Agent for one project/,
+      'custom RA system prompt replaces the built-in default',
+    );
     await sleep(3400);
     const horizontal = await evaluate(`(() => {
       const find = (title) => [...document.querySelectorAll('.dra-node')].find((node) => node.querySelector('.dra-node-title')?.textContent === title);
@@ -1824,6 +2254,52 @@ async function main() {
     const history = await evaluate("document.querySelector('.dra-modal')?.innerText ?? ''");
     assert.match(history, /派发记录/);
     assert.match(history, /打开 RA 会话/);
+    const historyView = await evaluate(`(() => {
+      const modal = document.querySelector('.dra-modal');
+      const foot = modal?.querySelector('.dra-modal-foot');
+      const ra = [...(foot?.querySelectorAll('button') ?? [])].find((item) => item.textContent.trim() === '打开 RA 会话');
+      const reasons = [...(modal?.querySelectorAll('.dra-history-reason') ?? [])];
+      const reason = reasons.reduce(
+        (best, item) => (!best || item.scrollHeight > best.scrollHeight ? item : best),
+        null,
+      );
+      const computed = reason ? getComputedStyle(reason) : null;
+      const modalRect = modal?.getBoundingClientRect();
+      const footRect = foot?.getBoundingClientRect();
+      return {
+        width: modalRect?.width ?? 0,
+        height: modalRect?.height ?? 0,
+        bodyHasRa: [...(modal?.querySelectorAll('.dra-modal-body button') ?? [])].some((item) => item.textContent.includes('打开 RA 会话')),
+        raInFoot: Boolean(ra),
+        raFirst: foot?.firstElementChild === ra || foot?.firstElementChild?.contains(ra) === true,
+        footAtBottom: Boolean(modalRect && footRect) && Math.abs(footRect.bottom - modalRect.bottom) < 2,
+        reasonClamp: computed?.webkitLineClamp ?? '',
+        reasonOverflow: computed?.overflow ?? '',
+        reasonHeight: reason?.clientHeight ?? 0,
+        reasonScroll: reason?.scrollHeight ?? 0,
+        reasonCount: reasons.length,
+        reasonLineHeight: computed ? Number.parseFloat(computed.lineHeight) : 0,
+        shadow: modal ? getComputedStyle(modal).boxShadow : '',
+        bodyOverflow: modal?.querySelector('.dra-modal-body') ? getComputedStyle(modal.querySelector('.dra-modal-body')).overflowY : '',
+      };
+    })()`);
+    assert.equal(historyView.width, settingsMenu.width, '派发记录 dialog width matches Router settings');
+    assert.equal(historyView.height, settingsMenu.height, '派发记录 dialog height matches Router settings');
+    assert.equal(historyView.raInFoot, true, '打开 RA 会话 button lives in the dialog footer');
+    assert.equal(historyView.raFirst, true, '打开 RA 会话 is the leading footer action');
+    assert.equal(historyView.bodyHasRa, false, 'the old top-of-body RA button is removed');
+    assert.equal(historyView.footAtBottom, true, 'the footer sits at the dialog bottom');
+    assert.equal(historyView.reasonCount, 3, 'every dispatch row keeps its reason');
+    assert.equal(historyView.reasonClamp, '3', 'dispatch reasons clamp to three lines');
+    assert.equal(historyView.reasonOverflow, 'hidden', 'overflow beyond three lines is hidden');
+    assert.ok(
+      historyView.reasonHeight <= historyView.reasonLineHeight * 3 + 2,
+      `dispatch reason stays within three lines: ${JSON.stringify(historyView)}`,
+    );
+    assert.ok(historyView.reasonScroll > historyView.reasonHeight, 'the long fixture reason really overflows the clamp');
+    assert.equal(historyView.bodyOverflow, 'auto', 'the history list scrolls inside a fixed-size dialog');
+    assert.doesNotMatch(historyView.shadow, /inset/, 'the history modal shadow is not an inset ring');
+    assert.notEqual(historyView.shadow, 'none', 'the modal keeps a light elevation shadow');
     assert.equal(await evaluate("document.querySelectorAll('.dra-modal .dra-file-count').length"), 1, 'history shows an attachment count badge');
     assert.match(await evaluate("document.querySelector('.dra-modal .dra-file-count')?.getAttribute('aria-label') ?? ''"), /1 个附件/);
     assert.doesNotMatch(history, /与 RA 的对话/);
