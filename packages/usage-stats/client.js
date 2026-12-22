@@ -651,7 +651,7 @@ body[data-ds-dark-theme] .usage-panel {
 /* The scroll partner of that floor: once the columns need more than the card's
    width, this is what the excess goes into, so a long corpus widens the grid's
    scrollable area instead of spilling past the card's edge. */
-.usage-heat-scroll { padding-bottom: 2px; overflow-x: auto; }
+.usage-heat-scroll { padding: 0 2px 2px 2px; overflow-x: auto; }
 /* Seven weekdays per column, filled column by column. */
 .usage-heat {
   grid-auto-flow: column;
