@@ -36,11 +36,7 @@
     "icon.svg",
     "locale/*.json",
     "LICENSE",
-    "README.md",
-    "CHANGELOG.md",
-    "STATUS.md",
-    "docs/",
-    "LICENSE"
+    "README.md"
   ],
   "dsh": {
     "bundle": {
