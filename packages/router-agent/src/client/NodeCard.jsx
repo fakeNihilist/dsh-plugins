@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import { Tip } from './Tooltip.jsx';
 import { ChevronDownIcon, ChevronUpIcon } from './icons.jsx';
 
@@ -50,11 +50,49 @@ export function NodeCard({
   isNew,
   dim,
   turnToggle,
+  zoom = 1,
   onSelect,
   onOpen,
+  onDragStart,
+  onDragMove,
+  onDragEnd,
+  onDragCancel,
 }) {
   const percent = node.context?.percent;
   const status = node.running ? '正在运行' : '空闲';
+  const dragRef = useRef(null);
+  const suppressClickRef = useRef(false);
+  const [dragging, setDragging] = useState(false);
+
+  const finishDrag = (event, cancelled) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    dragRef.current = null;
+    try {
+      event.currentTarget.releasePointerCapture?.(event.pointerId);
+    } catch {
+      // Pointer capture may already be released when the pointer leaves.
+    }
+    if (!drag.moved) return;
+    setDragging(false);
+    if (cancelled) {
+      suppressClickRef.current = false;
+      onDragCancel?.(node.sessionId);
+      return;
+    }
+    suppressClickRef.current = true;
+    // The browser emits a trailing click right after pointerup; ignore only
+    // that one. Timers also clear the flag when no synthetic click follows.
+    window.setTimeout(() => {
+      suppressClickRef.current = false;
+    }, 0);
+    onDragEnd?.(
+      node.sessionId,
+      drag.originX + (event.clientX - drag.startX) / drag.zoom,
+      drag.originY + (event.clientY - drag.startY) / drag.zoom,
+    );
+  };
+
   return (
     <div
       className="dra-node"
@@ -64,13 +102,55 @@ export function NodeCard({
       data-running={node.running ? 'true' : 'false'}
       data-new={isNew ? 'true' : 'false'}
       data-dim={dim ? 'true' : 'false'}
+      data-blocked={node.dispatchBlocked ? 'true' : 'false'}
+      data-dragging={dragging ? 'true' : 'false'}
       data-turns-collapsed={turnToggle?.collapsed ? 'true' : undefined}
       style={{ left: `${x}px`, top: `${y}px` }}
       role="button"
       tabIndex={0}
-      aria-label={node.title}
+      aria-label={node.dispatchBlocked ? `${node.title}，不再交给该会话` : node.title}
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        if (event.target.closest?.('button, a, input, textarea, select')) return;
+        event.stopPropagation();
+        suppressClickRef.current = false;
+        dragRef.current = {
+          pointerId: event.pointerId,
+          startX: event.clientX,
+          startY: event.clientY,
+          originX: x,
+          originY: y,
+          zoom: Number(zoom) || 1,
+          moved: false,
+        };
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+      }}
+      onPointerMove={(event) => {
+        const drag = dragRef.current;
+        if (!drag || drag.pointerId !== event.pointerId) return;
+        const dx = event.clientX - drag.startX;
+        const dy = event.clientY - drag.startY;
+        if (!drag.moved) {
+          if (Math.hypot(dx, dy) < 4) return;
+          drag.moved = true;
+          setDragging(true);
+          onDragStart?.(node.sessionId);
+        }
+        event.preventDefault();
+        onDragMove?.(node.sessionId, drag.originX + dx / drag.zoom, drag.originY + dy / drag.zoom);
+      }}
+      onPointerUp={(event) => finishDrag(event, false)}
+      onPointerCancel={(event) => finishDrag(event, true)}
+      onLostPointerCapture={(event) => {
+        if (dragRef.current?.pointerId === event.pointerId) finishDrag(event, true);
+      }}
       onClick={(event) => {
         event.stopPropagation();
+        if (suppressClickRef.current) {
+          suppressClickRef.current = false;
+          return;
+        }
+        if (dragRef.current) return;
         onSelect?.(node.sessionId);
       }}
       onDoubleClick={(event) => {

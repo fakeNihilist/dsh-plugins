@@ -51,6 +51,8 @@ export function RouterPanel({ openSession }) {
   const [attachments, setAttachments] = useState([]);
   const [uploads, setUploads] = useState([]);
   const [collapsedTurns, setCollapsedTurns] = useState(() => new Set());
+  const [positionDrafts, setPositionDrafts] = useState({});
+  const [resetProject, setResetProject] = useState(null);
   const [raIssue, setRaIssue] = useState(null);
   const [clock, setClock] = useState(Date.now());
   const [dropActive, setDropActive] = useState(false);
@@ -62,6 +64,8 @@ export function RouterPanel({ openSession }) {
   attachmentsRef.current = attachments;
   const viewportRef = useRef(viewport);
   viewportRef.current = viewport;
+  const positionSeq = useRef(new Map());
+  const positionQueue = useRef(Promise.resolve());
   const selectedIdRef = useRef(null);
   const panelRef = useRef(null);
   const composerRef = useRef(null);
@@ -114,6 +118,20 @@ export function RouterPanel({ openSession }) {
   useEffect(() => {
     timerRef.current = window.setInterval(() => refresh(true), POLL_MS);
     return () => window.clearInterval(timerRef.current);
+  }, [refresh]);
+
+  // Returning from a directly-opened DSH conversation should show its new
+  // state immediately instead of waiting for the next background poll.
+  useEffect(() => {
+    const wake = () => {
+      if (document.visibilityState !== 'hidden') refresh(true);
+    };
+    window.addEventListener('focus', wake);
+    document.addEventListener('visibilitychange', wake);
+    return () => {
+      window.removeEventListener('focus', wake);
+      document.removeEventListener('visibilitychange', wake);
+    };
   }, [refresh]);
 
   useEffect(() => {
@@ -171,12 +189,44 @@ export function RouterPanel({ openSession }) {
   const tree = data?.tree ?? { sessions: [], edges: [], roots: [], trackedCount: 0 };
   const layoutMode = data?.settings?.layout === 'horizontal' ? 'horizontal' : 'vertical';
   const showTurns = !!data?.settings?.showTurns;
+  const activeProject = data?.selectedProject?.project ?? null;
+  const positions = useMemo(() => {
+    if (resetProject && resetProject === activeProject) return {};
+    const merged = { ...(data?.positions ?? {}) };
+    for (const [sessionId, draft] of Object.entries(positionDrafts)) {
+      if (draft.project === activeProject) merged[sessionId] = { x: draft.x, y: draft.y };
+    }
+    return merged;
+  }, [data?.positions, positionDrafts, activeProject, resetProject]);
   const layout = useMemo(
     () => buildLayout(tree.sessions, layoutMode, showTurns
-      ? { showTurns: true, collapsedTurns }
-      : {}),
-    [tree.sessions, layoutMode, showTurns, collapsedTurns],
+      ? { showTurns: true, collapsedTurns, positions }
+      : { positions }),
+    [tree.sessions, layoutMode, showTurns, collapsedTurns, positions],
   );
+
+  // Drop optimistic drag positions once the authoritative sidecar catches up
+  // (or after switching projects). Unsaved positions stay pinned above polls.
+  useEffect(() => {
+    setPositionDrafts((current) => {
+      let changed = false;
+      const next = { ...current };
+      for (const [sessionId, draft] of Object.entries(current)) {
+        if (draft.project !== activeProject) {
+          delete next[sessionId];
+          changed = true;
+          continue;
+        }
+        if (draft.dragging) continue;
+        const saved = data?.positions?.[sessionId];
+        if (saved?.x === draft.x && saved?.y === draft.y) {
+          delete next[sessionId];
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [data?.positions, activeProject]);
   const turnSessionIds = useMemo(
     () => tree.sessions
       .filter((row) => (row.boundaries ?? []).some((boundary) => Number.isInteger(Number(boundary?.turn)) && Number(boundary?.turn) > 0))
@@ -271,6 +321,66 @@ export function RouterPanel({ openSession }) {
       return { ...current, x: current.x - (nodeRight - safeRight) };
     });
   }, []);
+  const beginNodeDrag = useCallback((sessionId) => {
+    const project = dataRef.current?.selectedProject?.project;
+    if (!project) return;
+    positionSeq.current.set(sessionId, (positionSeq.current.get(sessionId) ?? 0) + 1);
+  }, []);
+  const moveNodePosition = useCallback((sessionId, x, y) => {
+    const project = dataRef.current?.selectedProject?.project;
+    if (!project || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    setPositionDrafts((current) => ({
+      ...current,
+      [sessionId]: { project, x, y, dragging: true },
+    }));
+  }, []);
+  const cancelNodeDrag = useCallback((sessionId) => {
+    setPositionDrafts((current) => {
+      if (current[sessionId]?.dragging !== true) return current;
+      const next = { ...current };
+      delete next[sessionId];
+      return next;
+    });
+  }, []);
+  const finishNodeDrag = useCallback(async (sessionId, x, y) => {
+    const project = dataRef.current?.selectedProject?.project;
+    if (!project || !Number.isFinite(x) || !Number.isFinite(y)) {
+      cancelNodeDrag(sessionId);
+      return;
+    }
+    const position = { x: Math.round(x), y: Math.round(y) };
+    setPositionDrafts((current) => {
+      if (current[sessionId]?.project !== project) return current;
+      return { ...current, [sessionId]: { project, ...position, dragging: false } };
+    });
+    const seq = positionSeq.current.get(sessionId) ?? 0;
+    // Serialize position writes and layout resets so an older drag save can
+    // never land after a newer drag or a reset and resurrect stale coordinates.
+    const previous = positionQueue.current;
+    const task = previous
+      .catch(() => {})
+      .then(() => apiOp('position', { project, sessionId, x: position.x, y: position.y }));
+    positionQueue.current = task;
+    try {
+      await task;
+      if (positionSeq.current.get(sessionId) !== seq) return;
+      // Keep the draft overlaid until a fresh Host poll reports the saved
+      // coordinates. A poll that started before the save may still arrive with
+      // the old position; clearing on the API response alone would let it move
+      // the card back momentarily.
+    } catch (reason) {
+      if (positionSeq.current.get(sessionId) !== seq) return;
+      setToast(reason?.message ?? '保存节点位置失败。');
+      setPositionDrafts((current) => {
+        const draft = current[sessionId];
+        if (!draft || draft.project !== project || draft.dragging) return current;
+        if (draft.x !== position.x || draft.y !== position.y) return current;
+        const next = { ...current };
+        delete next[sessionId];
+        return next;
+      });
+    }
+  }, [cancelNodeDrag]);
   const toggleTurn = useCallback((sessionId, turn) => {
     setActiveTurn((current) =>
       current && current.sessionId === sessionId && current.turn === turn ? null : { sessionId, turn },
@@ -304,6 +414,53 @@ export function RouterPanel({ openSession }) {
   const pendingRef = useRef(pending);
   pendingRef.current = pending;
   selectedIdRef.current = selectedId;
+  const resetPositions = useCallback(async () => {
+    const project = dataRef.current?.selectedProject?.project;
+    if (!project || resetProject === project) return;
+    setResetProject(project);
+    setPositionDrafts({});
+    for (const [sessionId, seq] of positionSeq.current) {
+      positionSeq.current.set(sessionId, seq + 1);
+    }
+    const task = positionQueue.current
+      .catch(() => {})
+      .then(() => apiOp('resetPositions', { project }));
+    positionQueue.current = task;
+    try {
+      await task;
+      const next = await refresh(true);
+      if (dataRef.current?.selectedProject?.project !== project) {
+        setResetProject((current) => (current === project ? null : current));
+        return;
+      }
+      // Authoritative data is already empty after the refresh; mirror it
+      // optimistically too so a failed follow-up poll cannot revive old spots.
+      setData((current) => (
+        current && current.selectedProject?.project === project
+          ? { ...current, positions: {} }
+          : current
+      ));
+      setResetProject((current) => (current === project ? null : current));
+      const sessions = next?.tree?.sessions ?? dataRef.current?.tree?.sessions ?? [];
+      const auto = buildLayout(
+        sessions,
+        layoutMode,
+        showTurns ? { showTurns: true, collapsedTurns } : {},
+      );
+      if (auto.nodes.length > 0) {
+        const fitted = fitSelection(auto, viewportRef.current, layoutMode, {
+          bottomReserve: fitReserve(composerTopRef.current, pendingRef.current),
+          rightReserve: selectedIdRef.current ? 320 : 0,
+        });
+        fitKey.current = `${project}|${layoutMode}|${showTurns ? 'turns' : 'plain'}`;
+        lastFit.current = fitted;
+        setView(fitted);
+      }
+    } catch (reason) {
+      setResetProject((current) => (current === project ? null : current));
+      setToast(reason?.message ?? '重置布局失败。');
+    }
+  }, [refresh, layoutMode, showTurns, collapsedTurns, resetProject]);
   const onboarding = data?.onboarding;
   const onboardingRunning = onboarding?.status === 'running';
   const raRunning = !!data?.ra?.running;
@@ -859,26 +1016,6 @@ export function RouterPanel({ openSession }) {
           <RouterIcon />
           <span>Router</span>
         </div>
-        <Select
-          className="dra-project"
-          value={data?.selectedProject?.project ?? ''}
-          onChange={(next) => {
-            setProject(next);
-            selectSession(null);
-            setAttachments([]);
-            setCollapsedTurns(new Set());
-            fitKey.current = '';
-          }}
-          options={(data?.projects ?? []).map((row) => ({
-            value: row.project,
-            label: `${row.name} · ${row.sessions} 会话 · ${row.tracked ?? 0} 跟踪`,
-          }))}
-          placeholder={(data?.projects ?? []).length === 0 ? '无项目' : '选择项目'}
-          disabled={(data?.projects ?? []).length === 0}
-          ariaLabel="项目"
-          title={data?.selectedProject?.project ?? '选择一个项目'}
-          menuMinWidth={260}
-        />
         <div className="dra-search">
           <SearchIcon width={14} height={14} />
           <input
@@ -931,9 +1068,15 @@ export function RouterPanel({ openSession }) {
             onActivateTurn={(sessionId, turn) => toggleTurn(sessionId, turn)}
             onSelect={selectSession}
             onOpen={(id) => openSession?.(id)}
+            onDragStart={beginNodeDrag}
+            onDragMove={moveNodePosition}
+            onDragEnd={finishNodeDrag}
+            onDragCancel={cancelNodeDrag}
             onViewportChange={handleViewport}
             onFit={fitAll}
             onLatest={latest}
+            onResetLayout={resetPositions}
+            resettingLayout={resetProject === activeProject}
           />
         ) : (
           <div className="dra-empty">
@@ -1029,6 +1172,28 @@ export function RouterPanel({ openSession }) {
             </div>
           ) : null}
           <Composer
+            projectControl={(
+              <Select
+                className="dra-project dra-composer-project"
+                value={data?.selectedProject?.project ?? ''}
+                onChange={(next) => {
+                  setProject(next);
+                  selectSession(null);
+                  setAttachments([]);
+                  setCollapsedTurns(new Set());
+                  fitKey.current = '';
+                }}
+                options={(data?.projects ?? []).map((row) => ({
+                  value: row.project,
+                  label: row.name,
+                }))}
+                placeholder={(data?.projects ?? []).length === 0 ? '无工作区' : '选择工作区'}
+                disabled={(data?.projects ?? []).length === 0}
+                ariaLabel="工作区"
+                title={data?.selectedProject?.project ?? '选择一个工作区'}
+                menuMinWidth={200}
+              />
+            )}
             task={task}
             setTask={setTask}
             mode={mode}

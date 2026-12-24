@@ -39,6 +39,7 @@ export function Composer({
   onAddFiles,
   onRemoveAttachment,
   filesAvailable = true,
+  projectControl = null,
 }) {
   const [manualAction, setManualAction] = useState('route');
   const [atSeq, setAtSeq] = useState(null);
@@ -46,14 +47,24 @@ export function Composer({
   const boundaries = manualTarget?.boundaries ?? [];
   const manual = !!manualTarget;
   const uploading = uploads.length > 0;
+  const routeBlocked = !!manualTarget?.dispatchBlocked;
+  const canFork = boundaries.length > 0;
 
   // A new selection starts from route + latest boundary; switching to fork
   // afterwards offers the same session's boundaries.
   useEffect(() => {
     if (!manualTarget) return;
-    setManualAction('route');
+    setManualAction(
+      manualTarget.dispatchBlocked
+        ? (manualTarget.boundaries?.length ? 'fork' : 'new')
+        : 'route',
+    );
     setAtSeq(manualTarget.boundaries?.at(-1)?.atSeq ?? null);
   }, [manualTarget?.sessionId]);
+
+  useEffect(() => {
+    if (routeBlocked && manualAction === 'route') setManualAction(canFork ? 'fork' : 'new');
+  }, [routeBlocked, manualAction, canFork]);
 
   useEffect(() => {
     if (!manualTarget) return;
@@ -78,7 +89,6 @@ export function Composer({
     }
   };
   const action = MANUAL_ACTIONS.find((item) => item.value === manualAction) ?? MANUAL_ACTIONS[0];
-  const canFork = boundaries.length > 0;
   const operationOptions = planAvailable
     ? OPERATION_OPTIONS
     : OPERATION_OPTIONS.filter((item) => item.value !== 'plan');
@@ -87,6 +97,7 @@ export function Composer({
     && !busy
     && !disabled
     && !uploading
+    && !(manual && routeBlocked && manualAction === 'route')
     && !(manual && manualAction === 'fork' && !atSeq);
   const submit = () => {
     if (!canSubmit) return;
@@ -142,14 +153,16 @@ export function Composer({
                   label={
                     item.value === 'fork' && !canFork
                       ? '该会话还没有已完成轮次'
-                      : item.tip
+                      : item.value === 'route' && routeBlocked
+                        ? '该会话不再接收新任务；可从它分叉或新建会话'
+                        : item.tip
                   }
                 >
                   <button
                     className="dra-seg-btn"
                     type="button"
                     data-active={manualAction === item.value ? 'true' : 'false'}
-                    disabled={item.value === 'fork' && !canFork}
+                    disabled={(item.value === 'fork' && !canFork) || (item.value === 'route' && routeBlocked)}
                     onClick={() => setManualAction(item.value)}
                   >
                     {item.label}
@@ -220,6 +233,7 @@ export function Composer({
         data-composer-input
       />
       <div className="dra-composer-bar">
+        {projectControl}
         <Select
           className="dra-operation-select"
           value={operation}

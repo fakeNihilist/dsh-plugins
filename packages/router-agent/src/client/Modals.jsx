@@ -17,6 +17,13 @@ function tokens(value) {
   return String(value);
 }
 
+function integerInRange(value, min, max, fallback) {
+  if (typeof value === 'string' && value.trim() === '') return fallback;
+  const number = Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(number)));
+}
+
 function Mask({ children, onClose, label, className = '' }) {
   return (
     <div className="dra-modal-mask" onMouseDown={(event) => event.target === event.currentTarget && onClose?.()}>
@@ -110,6 +117,15 @@ export function SettingsModal({
   const [autoAsk, setAutoAsk] = useState(settings?.autoAsk ?? 'keep');
   const [trackingDays, setTrackingDays] = useState(String(settings?.trackingDays ?? 7));
   const [showTurns, setShowTurns] = useState(!!settings?.showTurns);
+  const [autoBlockDispatchOnCompaction, setAutoBlockDispatchOnCompaction] = useState(
+    settings?.autoBlockDispatchOnCompaction ?? true,
+  );
+  const [compactionBlockCount, setCompactionBlockCount] = useState(
+    String(settings?.compactionBlockCount ?? 3),
+  );
+  const [compactionBlockPercent, setCompactionBlockPercent] = useState(
+    String(settings?.compactionBlockPercent ?? 40),
+  );
   // The editor always shows the effective prompt: a saved custom prompt or the
   // built-in default. Saving the untouched default stores '' so it keeps
   // following the default prompt in later versions.
@@ -313,6 +329,9 @@ export function SettingsModal({
         autoAsk,
         trackingDays: Number(trackingDays),
         showTurns,
+        autoBlockDispatchOnCompaction,
+        compactionBlockCount: integerInRange(compactionBlockCount, 1, 1000, 3),
+        compactionBlockPercent: integerInRange(compactionBlockPercent, 1, 100, 40),
         routerPrompt: promptIsDefault ? '' : routerPrompt,
         raSystemPrompt: raSystemPromptIsDefault ? '' : raSystemPrompt,
       });
@@ -504,6 +523,80 @@ export function SettingsModal({
                     ariaLabel="跟踪范围"
                   />
                 </SettingRow>
+                <div
+                  className="dra-settings-card"
+                  role="group"
+                  aria-labelledby="dra-session-threshold-title"
+                  data-settings-card="compaction-dispatch"
+                >
+                  <div className="dra-settings-card-head">
+                    <span className="dra-settings-card-title" id="dra-session-threshold-title">会话阈值处理</span>
+                  </div>
+                  <SettingRow
+                    htmlFor="dra-block-dispatch-compaction"
+                    label="不再交给该会话"
+                    tip="成功压缩次数和当前上下文占用同时达到下方阈值后，不再把新任务交给该会话；索引与画布节点保留，节点显示虚线边框"
+                  >
+                    <label
+                      className="dra-auto dra-setting-toggle"
+                      data-on={autoBlockDispatchOnCompaction ? 'true' : 'false'}
+                    >
+                      <input
+                        id="dra-block-dispatch-compaction"
+                        type="checkbox"
+                        checked={autoBlockDispatchOnCompaction}
+                        onChange={(event) => setAutoBlockDispatchOnCompaction(event.target.checked)}
+                        aria-label="不再交给该会话"
+                      />
+                      <span className="dra-switch" />
+                      <span>{autoBlockDispatchOnCompaction ? '已开启' : '已关闭'}</span>
+                    </label>
+                  </SettingRow>
+                  <SettingRow
+                    htmlFor="dra-compaction-block-count"
+                    label="压缩次数阈值"
+                    tip="会话自身成功压缩次数大于等于该值时参与判断"
+                  >
+                    <div className="dra-number-control">
+                      <input
+                        id="dra-compaction-block-count"
+                        className="dra-input dra-number-input"
+                        type="number"
+                        inputMode="numeric"
+                        min="1"
+                        max="1000"
+                        step="1"
+                        value={compactionBlockCount}
+                        disabled={!autoBlockDispatchOnCompaction}
+                        onChange={(event) => setCompactionBlockCount(event.target.value)}
+                        aria-label="压缩次数阈值"
+                      />
+                      <span className="dra-number-unit">次</span>
+                    </div>
+                  </SettingRow>
+                  <SettingRow
+                    htmlFor="dra-compaction-block-percent"
+                    label="占用阈值"
+                    tip="当前上下文占用大于等于该百分比时参与判断"
+                  >
+                    <div className="dra-number-control">
+                      <input
+                        id="dra-compaction-block-percent"
+                        className="dra-input dra-number-input"
+                        type="number"
+                        inputMode="numeric"
+                        min="1"
+                        max="100"
+                        step="1"
+                        value={compactionBlockPercent}
+                        disabled={!autoBlockDispatchOnCompaction}
+                        onChange={(event) => setCompactionBlockPercent(event.target.value)}
+                        aria-label="上下文占用阈值"
+                      />
+                      <span className="dra-number-unit">%</span>
+                    </div>
+                  </SettingRow>
+                </div>
               </div>
             </div>
           ) : null}

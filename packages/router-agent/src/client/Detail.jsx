@@ -72,6 +72,11 @@ export function Detail({
       <div className="dra-detail-meta">
         {session.running ? '运行中' : '空闲'} · {session.turns} 轮 · {session.lastActiveLabel}
       </div>
+      {session.dispatchBlocked ? (
+        <div className="dra-detail-blocked" data-dispatch-blocked>
+          不再交给该会话
+        </div>
+      ) : null}
 
       <div className="dra-detail-row">
         <button className="dra-btn dra-btn-primary dra-grow" type="button" onClick={() => onOpen?.(session.sessionId)}>

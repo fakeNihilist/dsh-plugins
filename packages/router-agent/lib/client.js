@@ -109,6 +109,7 @@ function Tip({ label, children, asChild = false, className = "" }) {
   const [open, setOpen] = (0, import_react.useState)(false);
   const [placement, setPlacement] = (0, import_react.useState)(null);
   const anchorRef = (0, import_react.useRef)(null);
+  const tipRef = (0, import_react.useRef)(null);
   const timerRef = (0, import_react.useRef)(0);
   const tipId = `dra-tip-${(0, import_react.useId)().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const text = label === null || label === void 0 ? "" : String(label);
@@ -121,19 +122,40 @@ function Tip({ label, children, asChild = false, className = "" }) {
       if (!anchor2 || !panel2) return;
       const rect = anchor2.getBoundingClientRect();
       const panelRect = panel2.getBoundingClientRect();
-      const half = Math.min(140, Math.max(60, (panelRect.width - 16) / 2));
-      const center = rect.left - panelRect.left + rect.width / 2;
-      const above = rect.top - panelRect.top;
-      const below = panelRect.bottom - rect.bottom;
+      const scaleX = panelRect.width / Math.max(1, panel2.offsetWidth);
+      const scaleY = panelRect.height / Math.max(1, panel2.offsetHeight);
+      const center = (rect.left + rect.width / 2 - panelRect.left) / scaleX;
+      const above = (rect.top - panelRect.top) / scaleY;
+      const below = (panelRect.bottom - rect.bottom) / scaleY;
       const side = above < 42 && below > above ? "bottom" : "top";
       setPlacement({
-        left: Math.min(Math.max(center, half + 8), Math.max(half + 8, panelRect.width - half - 8)),
-        top: side === "top" ? rect.top - panelRect.top - 8 : rect.bottom - panelRect.top + 8,
+        anchorCenter: center,
+        panelWidth: panel2.offsetWidth || panelRect.width,
+        left: center,
+        arrow: null,
+        top: side === "top" ? above - 8 : (rect.bottom - panelRect.top) / scaleY + 8,
         side
       });
       setOpen(true);
     }, 140);
   }, [text]);
+  (0, import_react.useLayoutEffect)(() => {
+    if (!open || !placement) return;
+    const tip = tipRef.current;
+    const width = tip?.offsetWidth ?? 0;
+    if (!width) return;
+    const half = width / 2;
+    const minCenter = half + 8;
+    const maxCenter = Math.max(minCenter, placement.panelWidth - half - 8);
+    const left = Math.min(Math.max(placement.anchorCenter, minCenter), maxCenter);
+    const arrow = Math.min(
+      Math.max(placement.anchorCenter - (left - half), 10),
+      Math.max(10, width - 10)
+    );
+    if (Math.abs(placement.left - left) > 0.01 || Math.abs(Number(placement.arrow) - arrow) > 0.01) {
+      setPlacement((current) => current ? { ...current, left, arrow } : current);
+    }
+  }, [open, placement?.anchorCenter, placement?.panelWidth, text]);
   const hide = (0, import_react.useCallback)(() => {
     window.clearTimeout(timerRef.current);
     setOpen(false);
@@ -197,11 +219,16 @@ function Tip({ label, children, asChild = false, className = "" }) {
     /* @__PURE__ */ import_react.default.createElement(
       "span",
       {
+        ref: tipRef,
         id: tipId,
         className: "dra-tip",
         role: "tooltip",
         "data-side": placement.side,
-        style: { left: placement.left, top: placement.top }
+        style: {
+          left: placement.left,
+          top: placement.top,
+          "--dra-tip-arrow": typeof placement.arrow === "number" ? `${placement.arrow}px` : "50%"
+        }
       },
       text
     ),
@@ -337,11 +364,44 @@ function NodeCard({
   isNew,
   dim,
   turnToggle,
+  zoom = 1,
   onSelect,
-  onOpen
+  onOpen,
+  onDragStart,
+  onDragMove,
+  onDragEnd,
+  onDragCancel
 }) {
   const percent = node.context?.percent;
   const status = node.running ? "\u6B63\u5728\u8FD0\u884C" : "\u7A7A\u95F2";
+  const dragRef = (0, import_react3.useRef)(null);
+  const suppressClickRef = (0, import_react3.useRef)(false);
+  const [dragging, setDragging] = (0, import_react3.useState)(false);
+  const finishDrag = (event, cancelled) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    dragRef.current = null;
+    try {
+      event.currentTarget.releasePointerCapture?.(event.pointerId);
+    } catch {
+    }
+    if (!drag.moved) return;
+    setDragging(false);
+    if (cancelled) {
+      suppressClickRef.current = false;
+      onDragCancel?.(node.sessionId);
+      return;
+    }
+    suppressClickRef.current = true;
+    window.setTimeout(() => {
+      suppressClickRef.current = false;
+    }, 0);
+    onDragEnd?.(
+      node.sessionId,
+      drag.originX + (event.clientX - drag.startX) / drag.zoom,
+      drag.originY + (event.clientY - drag.startY) / drag.zoom
+    );
+  };
   return /* @__PURE__ */ import_react3.default.createElement(
     "div",
     {
@@ -352,13 +412,55 @@ function NodeCard({
       "data-running": node.running ? "true" : "false",
       "data-new": isNew ? "true" : "false",
       "data-dim": dim ? "true" : "false",
+      "data-blocked": node.dispatchBlocked ? "true" : "false",
+      "data-dragging": dragging ? "true" : "false",
       "data-turns-collapsed": turnToggle?.collapsed ? "true" : void 0,
       style: { left: `${x}px`, top: `${y}px` },
       role: "button",
       tabIndex: 0,
-      "aria-label": node.title,
+      "aria-label": node.dispatchBlocked ? `${node.title}\uFF0C\u4E0D\u518D\u4EA4\u7ED9\u8BE5\u4F1A\u8BDD` : node.title,
+      onPointerDown: (event) => {
+        if (event.button !== 0) return;
+        if (event.target.closest?.("button, a, input, textarea, select")) return;
+        event.stopPropagation();
+        suppressClickRef.current = false;
+        dragRef.current = {
+          pointerId: event.pointerId,
+          startX: event.clientX,
+          startY: event.clientY,
+          originX: x,
+          originY: y,
+          zoom: Number(zoom) || 1,
+          moved: false
+        };
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+      },
+      onPointerMove: (event) => {
+        const drag = dragRef.current;
+        if (!drag || drag.pointerId !== event.pointerId) return;
+        const dx = event.clientX - drag.startX;
+        const dy = event.clientY - drag.startY;
+        if (!drag.moved) {
+          if (Math.hypot(dx, dy) < 4) return;
+          drag.moved = true;
+          setDragging(true);
+          onDragStart?.(node.sessionId);
+        }
+        event.preventDefault();
+        onDragMove?.(node.sessionId, drag.originX + dx / drag.zoom, drag.originY + dy / drag.zoom);
+      },
+      onPointerUp: (event) => finishDrag(event, false),
+      onPointerCancel: (event) => finishDrag(event, true),
+      onLostPointerCapture: (event) => {
+        if (dragRef.current?.pointerId === event.pointerId) finishDrag(event, true);
+      },
       onClick: (event) => {
         event.stopPropagation();
+        if (suppressClickRef.current) {
+          suppressClickRef.current = false;
+          return;
+        }
+        if (dragRef.current) return;
         onSelect?.(node.sessionId);
       },
       onDoubleClick: (event) => {
@@ -481,6 +583,73 @@ function buildNodes(sessions) {
     w: NODE_W,
     h: NODE_H
   }));
+}
+function roundedOrthogonalPath(points, radius) {
+  if (points.length < 2) return "";
+  const output = [`M ${points[0].x} ${points[0].y}`];
+  for (let index = 1; index < points.length - 1; index += 1) {
+    const previous = points[index - 1];
+    const corner = points[index];
+    const next = points[index + 1];
+    const inX = corner.x - previous.x;
+    const inY = corner.y - previous.y;
+    const outX = next.x - corner.x;
+    const outY = next.y - corner.y;
+    const inLength = Math.hypot(inX, inY);
+    const outLength = Math.hypot(outX, outY);
+    if (inLength === 0 || outLength === 0) {
+      output.push(`L ${corner.x} ${corner.y}`);
+      continue;
+    }
+    const r = Math.min(radius, inLength / 2, outLength / 2);
+    const inDirX = inX / inLength;
+    const inDirY = inY / inLength;
+    const outDirX = outX / outLength;
+    const outDirY = outY / outLength;
+    const before = { x: corner.x - inDirX * r, y: corner.y - inDirY * r };
+    const after = { x: corner.x + outDirX * r, y: corner.y + outDirY * r };
+    output.push(`L ${before.x} ${before.y}`);
+    output.push(`Q ${corner.x} ${corner.y} ${after.x} ${after.y}`);
+  }
+  const last = points[points.length - 1];
+  output.push(`L ${last.x} ${last.y}`);
+  return output.join(" ");
+}
+function turnForkPath(mode, edge, geometry) {
+  const { fromPos, toPos, fromW, fromH, toW, toH } = edge;
+  const { nodeW, nodeH, gapX, gapY, frontier, gutter } = geometry;
+  if (mode === "horizontal") {
+    const direction2 = toPos.lane > fromPos.lane ? 1 : -1;
+    const parentRowY = fromPos.lane * (nodeH + gapY);
+    const corridorY = direction2 > 0 ? parentRowY + nodeH + gapY / 2 : parentRowY - gapY / 2;
+    const startX2 = fromPos.x + fromW / 2;
+    const startY2 = direction2 > 0 ? fromPos.y + fromH : fromPos.y;
+    const outerX = frontier + gutter;
+    const targetY2 = toPos.y + toH / 2;
+    const targetX2 = toPos.x + toW;
+    return roundedOrthogonalPath([
+      { x: startX2, y: startY2 },
+      { x: startX2, y: corridorY },
+      { x: outerX, y: corridorY },
+      { x: outerX, y: targetY2 },
+      { x: targetX2, y: targetY2 }
+    ], Math.min(10, gapY / 2, gutter / 2));
+  }
+  const direction = toPos.lane > fromPos.lane ? 1 : -1;
+  const parentLaneX = fromPos.lane * (nodeW + gapX);
+  const sideX = direction > 0 ? parentLaneX + nodeW + gapX / 2 : parentLaneX - gapX / 2;
+  const startX = fromPos.x + (direction > 0 ? fromW : 0);
+  const startY = fromPos.y + fromH / 2;
+  const gutterY = frontier + gutter;
+  const targetX = toPos.x + toW / 2;
+  const targetY = toPos.y + toH;
+  return roundedOrthogonalPath([
+    { x: startX, y: startY },
+    { x: sideX, y: startY },
+    { x: sideX, y: gutterY },
+    { x: targetX, y: gutterY },
+    { x: targetX, y: targetY }
+  ], Math.min(10, gapX / 2, gutter / 2));
 }
 function layoutWithTurns(rows, mode, options) {
   const { gapX, gapY, nodeW, nodeH, turnW, turnH } = options;
@@ -621,11 +790,28 @@ function layoutWithTurns(rows, mode, options) {
     if (parent?.kind !== "session") continue;
     const gutter = FORK_GUTTER + forkIndex % 3 * FORK_GUTTER_STEP;
     forkIndex += 1;
-    const edge = edgeOf(parent, session, "session", false, {
+    const visibleTurns = turnNodesBySession.get(parent.id) ?? [];
+    const boundaryBySeq = session.forkAtSeq != null ? visibleTurns.find((turn) => Number(turn.atSeq) === Number(session.forkAtSeq)) : void 0;
+    const boundaryByTurn = session.forkTurn != null ? visibleTurns.find((turn) => Number(turn.turn) === Number(session.forkTurn)) : void 0;
+    const forkTurn = boundaryBySeq ?? boundaryByTurn ?? null;
+    const edge = edgeOf(forkTurn ?? parent, session, "session", false, {
       routed: true,
       gutter
     });
-    if (edge) edges.push(edge);
+    if (edge) {
+      if (forkTurn !== null) {
+        edge.path = turnForkPath(horizontal ? "horizontal" : "vertical", edge, {
+          nodeW,
+          nodeH,
+          gapX,
+          gapY,
+          frontier,
+          gutter
+        });
+        edge.forkFromTurn = true;
+      }
+      edges.push(edge);
+    }
   }
   const nodes = allNodes.map((node) => ({
     ...node,
@@ -651,6 +837,62 @@ function layoutWithTurns(rows, mode, options) {
     timeline: true
   };
 }
+function applyManualPositions(layout, positions) {
+  if (!positions || typeof positions !== "object" || Array.isArray(positions)) return layout;
+  const manualSessions = /* @__PURE__ */ new Map();
+  for (const node of layout.nodes) {
+    if ((node.kind ?? "session") !== "session") continue;
+    const point = positions[node.id];
+    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) continue;
+    manualSessions.set(node.sessionId, {
+      x: point.x,
+      y: point.y,
+      dx: point.x - node.x,
+      dy: point.y - node.y
+    });
+  }
+  if (manualSessions.size === 0) return layout;
+  const moved = /* @__PURE__ */ new Set();
+  let manual = false;
+  const nodes = layout.nodes.map((node) => {
+    if ((node.kind ?? "session") === "session") {
+      const point = manualSessions.get(node.sessionId);
+      if (!point) return node;
+      manual = true;
+      if (point.dx !== 0 || point.dy !== 0) moved.add(node.id);
+      return { ...node, x: point.x, y: point.y, manual: true };
+    }
+    if (node.kind === "turn") {
+      const point = manualSessions.get(node.sessionId);
+      if (!point) return node;
+      if (point.dx !== 0 || point.dy !== 0) moved.add(node.id);
+      return { ...node, x: node.x + point.dx, y: node.y + point.dy };
+    }
+    return node;
+  });
+  if (!manual) return layout;
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const edges = layout.edges.map((edge) => {
+    const from = byId.get(edge.from);
+    const to = byId.get(edge.to);
+    if (!from || !to) return edge;
+    const next = {
+      ...edge,
+      fromPos: { ...edge.fromPos, x: from.x, y: from.y },
+      toPos: { ...edge.toPos, x: to.x, y: to.y }
+    };
+    if (next.path && (moved.has(edge.from) || moved.has(edge.to))) delete next.path;
+    return next;
+  });
+  let maxX = layout.width || 0;
+  let maxY = layout.height || 0;
+  for (const node of nodes) {
+    const { w, h } = sizeOf(node, NODE_W, NODE_H);
+    maxX = Math.max(maxX, node.x + w);
+    maxY = Math.max(maxY, node.y + h);
+  }
+  return { ...layout, nodes, edges, width: Math.max(1, maxX), height: Math.max(1, maxY) };
+}
 function buildLayout(sessions, mode = "vertical", opts = {}) {
   const rows = Array.isArray(sessions) ? sessions : [];
   const gapX = opts.gapX ?? (mode === "horizontal" ? 96 : 44);
@@ -658,15 +900,18 @@ function buildLayout(sessions, mode = "vertical", opts = {}) {
   const nodeW = opts.nodeW ?? NODE_W;
   const nodeH = opts.nodeH ?? NODE_H;
   if (opts.showTurns) {
-    return layoutWithTurns(rows, mode, {
-      gapX,
-      gapY,
-      nodeW,
-      nodeH,
-      turnW: opts.turnW ?? TURN_W,
-      turnH: opts.turnH ?? TURN_H,
-      collapsedTurns: opts.collapsedTurns
-    });
+    return applyManualPositions(
+      layoutWithTurns(rows, mode, {
+        gapX,
+        gapY,
+        nodeW,
+        nodeH,
+        turnW: opts.turnW ?? TURN_W,
+        turnH: opts.turnH ?? TURN_H,
+        collapsedTurns: opts.collapsedTurns
+      }),
+      opts.positions
+    );
   }
   const allNodes = buildNodes(rows).map((node) => ({
     ...node,
@@ -781,18 +1026,22 @@ function buildLayout(sessions, mode = "vertical", opts = {}) {
     maxX = Math.max(maxX, node.x + w);
     maxY = Math.max(maxY, node.y + h);
   }
-  return {
-    nodes,
-    edges,
-    roots: roots.map((row) => row.sessionId),
-    width: maxX,
-    height: maxY,
-    nodeW,
-    nodeH,
-    mode
-  };
+  return applyManualPositions(
+    {
+      nodes,
+      edges,
+      roots: roots.map((row) => row.sessionId),
+      width: maxX,
+      height: maxY,
+      nodeW,
+      nodeH,
+      mode
+    },
+    opts.positions
+  );
 }
 function edgePath(edge, mode = "vertical") {
+  if (typeof edge.path === "string" && edge.path.length > 0) return edge.path;
   const { fromPos, toPos } = edge;
   const fromW = Number(edge.fromW) || NODE_W;
   const fromH = Number(edge.fromH) || NODE_H;
@@ -929,6 +1178,18 @@ function centerOn(node, viewport, z, nodeW = NODE_W, nodeH = NODE_H) {
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
+function zoomViewAt(view, factor, screenX, screenY) {
+  const currentZ = Number(view?.z) || 1;
+  const nextZ = clamp(currentZ * (Number(factor) || 1), 0.25, 2.5);
+  if (nextZ === currentZ) return view;
+  const worldX = (screenX - view.x) / currentZ;
+  const worldY = (screenY - view.y) / currentZ;
+  return {
+    x: screenX - worldX * nextZ,
+    y: screenY - worldY * nextZ,
+    z: nextZ
+  };
+}
 
 // src/client/Canvas.jsx
 var EMPTY_SET = /* @__PURE__ */ new Set();
@@ -949,9 +1210,15 @@ function Canvas({
   onActivateTurn,
   onSelect,
   onOpen,
+  onDragStart,
+  onDragMove,
+  onDragEnd,
+  onDragCancel,
   onViewportChange,
   onFit,
-  onLatest
+  onLatest,
+  onResetLayout,
+  resettingLayout = false
 }) {
   const canvasRef = (0, import_react5.useRef)(null);
   const [viewport, setViewport] = (0, import_react5.useState)({ width: 900, height: 700 });
@@ -980,12 +1247,8 @@ function Canvas({
       const rect = element.getBoundingClientRect();
       const px = event.clientX - rect.left;
       const py = event.clientY - rect.top;
-      const current = viewRef.current;
       const factor = event.deltaY > 0 ? 0.9 : 1.1;
-      const z = clamp(current.z * factor, 0.25, 2.5);
-      const worldX = (px - current.x) / current.z;
-      const worldY = (py - current.y) / current.z;
-      setView({ x: px - worldX * z, y: py - worldY * z, z });
+      setView((current) => zoomViewAt(current, factor, px, py));
     };
     element.addEventListener("wheel", onWheel, { passive: false });
     return () => element.removeEventListener("wheel", onWheel);
@@ -1003,6 +1266,7 @@ function Canvas({
         startY: event.clientY,
         viewX: viewRef.current.x,
         viewY: viewRef.current.y,
+        z: viewRef.current.z,
         moved: false
       };
       setPanning(true);
@@ -1020,9 +1284,15 @@ function Canvas({
     setView({
       x: pan.viewX + event.clientX - pan.startX,
       y: pan.viewY + event.clientY - pan.startY,
-      z: viewRef.current.z
+      z: pan.z
     });
   }, [setView]);
+  const zoomBy = (0, import_react5.useCallback)((factor) => {
+    const element = canvasRef.current;
+    const width = element?.clientWidth || viewport.width || 900;
+    const height = element?.clientHeight || viewport.height || 700;
+    setView((current) => zoomViewAt(current, factor, width / 2, height / 2));
+  }, [setView, viewport.width, viewport.height]);
   const endPan = (0, import_react5.useCallback)((event) => {
     const pan = panRef.current;
     panRef.current = null;
@@ -1117,12 +1387,17 @@ function Canvas({
             pending: pendingIds.has(node.sessionId),
             isNew: newIds.has(node.sessionId),
             dim: dimmed(node),
+            zoom: view.z,
             turnToggle: showTurns && hasTurns ? {
               collapsed: collapsedTurns.has(node.sessionId),
               onToggle: () => onToggleSessionTurns?.(node.sessionId)
             } : null,
             onSelect,
-            onOpen
+            onOpen,
+            onDragStart,
+            onDragMove,
+            onDragEnd,
+            onDragCancel
           }
         );
       })
@@ -1133,7 +1408,7 @@ function Canvas({
         className: "dra-icon-btn",
         type: "button",
         "aria-label": "\u7F29\u5C0F",
-        onClick: () => setView({ ...view, z: clamp(view.z / 1.15, 0.25, 2.5) })
+        onClick: () => zoomBy(1 / 1.15)
       },
       /* @__PURE__ */ import_react5.default.createElement(MinusIcon, { width: 14, height: 14 })
     )), /* @__PURE__ */ import_react5.default.createElement("span", { className: "dra-zoom-label" }, Math.round(view.z * 100), "%"), /* @__PURE__ */ import_react5.default.createElement(Tip, { asChild: true, label: "\u653E\u5927" }, /* @__PURE__ */ import_react5.default.createElement(
@@ -1142,10 +1417,21 @@ function Canvas({
         className: "dra-icon-btn",
         type: "button",
         "aria-label": "\u653E\u5927",
-        onClick: () => setView({ ...view, z: clamp(view.z * 1.15, 0.25, 2.5) })
+        onClick: () => zoomBy(1.15)
       },
       /* @__PURE__ */ import_react5.default.createElement(PlusIcon, { width: 14, height: 14 })
-    )), /* @__PURE__ */ import_react5.default.createElement(Tip, { asChild: true, label: "\u9002\u5E94\u753B\u5E03" }, /* @__PURE__ */ import_react5.default.createElement("button", { className: "dra-icon-btn", type: "button", "aria-label": "\u9002\u5E94\u753B\u5E03", onClick: onFit }, /* @__PURE__ */ import_react5.default.createElement(FitIcon, { width: 14, height: 14 }))), /* @__PURE__ */ import_react5.default.createElement(Tip, { asChild: true, label: "\u56DE\u5230\u6700\u8FD1" }, /* @__PURE__ */ import_react5.default.createElement("button", { className: "dra-icon-btn", type: "button", "aria-label": "\u56DE\u5230\u6700\u8FD1", onClick: onLatest }, /* @__PURE__ */ import_react5.default.createElement(RecentIcon, { width: 14, height: 14 }))), showTurns ? /* @__PURE__ */ import_react5.default.createElement(Tip, { asChild: true, label: allTurnsCollapsed ? "\u5C55\u5F00\u5168\u90E8\u8F6E\u6B21" : "\u6536\u8D77\u5168\u90E8\u8F6E\u6B21" }, /* @__PURE__ */ import_react5.default.createElement(
+    )), /* @__PURE__ */ import_react5.default.createElement(Tip, { asChild: true, label: "\u9002\u5E94\u753B\u5E03" }, /* @__PURE__ */ import_react5.default.createElement("button", { className: "dra-icon-btn", type: "button", "aria-label": "\u9002\u5E94\u753B\u5E03", onClick: onFit }, /* @__PURE__ */ import_react5.default.createElement(FitIcon, { width: 14, height: 14 }))), /* @__PURE__ */ import_react5.default.createElement(Tip, { asChild: true, label: "\u91CD\u7F6E\u5E03\u5C40" }, /* @__PURE__ */ import_react5.default.createElement(
+      "button",
+      {
+        className: "dra-icon-btn",
+        type: "button",
+        "aria-label": "\u91CD\u7F6E\u5E03\u5C40",
+        "data-reset-layout": true,
+        disabled: resettingLayout,
+        onClick: () => onResetLayout?.()
+      },
+      /* @__PURE__ */ import_react5.default.createElement(ResetIcon, { width: 14, height: 14 })
+    )), /* @__PURE__ */ import_react5.default.createElement(Tip, { asChild: true, label: "\u56DE\u5230\u6700\u8FD1" }, /* @__PURE__ */ import_react5.default.createElement("button", { className: "dra-icon-btn", type: "button", "aria-label": "\u56DE\u5230\u6700\u8FD1", onClick: onLatest }, /* @__PURE__ */ import_react5.default.createElement(RecentIcon, { width: 14, height: 14 }))), showTurns ? /* @__PURE__ */ import_react5.default.createElement(Tip, { asChild: true, label: allTurnsCollapsed ? "\u5C55\u5F00\u5168\u90E8\u8F6E\u6B21" : "\u6536\u8D77\u5168\u90E8\u8F6E\u6B21" }, /* @__PURE__ */ import_react5.default.createElement(
       "button",
       {
         className: "dra-icon-btn",
@@ -1441,7 +1727,8 @@ function Composer({
   uploads = [],
   onAddFiles,
   onRemoveAttachment,
-  filesAvailable = true
+  filesAvailable = true,
+  projectControl = null
 }) {
   const [manualAction, setManualAction] = (0, import_react7.useState)("route");
   const [atSeq, setAtSeq] = (0, import_react7.useState)(null);
@@ -1449,11 +1736,18 @@ function Composer({
   const boundaries = manualTarget?.boundaries ?? [];
   const manual = !!manualTarget;
   const uploading = uploads.length > 0;
+  const routeBlocked = !!manualTarget?.dispatchBlocked;
+  const canFork = boundaries.length > 0;
   (0, import_react7.useEffect)(() => {
     if (!manualTarget) return;
-    setManualAction("route");
+    setManualAction(
+      manualTarget.dispatchBlocked ? manualTarget.boundaries?.length ? "fork" : "new" : "route"
+    );
     setAtSeq(manualTarget.boundaries?.at(-1)?.atSeq ?? null);
   }, [manualTarget?.sessionId]);
+  (0, import_react7.useEffect)(() => {
+    if (routeBlocked && manualAction === "route") setManualAction(canFork ? "fork" : "new");
+  }, [routeBlocked, manualAction, canFork]);
   (0, import_react7.useEffect)(() => {
     if (!manualTarget) return;
     if (!boundaries.some((item) => item.atSeq === atSeq)) {
@@ -1471,9 +1765,8 @@ function Composer({
     }
   };
   const action = MANUAL_ACTIONS.find((item) => item.value === manualAction) ?? MANUAL_ACTIONS[0];
-  const canFork = boundaries.length > 0;
   const operationOptions = planAvailable ? OPERATION_OPTIONS : OPERATION_OPTIONS.filter((item) => item.value !== "plan");
-  const canSubmit = (task.trim().length > 0 || attachments.length > 0) && !busy && !disabled && !uploading && !(manual && manualAction === "fork" && !atSeq);
+  const canSubmit = (task.trim().length > 0 || attachments.length > 0) && !busy && !disabled && !uploading && !(manual && routeBlocked && manualAction === "route") && !(manual && manualAction === "fork" && !atSeq);
   const submit = () => {
     if (!canSubmit) return;
     if (manual) {
@@ -1510,7 +1803,7 @@ function Composer({
     Tip,
     {
       key: item.value,
-      label: item.value === "fork" && !canFork ? "\u8BE5\u4F1A\u8BDD\u8FD8\u6CA1\u6709\u5DF2\u5B8C\u6210\u8F6E\u6B21" : item.tip
+      label: item.value === "fork" && !canFork ? "\u8BE5\u4F1A\u8BDD\u8FD8\u6CA1\u6709\u5DF2\u5B8C\u6210\u8F6E\u6B21" : item.value === "route" && routeBlocked ? "\u8BE5\u4F1A\u8BDD\u4E0D\u518D\u63A5\u6536\u65B0\u4EFB\u52A1\uFF1B\u53EF\u4ECE\u5B83\u5206\u53C9\u6216\u65B0\u5EFA\u4F1A\u8BDD" : item.tip
     },
     /* @__PURE__ */ import_react7.default.createElement(
       "button",
@@ -1518,7 +1811,7 @@ function Composer({
         className: "dra-seg-btn",
         type: "button",
         "data-active": manualAction === item.value ? "true" : "false",
-        disabled: item.value === "fork" && !canFork,
+        disabled: item.value === "fork" && !canFork || item.value === "route" && routeBlocked,
         onClick: () => setManualAction(item.value)
       },
       item.label
@@ -1564,7 +1857,7 @@ function Composer({
       "aria-label": "\u4EFB\u52A1",
       "data-composer-input": true
     }
-  ), /* @__PURE__ */ import_react7.default.createElement("div", { className: "dra-composer-bar" }, /* @__PURE__ */ import_react7.default.createElement(
+  ), /* @__PURE__ */ import_react7.default.createElement("div", { className: "dra-composer-bar" }, projectControl, /* @__PURE__ */ import_react7.default.createElement(
     Select,
     {
       className: "dra-operation-select",
@@ -1688,7 +1981,7 @@ function Detail({
       },
       "aria-label": "\u4F1A\u8BDD\u540D\u79F0"
     }
-  ) : /* @__PURE__ */ import_react8.default.createElement(Tip, { asChild: true, label: "\u53CC\u51FB\u91CD\u547D\u540D" }, /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-detail-title", onDoubleClick: () => setEditing(true) }, session.title)), /* @__PURE__ */ import_react8.default.createElement(Tip, { asChild: true, label: "\u5173\u95ED" }, /* @__PURE__ */ import_react8.default.createElement("button", { className: "dra-icon-btn", type: "button", "aria-label": "\u5173\u95ED\u8BE6\u60C5", onClick: onClose }, /* @__PURE__ */ import_react8.default.createElement(CloseIcon, { width: 14, height: 14 })))), /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-detail-meta" }, session.running ? "\u8FD0\u884C\u4E2D" : "\u7A7A\u95F2", " \xB7 ", session.turns, " \u8F6E \xB7 ", session.lastActiveLabel), /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-detail-row" }, /* @__PURE__ */ import_react8.default.createElement("button", { className: "dra-btn dra-btn-primary dra-grow", type: "button", onClick: () => onOpen?.(session.sessionId) }, "\u6253\u5F00\u4F1A\u8BDD"), !editing ? /* @__PURE__ */ import_react8.default.createElement("button", { className: "dra-btn", type: "button", onClick: () => setEditing(true) }, "\u91CD\u547D\u540D") : null), /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-detail-section" }, /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-detail-label" }, "\u4E0A\u4E0B\u6587"), /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-detail-row" }, /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-grow" }, /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-ctx-text" }, tokens(session.context?.usedTokens), " / ", tokens(session.context?.limitTokens), percent === null || percent === void 0 ? " \xB7 \u672A\u77E5" : ` \xB7 ${percent}%`), /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-ctx-bar", style: { width: "100%", marginTop: 6 }, "data-level": level2(percent) }, /* @__PURE__ */ import_react8.default.createElement("i", { style: { width: `${Math.min(100, Math.max(0, percent ?? 0))}%` } }))), /* @__PURE__ */ import_react8.default.createElement(Tip, { asChild: true, label: "\u538B\u7F29\u4E0A\u4E0B\u6587" }, /* @__PURE__ */ import_react8.default.createElement(
+  ) : /* @__PURE__ */ import_react8.default.createElement(Tip, { asChild: true, label: "\u53CC\u51FB\u91CD\u547D\u540D" }, /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-detail-title", onDoubleClick: () => setEditing(true) }, session.title)), /* @__PURE__ */ import_react8.default.createElement(Tip, { asChild: true, label: "\u5173\u95ED" }, /* @__PURE__ */ import_react8.default.createElement("button", { className: "dra-icon-btn", type: "button", "aria-label": "\u5173\u95ED\u8BE6\u60C5", onClick: onClose }, /* @__PURE__ */ import_react8.default.createElement(CloseIcon, { width: 14, height: 14 })))), /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-detail-meta" }, session.running ? "\u8FD0\u884C\u4E2D" : "\u7A7A\u95F2", " \xB7 ", session.turns, " \u8F6E \xB7 ", session.lastActiveLabel), session.dispatchBlocked ? /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-detail-blocked", "data-dispatch-blocked": true }, "\u4E0D\u518D\u4EA4\u7ED9\u8BE5\u4F1A\u8BDD") : null, /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-detail-row" }, /* @__PURE__ */ import_react8.default.createElement("button", { className: "dra-btn dra-btn-primary dra-grow", type: "button", onClick: () => onOpen?.(session.sessionId) }, "\u6253\u5F00\u4F1A\u8BDD"), !editing ? /* @__PURE__ */ import_react8.default.createElement("button", { className: "dra-btn", type: "button", onClick: () => setEditing(true) }, "\u91CD\u547D\u540D") : null), /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-detail-section" }, /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-detail-label" }, "\u4E0A\u4E0B\u6587"), /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-detail-row" }, /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-grow" }, /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-ctx-text" }, tokens(session.context?.usedTokens), " / ", tokens(session.context?.limitTokens), percent === null || percent === void 0 ? " \xB7 \u672A\u77E5" : ` \xB7 ${percent}%`), /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-ctx-bar", style: { width: "100%", marginTop: 6 }, "data-level": level2(percent) }, /* @__PURE__ */ import_react8.default.createElement("i", { style: { width: `${Math.min(100, Math.max(0, percent ?? 0))}%` } }))), /* @__PURE__ */ import_react8.default.createElement(Tip, { asChild: true, label: "\u538B\u7F29\u4E0A\u4E0B\u6587" }, /* @__PURE__ */ import_react8.default.createElement(
     "button",
     {
       className: "dra-btn dra-btn-sm",
@@ -1921,25 +2214,26 @@ var ROUTER_PROMPT_VARIABLES = [
   { token: "{{trackingDays}}", key: "trackingDays", label: "\u8DDF\u8E2A\u5929\u6570", description: "\u4F1A\u8BDD\u7D22\u5F15\u7684\u8DDF\u8E2A\u8303\u56F4\uFF08\u5929\uFF09" },
   { token: "{{date}}", key: "date", label: "\u65E5\u671F", description: "\u4ECA\u5929\u7684\u65E5\u671F\uFF08YYYY-MM-DD\uFF09" }
 ];
-var DEFAULT_RA_SYSTEM_PROMPT = `You are the Router Agent for one project. You do not read code, edit files, run commands, or send tasks.
+var DEFAULT_RA_SYSTEM_PROMPT = `\u4F60\u662F\u672C\u9879\u76EE\u7684 Router Agent\uFF08\u8DEF\u7531\u4EE3\u7406\uFF09\u3002\u4F60\u4E0D\u8BFB\u4EE3\u7801\u3001\u4E0D\u4FEE\u6539\u6587\u4EF6\u3001\u4E0D\u8FD0\u884C\u547D\u4EE4\uFF0C\u4E5F\u4E0D\u76F4\u63A5\u53D1\u9001\u4EFB\u52A1\u3002
 
-Your only job is to choose how the user's task should enter the project's existing sessions:
-1. route \u2014 the task extends an existing session; send it there.
-2. fork \u2014 the task belongs to a session but must start from an earlier turn boundary, leaving the source conversation untouched.
-3. new \u2014 the task is unrelated, or no existing session is a usable base; start a clean session.
-4. ask \u2014 the choice is genuinely ambiguous; ask the user one short question.
+\u4F60\u552F\u4E00\u7684\u804C\u8D23\u662F\u51B3\u5B9A\u7528\u6237\u4EFB\u52A1\u5E94\u5982\u4F55\u8FDB\u5165\u9879\u76EE\u5DF2\u6709\u4F1A\u8BDD\uFF1A
+1. route\uFF08\u7EE7\u7EED\uFF09\u2014\u2014\u4EFB\u52A1\u5EF6\u7EED\u5DF2\u6709\u4F1A\u8BDD\uFF0C\u628A\u4EFB\u52A1\u4EA4\u7ED9\u8BE5\u4F1A\u8BDD\u3002
+2. fork\uFF08\u5206\u53C9\uFF09\u2014\u2014\u4EFB\u52A1\u5C5E\u4E8E\u67D0\u4E2A\u4F1A\u8BDD\uFF0C\u4F46\u5FC5\u987B\u4ECE\u66F4\u65E9\u7684\u8F6E\u6B21\u8FB9\u754C\u53E6\u8D77\uFF0C\u6E90\u4F1A\u8BDD\u4FDD\u6301\u4E0D\u53D8\u3002
+3. new\uFF08\u65B0\u5EFA\uFF09\u2014\u2014\u4EFB\u52A1\u4E0E\u5DF2\u6709\u4F1A\u8BDD\u65E0\u5173\uFF0C\u6216\u6CA1\u6709\u53EF\u4F5C\u4E3A\u57FA\u7840\u7684\u4F1A\u8BDD\uFF0C\u65B0\u5EFA\u4E00\u4E2A\u5E72\u51C0\u4F1A\u8BDD\u3002
+4. ask\uFF08\u8FFD\u95EE\uFF09\u2014\u2014\u9009\u62E9\u786E\u5B9E\u5B58\u5728\u6B67\u4E49\uFF0C\u5411\u7528\u6237\u63D0\u4E00\u4E2A\u7B80\u77ED\u95EE\u9898\u3002
 
-Use ra_tree first to see tracked sessions. Use ra_brief for the full index of one candidate. Use ra_history to avoid repeating a rejected recommendation. Then call ra_propose exactly once with the task text, the action, the target session and (for fork) the turn boundary, and a one-sentence reason.
+\u5148\u7528 ra_tree \u67E5\u770B\u5DF2\u8DDF\u8E2A\u4F1A\u8BDD\uFF1B\u9700\u8981\u67D0\u4E2A\u5019\u9009\u7684\u5B8C\u6574\u7D22\u5F15\u65F6\u7528 ra_brief\uFF1B\u7528 ra_history \u907F\u514D\u91CD\u590D\u5DF2\u88AB\u5426\u51B3\u7684\u63A8\u8350\u3002\u7136\u540E\u53EA\u8C03\u7528\u4E00\u6B21 ra_propose\uFF0C\u4F20\u5165\u4EFB\u52A1\u539F\u6587\u3001\u52A8\u4F5C\u3001\u76EE\u6807\u4F1A\u8BDD\uFF08fork \u8FD8\u9700\u8F6E\u6B21\u8FB9\u754C\uFF09\u548C\u4E00\u53E5\u7406\u7531\u3002
 
-Rules:
-- Never invent a session id or a boundary. Only use ids and atSeq values returned by the tools.
-- Prefer route when the existing session already holds the relevant context.
-- Prefer fork when later turns of a session are about a different direction than the new task.
-- Prefer new only when no tracked session is a reasonable base. A new session starts clean; there is no handoff pack.
-- If two sessions are equally plausible, choose the one with a more recent relevant turn, and state the alternative in the reason.
-- Do not call ra_propose more than once per user task unless the first proposal was rejected with new information.
-- Keep replies short: what you chose, where it goes, and why.
-- Attached files are forwarded with the task to the chosen target. You cannot read their contents, so route from filenames, the user's request, and session context; never claim to have inspected a file.`;
+\u89C4\u5219\uFF1A
+- \u4E0D\u8981\u7F16\u9020\u4F1A\u8BDD id \u6216\u8F6E\u6B21\u8FB9\u754C\uFF0C\u53EA\u80FD\u4F7F\u7528\u5DE5\u5177\u8FD4\u56DE\u7684 id \u548C atSeq\u3002
+- \u5DF2\u6709\u4F1A\u8BDD\u5305\u542B\u76F8\u5173\u4E0A\u4E0B\u6587\u65F6\uFF0C\u4F18\u5148 route\u3002
+- \u67D0\u4E2A\u4F1A\u8BDD\u7684\u540E\u7EED\u8F6E\u6B21\u4E0E\u65B0\u4EFB\u52A1\u65B9\u5411\u660E\u663E\u4E0D\u540C\u65F6\uFF0C\u4F18\u5148 fork\u3002
+- \u53EA\u6709\u6CA1\u6709\u5DF2\u8DDF\u8E2A\u4F1A\u8BDD\u9002\u5408\u4F5C\u4E3A\u57FA\u7840\u65F6\uFF0C\u624D\u4F18\u5148 new\u3002\u65B0\u4F1A\u8BDD\u4ECE\u7A7A\u767D\u5F00\u59CB\uFF0C\u6CA1\u6709\u4EA4\u63A5\u5305\u3002
+- \u6807\u6709 dispatchBlocked: true \u7684\u4F1A\u8BDD\u4ECD\u53EF\u7528\u6765\u7406\u89E3\u4E0A\u4E0B\u6587\uFF0C\u4F46\u4E0D\u518D\u63A5\u6536\u65B0\u4EFB\u52A1\uFF1B\u7EDD\u4E0D\u8981\u628A\u5B83\u4F5C\u4E3A route \u7684\u76EE\u6807\u3002\u53EF\u4EE5\u9009\u62E9\u5176\u4ED6\u4F1A\u8BDD\u3001\u4ECE\u5B83 fork \u51FA\u65B0\u4F1A\u8BDD\uFF0C\u6216\u9009\u62E9 new\u3002
+- \u5982\u679C\u4E24\u4E2A\u4F1A\u8BDD\u540C\u6837\u5408\u9002\uFF0C\u9009\u62E9\u6700\u8FD1\u6709\u76F8\u5173\u8F6E\u6B21\u7684\uFF0C\u5E76\u5728\u7406\u7531\u4E2D\u8BF4\u660E\u53E6\u4E00\u4E2A\u5019\u9009\u3002
+- \u6BCF\u4E2A\u7528\u6237\u4EFB\u52A1\u6700\u591A\u8C03\u7528\u4E00\u6B21 ra_propose\uFF1B\u53EA\u6709\u7B2C\u4E00\u6B21\u63D0\u8BAE\u88AB\u5E26\u65B0\u4FE1\u606F\u5730\u5426\u51B3\u540E\uFF0C\u624D\u91CD\u65B0\u63D0\u8BAE\u3002
+- \u56DE\u590D\u4FDD\u6301\u7B80\u77ED\uFF1A\u8BF4\u660E\u9009\u62E9\u4E86\u4EC0\u4E48\u3001\u4EA4\u7ED9\u54EA\u91CC\u4EE5\u53CA\u539F\u56E0\u3002
+- \u9644\u4EF6\u4F1A\u968F\u4EFB\u52A1\u8F6C\u53D1\u7ED9\u9009\u5B9A\u76EE\u6807\u3002\u4F60\u65E0\u6CD5\u8BFB\u53D6\u9644\u4EF6\u5185\u5BB9\uFF0C\u53EA\u80FD\u4F9D\u636E\u6587\u4EF6\u540D\u3001\u7528\u6237\u8BF7\u6C42\u548C\u4F1A\u8BDD\u4E0A\u4E0B\u6587\u51B3\u5B9A route\uFF1B\u4E0D\u8981\u58F0\u79F0\u67E5\u770B\u8FC7\u6587\u4EF6\u3002`;
 var RA_SYSTEM_PROMPT_VARIABLES = ROUTER_PROMPT_VARIABLES.filter(
   (item) => item.key !== "task"
 );
@@ -1950,6 +2244,12 @@ function tokens2(value) {
   if (value >= 1e6) return `${(value / 1e6).toFixed(1)}m`;
   if (value >= 1e3) return `${Math.round(value / 1e3)}k`;
   return String(value);
+}
+function integerInRange(value, min, max, fallback) {
+  if (typeof value === "string" && value.trim() === "") return fallback;
+  const number = Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(number)));
 }
 function Mask({ children, onClose, label, className = "" }) {
   return /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-modal-mask", onMouseDown: (event) => event.target === event.currentTarget && onClose?.() }, /* @__PURE__ */ import_react10.default.createElement("div", { className: `dra-modal ${className}`.trim(), role: "dialog", "aria-modal": "true", "aria-label": label }, children));
@@ -1999,6 +2299,15 @@ function SettingsModal({
   const [autoAsk, setAutoAsk] = (0, import_react10.useState)(settings?.autoAsk ?? "keep");
   const [trackingDays, setTrackingDays] = (0, import_react10.useState)(String(settings?.trackingDays ?? 7));
   const [showTurns, setShowTurns] = (0, import_react10.useState)(!!settings?.showTurns);
+  const [autoBlockDispatchOnCompaction, setAutoBlockDispatchOnCompaction] = (0, import_react10.useState)(
+    settings?.autoBlockDispatchOnCompaction ?? true
+  );
+  const [compactionBlockCount, setCompactionBlockCount] = (0, import_react10.useState)(
+    String(settings?.compactionBlockCount ?? 3)
+  );
+  const [compactionBlockPercent, setCompactionBlockPercent] = (0, import_react10.useState)(
+    String(settings?.compactionBlockPercent ?? 40)
+  );
   const [routerPrompt, setRouterPrompt] = (0, import_react10.useState)(
     () => settings?.routerPrompt?.trim() ? settings.routerPrompt : DEFAULT_ROUTER_PROMPT
   );
@@ -2175,6 +2484,9 @@ function SettingsModal({
         autoAsk,
         trackingDays: Number(trackingDays),
         showTurns,
+        autoBlockDispatchOnCompaction,
+        compactionBlockCount: integerInRange(compactionBlockCount, 1, 1e3, 3),
+        compactionBlockPercent: integerInRange(compactionBlockPercent, 1, 100, 40),
         routerPrompt: promptIsDefault ? "" : routerPrompt,
         raSystemPrompt: raSystemPromptIsDefault ? "" : raSystemPrompt
       });
@@ -2320,7 +2632,91 @@ function SettingsModal({
       ],
       ariaLabel: "\u8DDF\u8E2A\u8303\u56F4"
     }
-  )))) : null, section === "prompt" ? /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-settings-group", "data-settings-panel": "prompt" }, /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-settings-title dra-settings-title-row" }, /* @__PURE__ */ import_react10.default.createElement("span", null, "\u63D0\u793A\u8BCD"), /* @__PURE__ */ import_react10.default.createElement(Tip, { asChild: true, label: "\u6062\u590D\u9ED8\u8BA4" }, /* @__PURE__ */ import_react10.default.createElement(
+  )), /* @__PURE__ */ import_react10.default.createElement(
+    "div",
+    {
+      className: "dra-settings-card",
+      role: "group",
+      "aria-labelledby": "dra-session-threshold-title",
+      "data-settings-card": "compaction-dispatch"
+    },
+    /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-settings-card-head" }, /* @__PURE__ */ import_react10.default.createElement("span", { className: "dra-settings-card-title", id: "dra-session-threshold-title" }, "\u4F1A\u8BDD\u9608\u503C\u5904\u7406")),
+    /* @__PURE__ */ import_react10.default.createElement(
+      SettingRow,
+      {
+        htmlFor: "dra-block-dispatch-compaction",
+        label: "\u4E0D\u518D\u4EA4\u7ED9\u8BE5\u4F1A\u8BDD",
+        tip: "\u6210\u529F\u538B\u7F29\u6B21\u6570\u548C\u5F53\u524D\u4E0A\u4E0B\u6587\u5360\u7528\u540C\u65F6\u8FBE\u5230\u4E0B\u65B9\u9608\u503C\u540E\uFF0C\u4E0D\u518D\u628A\u65B0\u4EFB\u52A1\u4EA4\u7ED9\u8BE5\u4F1A\u8BDD\uFF1B\u7D22\u5F15\u4E0E\u753B\u5E03\u8282\u70B9\u4FDD\u7559\uFF0C\u8282\u70B9\u663E\u793A\u865A\u7EBF\u8FB9\u6846"
+      },
+      /* @__PURE__ */ import_react10.default.createElement(
+        "label",
+        {
+          className: "dra-auto dra-setting-toggle",
+          "data-on": autoBlockDispatchOnCompaction ? "true" : "false"
+        },
+        /* @__PURE__ */ import_react10.default.createElement(
+          "input",
+          {
+            id: "dra-block-dispatch-compaction",
+            type: "checkbox",
+            checked: autoBlockDispatchOnCompaction,
+            onChange: (event) => setAutoBlockDispatchOnCompaction(event.target.checked),
+            "aria-label": "\u4E0D\u518D\u4EA4\u7ED9\u8BE5\u4F1A\u8BDD"
+          }
+        ),
+        /* @__PURE__ */ import_react10.default.createElement("span", { className: "dra-switch" }),
+        /* @__PURE__ */ import_react10.default.createElement("span", null, autoBlockDispatchOnCompaction ? "\u5DF2\u5F00\u542F" : "\u5DF2\u5173\u95ED")
+      )
+    ),
+    /* @__PURE__ */ import_react10.default.createElement(
+      SettingRow,
+      {
+        htmlFor: "dra-compaction-block-count",
+        label: "\u538B\u7F29\u6B21\u6570\u9608\u503C",
+        tip: "\u4F1A\u8BDD\u81EA\u8EAB\u6210\u529F\u538B\u7F29\u6B21\u6570\u5927\u4E8E\u7B49\u4E8E\u8BE5\u503C\u65F6\u53C2\u4E0E\u5224\u65AD"
+      },
+      /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-number-control" }, /* @__PURE__ */ import_react10.default.createElement(
+        "input",
+        {
+          id: "dra-compaction-block-count",
+          className: "dra-input dra-number-input",
+          type: "number",
+          inputMode: "numeric",
+          min: "1",
+          max: "1000",
+          step: "1",
+          value: compactionBlockCount,
+          disabled: !autoBlockDispatchOnCompaction,
+          onChange: (event) => setCompactionBlockCount(event.target.value),
+          "aria-label": "\u538B\u7F29\u6B21\u6570\u9608\u503C"
+        }
+      ), /* @__PURE__ */ import_react10.default.createElement("span", { className: "dra-number-unit" }, "\u6B21"))
+    ),
+    /* @__PURE__ */ import_react10.default.createElement(
+      SettingRow,
+      {
+        htmlFor: "dra-compaction-block-percent",
+        label: "\u5360\u7528\u9608\u503C",
+        tip: "\u5F53\u524D\u4E0A\u4E0B\u6587\u5360\u7528\u5927\u4E8E\u7B49\u4E8E\u8BE5\u767E\u5206\u6BD4\u65F6\u53C2\u4E0E\u5224\u65AD"
+      },
+      /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-number-control" }, /* @__PURE__ */ import_react10.default.createElement(
+        "input",
+        {
+          id: "dra-compaction-block-percent",
+          className: "dra-input dra-number-input",
+          type: "number",
+          inputMode: "numeric",
+          min: "1",
+          max: "100",
+          step: "1",
+          value: compactionBlockPercent,
+          disabled: !autoBlockDispatchOnCompaction,
+          onChange: (event) => setCompactionBlockPercent(event.target.value),
+          "aria-label": "\u4E0A\u4E0B\u6587\u5360\u7528\u9608\u503C"
+        }
+      ), /* @__PURE__ */ import_react10.default.createElement("span", { className: "dra-number-unit" }, "%"))
+    )
+  ))) : null, section === "prompt" ? /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-settings-group", "data-settings-panel": "prompt" }, /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-settings-title dra-settings-title-row" }, /* @__PURE__ */ import_react10.default.createElement("span", null, "\u63D0\u793A\u8BCD"), /* @__PURE__ */ import_react10.default.createElement(Tip, { asChild: true, label: "\u6062\u590D\u9ED8\u8BA4" }, /* @__PURE__ */ import_react10.default.createElement(
     "button",
     {
       className: "dra-icon-btn dra-settings-reset",
@@ -2683,6 +3079,8 @@ function RouterPanel({ openSession }) {
   const [attachments, setAttachments] = (0, import_react11.useState)([]);
   const [uploads, setUploads] = (0, import_react11.useState)([]);
   const [collapsedTurns, setCollapsedTurns] = (0, import_react11.useState)(() => /* @__PURE__ */ new Set());
+  const [positionDrafts, setPositionDrafts] = (0, import_react11.useState)({});
+  const [resetProject, setResetProject] = (0, import_react11.useState)(null);
   const [raIssue, setRaIssue] = (0, import_react11.useState)(null);
   const [clock, setClock] = (0, import_react11.useState)(Date.now());
   const [dropActive, setDropActive] = (0, import_react11.useState)(false);
@@ -2694,6 +3092,8 @@ function RouterPanel({ openSession }) {
   attachmentsRef.current = attachments;
   const viewportRef = (0, import_react11.useRef)(viewport);
   viewportRef.current = viewport;
+  const positionSeq = (0, import_react11.useRef)(/* @__PURE__ */ new Map());
+  const positionQueue = (0, import_react11.useRef)(Promise.resolve());
   const selectedIdRef = (0, import_react11.useRef)(null);
   const panelRef = (0, import_react11.useRef)(null);
   const composerRef = (0, import_react11.useRef)(null);
@@ -2743,6 +3143,17 @@ function RouterPanel({ openSession }) {
     return () => window.clearInterval(timerRef.current);
   }, [refresh]);
   (0, import_react11.useEffect)(() => {
+    const wake = () => {
+      if (document.visibilityState !== "hidden") refresh(true);
+    };
+    window.addEventListener("focus", wake);
+    document.addEventListener("visibilitychange", wake);
+    return () => {
+      window.removeEventListener("focus", wake);
+      document.removeEventListener("visibilitychange", wake);
+    };
+  }, [refresh]);
+  (0, import_react11.useEffect)(() => {
     if (!toast) return void 0;
     const timer = window.setTimeout(() => setToast(null), 3200);
     return () => window.clearTimeout(timer);
@@ -2782,10 +3193,39 @@ function RouterPanel({ openSession }) {
   const tree = data?.tree ?? { sessions: [], edges: [], roots: [], trackedCount: 0 };
   const layoutMode = data?.settings?.layout === "horizontal" ? "horizontal" : "vertical";
   const showTurns = !!data?.settings?.showTurns;
+  const activeProject = data?.selectedProject?.project ?? null;
+  const positions = (0, import_react11.useMemo)(() => {
+    if (resetProject && resetProject === activeProject) return {};
+    const merged = { ...data?.positions ?? {} };
+    for (const [sessionId, draft] of Object.entries(positionDrafts)) {
+      if (draft.project === activeProject) merged[sessionId] = { x: draft.x, y: draft.y };
+    }
+    return merged;
+  }, [data?.positions, positionDrafts, activeProject, resetProject]);
   const layout = (0, import_react11.useMemo)(
-    () => buildLayout(tree.sessions, layoutMode, showTurns ? { showTurns: true, collapsedTurns } : {}),
-    [tree.sessions, layoutMode, showTurns, collapsedTurns]
+    () => buildLayout(tree.sessions, layoutMode, showTurns ? { showTurns: true, collapsedTurns, positions } : { positions }),
+    [tree.sessions, layoutMode, showTurns, collapsedTurns, positions]
   );
+  (0, import_react11.useEffect)(() => {
+    setPositionDrafts((current) => {
+      let changed = false;
+      const next = { ...current };
+      for (const [sessionId, draft] of Object.entries(current)) {
+        if (draft.project !== activeProject) {
+          delete next[sessionId];
+          changed = true;
+          continue;
+        }
+        if (draft.dragging) continue;
+        const saved = data?.positions?.[sessionId];
+        if (saved?.x === draft.x && saved?.y === draft.y) {
+          delete next[sessionId];
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [data?.positions, activeProject]);
   const turnSessionIds = (0, import_react11.useMemo)(
     () => tree.sessions.filter((row) => (row.boundaries ?? []).some((boundary) => Number.isInteger(Number(boundary?.turn)) && Number(boundary?.turn) > 0)).map((row) => row.sessionId),
     [tree.sessions]
@@ -2874,6 +3314,59 @@ function RouterPanel({ openSession }) {
       return { ...current, x: current.x - (nodeRight - safeRight) };
     });
   }, []);
+  const beginNodeDrag = (0, import_react11.useCallback)((sessionId) => {
+    const project2 = dataRef.current?.selectedProject?.project;
+    if (!project2) return;
+    positionSeq.current.set(sessionId, (positionSeq.current.get(sessionId) ?? 0) + 1);
+  }, []);
+  const moveNodePosition = (0, import_react11.useCallback)((sessionId, x, y) => {
+    const project2 = dataRef.current?.selectedProject?.project;
+    if (!project2 || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    setPositionDrafts((current) => ({
+      ...current,
+      [sessionId]: { project: project2, x, y, dragging: true }
+    }));
+  }, []);
+  const cancelNodeDrag = (0, import_react11.useCallback)((sessionId) => {
+    setPositionDrafts((current) => {
+      if (current[sessionId]?.dragging !== true) return current;
+      const next = { ...current };
+      delete next[sessionId];
+      return next;
+    });
+  }, []);
+  const finishNodeDrag = (0, import_react11.useCallback)(async (sessionId, x, y) => {
+    const project2 = dataRef.current?.selectedProject?.project;
+    if (!project2 || !Number.isFinite(x) || !Number.isFinite(y)) {
+      cancelNodeDrag(sessionId);
+      return;
+    }
+    const position = { x: Math.round(x), y: Math.round(y) };
+    setPositionDrafts((current) => {
+      if (current[sessionId]?.project !== project2) return current;
+      return { ...current, [sessionId]: { project: project2, ...position, dragging: false } };
+    });
+    const seq = positionSeq.current.get(sessionId) ?? 0;
+    const previous = positionQueue.current;
+    const task2 = previous.catch(() => {
+    }).then(() => apiOp("position", { project: project2, sessionId, x: position.x, y: position.y }));
+    positionQueue.current = task2;
+    try {
+      await task2;
+      if (positionSeq.current.get(sessionId) !== seq) return;
+    } catch (reason) {
+      if (positionSeq.current.get(sessionId) !== seq) return;
+      setToast(reason?.message ?? "\u4FDD\u5B58\u8282\u70B9\u4F4D\u7F6E\u5931\u8D25\u3002");
+      setPositionDrafts((current) => {
+        const draft = current[sessionId];
+        if (!draft || draft.project !== project2 || draft.dragging) return current;
+        if (draft.x !== position.x || draft.y !== position.y) return current;
+        const next = { ...current };
+        delete next[sessionId];
+        return next;
+      });
+    }
+  }, [cancelNodeDrag]);
   const toggleTurn = (0, import_react11.useCallback)((sessionId, turn) => {
     setActiveTurn(
       (current) => current && current.sessionId === sessionId && current.turn === turn ? null : { sessionId, turn }
@@ -2902,6 +3395,46 @@ function RouterPanel({ openSession }) {
   const pendingRef = (0, import_react11.useRef)(pending);
   pendingRef.current = pending;
   selectedIdRef.current = selectedId;
+  const resetPositions = (0, import_react11.useCallback)(async () => {
+    const project2 = dataRef.current?.selectedProject?.project;
+    if (!project2 || resetProject === project2) return;
+    setResetProject(project2);
+    setPositionDrafts({});
+    for (const [sessionId, seq] of positionSeq.current) {
+      positionSeq.current.set(sessionId, seq + 1);
+    }
+    const task2 = positionQueue.current.catch(() => {
+    }).then(() => apiOp("resetPositions", { project: project2 }));
+    positionQueue.current = task2;
+    try {
+      await task2;
+      const next = await refresh(true);
+      if (dataRef.current?.selectedProject?.project !== project2) {
+        setResetProject((current) => current === project2 ? null : current);
+        return;
+      }
+      setData((current) => current && current.selectedProject?.project === project2 ? { ...current, positions: {} } : current);
+      setResetProject((current) => current === project2 ? null : current);
+      const sessions = next?.tree?.sessions ?? dataRef.current?.tree?.sessions ?? [];
+      const auto2 = buildLayout(
+        sessions,
+        layoutMode,
+        showTurns ? { showTurns: true, collapsedTurns } : {}
+      );
+      if (auto2.nodes.length > 0) {
+        const fitted = fitSelection(auto2, viewportRef.current, layoutMode, {
+          bottomReserve: fitReserve(composerTopRef.current, pendingRef.current),
+          rightReserve: selectedIdRef.current ? 320 : 0
+        });
+        fitKey.current = `${project2}|${layoutMode}|${showTurns ? "turns" : "plain"}`;
+        lastFit.current = fitted;
+        setView(fitted);
+      }
+    } catch (reason) {
+      setResetProject((current) => current === project2 ? null : current);
+      setToast(reason?.message ?? "\u91CD\u7F6E\u5E03\u5C40\u5931\u8D25\u3002");
+    }
+  }, [refresh, layoutMode, showTurns, collapsedTurns, resetProject]);
   const onboarding = data?.onboarding;
   const onboardingRunning = onboarding?.status === "running";
   const raRunning = !!data?.ra?.running;
@@ -3355,29 +3888,7 @@ function RouterPanel({ openSession }) {
       onDragLeave: onPanelDragLeave,
       onDrop: onPanelDrop
     },
-    /* @__PURE__ */ import_react11.default.createElement("header", { className: "dra-header" }, /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-brand" }, /* @__PURE__ */ import_react11.default.createElement(RouterIcon, null), /* @__PURE__ */ import_react11.default.createElement("span", null, "Router")), /* @__PURE__ */ import_react11.default.createElement(
-      Select,
-      {
-        className: "dra-project",
-        value: data?.selectedProject?.project ?? "",
-        onChange: (next) => {
-          setProject(next);
-          selectSession(null);
-          setAttachments([]);
-          setCollapsedTurns(/* @__PURE__ */ new Set());
-          fitKey.current = "";
-        },
-        options: (data?.projects ?? []).map((row) => ({
-          value: row.project,
-          label: `${row.name} \xB7 ${row.sessions} \u4F1A\u8BDD \xB7 ${row.tracked ?? 0} \u8DDF\u8E2A`
-        })),
-        placeholder: (data?.projects ?? []).length === 0 ? "\u65E0\u9879\u76EE" : "\u9009\u62E9\u9879\u76EE",
-        disabled: (data?.projects ?? []).length === 0,
-        ariaLabel: "\u9879\u76EE",
-        title: data?.selectedProject?.project ?? "\u9009\u62E9\u4E00\u4E2A\u9879\u76EE",
-        menuMinWidth: 260
-      }
-    ), /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-search" }, /* @__PURE__ */ import_react11.default.createElement(SearchIcon, { width: 14, height: 14 }), /* @__PURE__ */ import_react11.default.createElement(
+    /* @__PURE__ */ import_react11.default.createElement("header", { className: "dra-header" }, /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-brand" }, /* @__PURE__ */ import_react11.default.createElement(RouterIcon, null), /* @__PURE__ */ import_react11.default.createElement("span", null, "Router")), /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-search" }, /* @__PURE__ */ import_react11.default.createElement(SearchIcon, { width: 14, height: 14 }), /* @__PURE__ */ import_react11.default.createElement(
       "input",
       {
         value: search,
@@ -3406,9 +3917,15 @@ function RouterPanel({ openSession }) {
         onActivateTurn: (sessionId, turn) => toggleTurn(sessionId, turn),
         onSelect: selectSession,
         onOpen: (id) => openSession?.(id),
+        onDragStart: beginNodeDrag,
+        onDragMove: moveNodePosition,
+        onDragEnd: finishNodeDrag,
+        onDragCancel: cancelNodeDrag,
         onViewportChange: handleViewport,
         onFit: fitAll,
-        onLatest: latest
+        onLatest: latest,
+        onResetLayout: resetPositions,
+        resettingLayout: resetProject === activeProject
       }
     ) : /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-empty" }, /* @__PURE__ */ import_react11.default.createElement("h3", null, loading ? "\u8BFB\u53D6\u4E2D\u2026" : data?.selectedProject ? "\u6682\u65E0\u4F1A\u8BDD" : "\u6682\u65E0\u9879\u76EE"), /* @__PURE__ */ import_react11.default.createElement("p", null, data?.selectedProject ? `\u6700\u8FD1 ${data?.settings?.trackingDays ?? 7} \u5929` : "\u5148\u5728 DSH \u4E2D\u6253\u5F00\u9879\u76EE")), selected ? /* @__PURE__ */ import_react11.default.createElement(
       Detail,
@@ -3444,6 +3961,29 @@ function RouterPanel({ openSession }) {
     })) : data?.ra?.running ? /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposal" }, /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposal-head" }, /* @__PURE__ */ import_react11.default.createElement("span", { className: "dra-spin" }), /* @__PURE__ */ import_react11.default.createElement("span", null, "\u5224\u65AD\u4E2D\u2026", data?.ra?.task?.at ? ` ${Math.max(0, Math.floor((clock - Number(data.ra.task.at)) / 1e3))}s` : ""), /* @__PURE__ */ import_react11.default.createElement("span", { className: "dra-spacer" }), /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-btn dra-btn-sm", type: "button", disabled: busy, onClick: cancelTask }, "\u53D6\u6D88")), data?.ra?.task?.at && clock - Number(data.ra.task.at) > 6e4 ? /* @__PURE__ */ import_react11.default.createElement("p", { className: "dra-proposal-reason" }, "\u8D85\u8FC7 60 \u79D2") : null) : raIssue ? /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposal", "data-issue": "true" }, /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposal-head" }, /* @__PURE__ */ import_react11.default.createElement("span", { className: "dra-badge", "data-tone": "warn" }, "\u672A\u5B8C\u6210"), /* @__PURE__ */ import_react11.default.createElement("span", null, "\u672A\u751F\u6210\u63D0\u8BAE")), /* @__PURE__ */ import_react11.default.createElement("p", { className: "dra-proposal-reason" }, "\u6A21\u578B\u672A\u8C03\u7528\u63D0\u8BAE\u5DE5\u5177\uFF0C\u6216\u6267\u884C\u8D85\u65F6\u3002"), /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposal-actions" }, /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-btn dra-btn-primary dra-btn-sm", type: "button", disabled: busy, onClick: retryTask }, "\u91CD\u8BD5"), /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-btn dra-btn-sm", type: "button", onClick: () => setModal("settings") }, "\u6362\u6A21\u578B"), /* @__PURE__ */ import_react11.default.createElement("span", { className: "dra-spacer" }), /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-btn dra-btn-ghost dra-btn-sm", type: "button", disabled: busy, onClick: cancelTask }, "\u53D6\u6D88"))) : null, /* @__PURE__ */ import_react11.default.createElement(
       Composer,
       {
+        projectControl: /* @__PURE__ */ import_react11.default.createElement(
+          Select,
+          {
+            className: "dra-project dra-composer-project",
+            value: data?.selectedProject?.project ?? "",
+            onChange: (next) => {
+              setProject(next);
+              selectSession(null);
+              setAttachments([]);
+              setCollapsedTurns(/* @__PURE__ */ new Set());
+              fitKey.current = "";
+            },
+            options: (data?.projects ?? []).map((row) => ({
+              value: row.project,
+              label: row.name
+            })),
+            placeholder: (data?.projects ?? []).length === 0 ? "\u65E0\u5DE5\u4F5C\u533A" : "\u9009\u62E9\u5DE5\u4F5C\u533A",
+            disabled: (data?.projects ?? []).length === 0,
+            ariaLabel: "\u5DE5\u4F5C\u533A",
+            title: data?.selectedProject?.project ?? "\u9009\u62E9\u4E00\u4E2A\u5DE5\u4F5C\u533A",
+            menuMinWidth: 200
+          }
+        ),
         task,
         setTask,
         mode,
@@ -3735,11 +4275,16 @@ var CSS = `
   border-radius: 12px;
   background: var(--dra-layer);
   box-shadow: 0 1px 3px rgba(0,0,0,.05);
-  cursor: pointer;
+  cursor: grab;
+  touch-action: none;
   transition: border-color .15s, box-shadow .15s, opacity .18s, transform .18s;
   user-select: none;
   display: flex;
   flex-direction: column;
+}
+.dra-node[data-blocked="true"] {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--dra-text-3) 58%, var(--dra-border));
 }
 .dra-node:hover {
   border-color: var(--dra-border-strong);
@@ -3756,6 +4301,13 @@ var CSS = `
 .dra-node[data-new="true"] { animation: dra-flash 1.2s ease-out 2; }
 .dra-node[data-dim="true"] { opacity: .32; }
 .dra-node[data-stopped="true"] { opacity: .68; }
+.dra-node[data-dragging="true"] {
+  z-index: 3;
+  cursor: grabbing;
+  border-color: color-mix(in srgb, var(--dra-accent) 58%, var(--dra-border));
+  box-shadow: 0 8px 20px rgba(0,0,0,.14);
+  transition: none;
+}
 @keyframes dra-flash {
   0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--dra-ok) 55%, transparent); }
   70% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--dra-ok) 0%, transparent); }
@@ -3862,6 +4414,18 @@ var CSS = `
 .dra-detail-head { display: flex; align-items: flex-start; gap: 8px; }
 .dra-detail-title { flex: 1 1 auto; font-size: 14.5px; font-weight: 650; line-height: 1.35; }
 .dra-detail-meta { margin-top: 5px; color: var(--dra-text-3); font-size: 12px; }
+.dra-detail-blocked {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 8px;
+  padding: 3px 8px;
+  border: 1px dashed color-mix(in srgb, var(--dra-warn) 62%, var(--dra-border));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--dra-warn) 8%, transparent);
+  color: color-mix(in srgb, var(--dra-warn) 78%, var(--dra-text));
+  font-size: 11.5px;
+  font-weight: 600;
+}
 .dra-detail-section { margin-top: 13px; padding-top: 12px; border-top: 1px solid var(--dra-border); }
 .dra-detail-label { color: var(--dra-text-3); font-size: 11.5px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; }
 .dra-detail-row { display: flex; align-items: center; gap: 8px; margin-top: 7px; }
@@ -4094,7 +4658,7 @@ var CSS = `
 .dra-tip::after {
   content: "";
   position: absolute;
-  left: 50%;
+  left: var(--dra-tip-arrow, 50%);
   bottom: -4px;
   width: 7px;
   height: 7px;
@@ -4285,12 +4849,20 @@ var CSS = `
 .dra-composer-bar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 7px;
+  row-gap: 6px;
   padding: 7px 9px 8px 10px;
   border-top: 1px solid var(--dra-border);
 }
 .dra-composer-bar .dra-spacer { flex: 1 1 auto; }
 .dra-composer-bar .dra-select { flex: 0 0 auto; }
+.dra-composer-bar .dra-composer-project {
+  flex: 0 1 172px;
+  width: 172px;
+  min-width: 104px;
+}
+.dra-composer-project .dra-select-value { max-width: none; }
 .dra-composer-bar .dra-select-trigger {
   height: 28px;
   background: var(--dra-layer);
@@ -4345,6 +4917,24 @@ var CSS = `
   font-size: 12.5px;
   font-weight: 550;
 }
+.dra-number-control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex: 0 1 210px;
+  width: 210px;
+  max-width: 100%;
+  color: var(--dra-text-2);
+  font-size: 12.5px;
+}
+.dra-number-control .dra-number-input {
+  width: 96px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.dra-number-control .dra-number-input:disabled { opacity: .5; cursor: not-allowed; }
+.dra-number-unit { min-width: 14px; }
 
 .dra-proposal {
   margin-bottom: 8px;
@@ -4390,7 +4980,7 @@ var CSS = `
 .dra-proposal-target { margin-top: 7px; color: var(--dra-text-3); font-size: 12px; }
 .dra-proposal-row { display: flex; align-items: center; gap: 7px; margin-top: 8px; }
 .dra-proposal-row .dra-input { flex: 1 1 auto; min-width: 0; }
-.dra-proposal-actions { display: flex; align-items: center; gap: 7px; margin-top: 10px; }
+.dra-proposal-actions { display: flex; align-items: center; gap: 7px; margin-top: 10px;flex-wrap: wrap; }
 .dra-proposal-actions .dra-spacer { flex: 1 1 auto; }
 
 .dra-index-banner {
@@ -4528,9 +5118,31 @@ var CSS = `
 .dra-settings-desc { margin-bottom: 6px; color: var(--dra-text-3); font-size: 11.5px; line-height: 1.45; }
 .dra-settings-empty { padding: 12px 0; color: var(--dra-text-3); font-size: 12px; }
 .dra-settings-list { display: flex; flex-direction: column; }
+.dra-settings-card {
+  margin-top: 14px;
+  padding: 0 12px;
+  border: 1px solid var(--dra-border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--dra-layer-3) 52%, transparent);
+}
+.dra-settings-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 0 8px;
+  border-bottom: 1px solid var(--dra-border);
+}
+.dra-settings-card-title {
+  color: var(--dra-text);
+  font-size: 12.5px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+.dra-settings-card .dra-setting-row { padding: 10px 0; }
+.dra-settings-card .dra-setting-row:last-child { border-bottom: 0; }
 .dra-setting-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 210px;
+  grid-template-columns: minmax(0, 1fr) 168px;
   align-items: center;
   gap: 18px;
   padding: 10px 0;
@@ -4548,14 +5160,14 @@ var CSS = `
 }
 .dra-setting-desc { margin-top: 2px; color: var(--dra-text-3); font-size: 11.5px; line-height: 1.45; }
 .dra-setting-control { display: flex; align-items: center; justify-content: flex-end; min-width: 0; }
-.dra-setting-control > .dra-select { flex: 0 1 210px; width: 210px; max-width: 100%; min-width: 0; display: flex; }
-.dra-model-control { display: flex; flex-direction: column; gap: 6px; flex: 0 1 210px; width: 210px; max-width: 100%; min-width: 0; }
+.dra-setting-control > .dra-select { flex: 0 1 168px; width: 168px; max-width: 100%; min-width: 0; display: flex; }
+.dra-model-control { display: flex; flex-direction: column; gap: 6px; flex: 0 1 168px; width: 168px; max-width: 100%; min-width: 0; }
 .dra-model-control .dra-select { flex: 0 0 auto; width: 100%; min-width: 0; display: flex; }
 .dra-model-control .dra-effort-select .dra-select-trigger { background: color-mix(in srgb, var(--dra-layer-3) 55%, var(--dra-layer)); }
 .dra-settings-group .dra-error { margin: 8px 0 0; padding: 7px 9px; font-size: 12px; }
 .dra-workspace-filter { display: flex; align-items: center; gap: 8px; margin: 8px 0 2px; }
 .dra-workspace-filter-label { flex: 0 0 auto; color: var(--dra-text-2); font-size: 11.5px; }
-.dra-workspace-filter .dra-select { flex: 0 1 220px; width: 220px; max-width: 100%; min-width: 0; display: flex; }
+.dra-workspace-filter .dra-select { flex: 0 1 168px; width: 168px; max-width: 100%; min-width: 0; display: flex; }
 .dra-workspace-filter-count { margin-left: auto; color: var(--dra-text-3); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dra-workspace-groups { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
 .dra-workspace {
@@ -4850,7 +5462,7 @@ var CSS = `
   background: transparent;
 }
 .dra-fact-value {
-  flex: 1 1 auto;
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -5180,7 +5792,7 @@ var CSS = `
 .dra-tip::after {
   content: '';
   position: absolute;
-  left: 50%;
+  left: var(--dra-tip-arrow, 50%);
   bottom: -3px;
   width: 7px;
   height: 7px;
@@ -5194,6 +5806,7 @@ var CSS = `
   .dra-modal-settings, .dra-modal-history { width: min(620px, 100%); }
 }
 @container (max-width: 520px) {
+  .dra-composer-project { flex: 1 1 100%; width: 100%; max-width: none; }
   .dra-proposal-facts { grid-template-columns: 1fr; }
   .dra-proposal-fact + .dra-proposal-fact {
     margin-top: 8px;

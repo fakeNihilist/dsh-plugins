@@ -5,6 +5,7 @@ import React, {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -28,6 +29,7 @@ export function Tip({ label, children, asChild = false, className = '' }) {
   const [open, setOpen] = useState(false);
   const [placement, setPlacement] = useState(null);
   const anchorRef = useRef(null);
+  const tipRef = useRef(null);
   const timerRef = useRef(0);
   const tipId = `dra-tip-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const text = label === null || label === undefined ? '' : String(label);
@@ -41,19 +43,48 @@ export function Tip({ label, children, asChild = false, className = '' }) {
       if (!anchor || !panel) return;
       const rect = anchor.getBoundingClientRect();
       const panelRect = panel.getBoundingClientRect();
-      const half = Math.min(140, Math.max(60, (panelRect.width - 16) / 2));
-      const center = rect.left - panelRect.left + rect.width / 2;
-      const above = rect.top - panelRect.top;
-      const below = panelRect.bottom - rect.bottom;
+      // Measure twice: getBoundingClientRect is in rendered screen pixels,
+      // while absolute left/top are in the panel's local CSS pixels.
+      const scaleX = panelRect.width / Math.max(1, panel.offsetWidth);
+      const scaleY = panelRect.height / Math.max(1, panel.offsetHeight);
+      const center = (rect.left + rect.width / 2 - panelRect.left) / scaleX;
+      const above = (rect.top - panelRect.top) / scaleY;
+      const below = (panelRect.bottom - rect.bottom) / scaleY;
       const side = above < 42 && below > above ? 'bottom' : 'top';
       setPlacement({
-        left: Math.min(Math.max(center, half + 8), Math.max(half + 8, panelRect.width - half - 8)),
-        top: side === 'top' ? rect.top - panelRect.top - 8 : rect.bottom - panelRect.top + 8,
+        anchorCenter: center,
+        panelWidth: panel.offsetWidth || panelRect.width,
+        left: center,
+        arrow: null,
+        top: side === 'top' ? above - 8 : (rect.bottom - panelRect.top) / scaleY + 8,
         side,
       });
       setOpen(true);
     }, 140);
   }, [text]);
+
+  // Clamp the bubble using its real measured width, not a worst-case guess.
+  // The arrow has its own position so it keeps pointing at the anchor even
+  // when the bubble must shift inward near a panel edge.
+  useLayoutEffect(() => {
+    if (!open || !placement) return;
+    const tip = tipRef.current;
+    const width = tip?.offsetWidth ?? 0;
+    if (!width) return;
+    const half = width / 2;
+    const minCenter = half + 8;
+    const maxCenter = Math.max(minCenter, placement.panelWidth - half - 8);
+    const left = Math.min(Math.max(placement.anchorCenter, minCenter), maxCenter);
+    const arrow = Math.min(
+      Math.max(placement.anchorCenter - (left - half), 10),
+      Math.max(10, width - 10),
+    );
+    if (Math.abs(placement.left - left) > 0.01 || Math.abs(Number(placement.arrow) - arrow) > 0.01) {
+      setPlacement((current) => (
+        current ? { ...current, left, arrow } : current
+      ));
+    }
+  }, [open, placement?.anchorCenter, placement?.panelWidth, text]);
 
   const hide = useCallback(() => {
     window.clearTimeout(timerRef.current);
@@ -126,11 +157,16 @@ export function Tip({ label, children, asChild = false, className = '' }) {
       {panel && placement
         ? createPortal(
             <span
+              ref={tipRef}
               id={tipId}
               className="dra-tip"
               role="tooltip"
               data-side={placement.side}
-              style={{ left: placement.left, top: placement.top }}
+              style={{
+                left: placement.left,
+                top: placement.top,
+                '--dra-tip-arrow': typeof placement.arrow === 'number' ? `${placement.arrow}px` : '50%',
+              }}
             >
               {text}
             </span>,

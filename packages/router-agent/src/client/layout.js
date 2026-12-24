@@ -85,6 +85,88 @@ function turnNodesFor(session, usedIds, turnW, turnH) {
   });
 }
 
+/** Orthogonal polyline with rounded corners, returned as SVG path data. */
+function roundedOrthogonalPath(points, radius) {
+  if (points.length < 2) return '';
+  const output = [`M ${points[0].x} ${points[0].y}`];
+  for (let index = 1; index < points.length - 1; index += 1) {
+    const previous = points[index - 1];
+    const corner = points[index];
+    const next = points[index + 1];
+    const inX = corner.x - previous.x;
+    const inY = corner.y - previous.y;
+    const outX = next.x - corner.x;
+    const outY = next.y - corner.y;
+    const inLength = Math.hypot(inX, inY);
+    const outLength = Math.hypot(outX, outY);
+    if (inLength === 0 || outLength === 0) {
+      output.push(`L ${corner.x} ${corner.y}`);
+      continue;
+    }
+    const r = Math.min(radius, inLength / 2, outLength / 2);
+    const inDirX = inX / inLength;
+    const inDirY = inY / inLength;
+    const outDirX = outX / outLength;
+    const outDirY = outY / outLength;
+    const before = { x: corner.x - inDirX * r, y: corner.y - inDirY * r };
+    const after = { x: corner.x + outDirX * r, y: corner.y + outDirY * r };
+    output.push(`L ${before.x} ${before.y}`);
+    output.push(`Q ${corner.x} ${corner.y} ${after.x} ${after.y}`);
+  }
+  const last = points[points.length - 1];
+  output.push(`L ${last.x} ${last.y}`);
+  return output.join(' ');
+}
+
+/**
+ * Route a fork from its boundary turn to the forked Session. In a vertical
+ * timeline the branch exits sideways into the free gutter between Session
+ * columns, drops below the frontier and enters the child from below. In a
+ * horizontal timeline it exits the turn through the free corridor between
+ * rows, reaches the outer right gutter and enters the child's right edge.
+ * This keeps the fork line out of later turns and Session cards.
+ */
+function turnForkPath(mode, edge, geometry) {
+  const { fromPos, toPos, fromW, fromH, toW, toH } = edge;
+  const { nodeW, nodeH, gapX, gapY, frontier, gutter } = geometry;
+  if (mode === 'horizontal') {
+    const direction = toPos.lane > fromPos.lane ? 1 : -1;
+    const parentRowY = fromPos.lane * (nodeH + gapY);
+    const corridorY = direction > 0
+      ? parentRowY + nodeH + gapY / 2
+      : parentRowY - gapY / 2;
+    const startX = fromPos.x + fromW / 2;
+    const startY = direction > 0 ? fromPos.y + fromH : fromPos.y;
+    const outerX = frontier + gutter;
+    const targetY = toPos.y + toH / 2;
+    const targetX = toPos.x + toW;
+    return roundedOrthogonalPath([
+      { x: startX, y: startY },
+      { x: startX, y: corridorY },
+      { x: outerX, y: corridorY },
+      { x: outerX, y: targetY },
+      { x: targetX, y: targetY },
+    ], Math.min(10, gapY / 2, gutter / 2));
+  }
+  const direction = toPos.lane > fromPos.lane ? 1 : -1;
+  const parentLaneX = fromPos.lane * (nodeW + gapX);
+  const sideX = direction > 0
+    ? parentLaneX + nodeW + gapX / 2
+    : parentLaneX - gapX / 2;
+  const startX = fromPos.x + (direction > 0 ? fromW : 0);
+  const startY = fromPos.y + fromH / 2;
+  const gutterY = frontier + gutter;
+  const targetX = toPos.x + toW / 2;
+  const targetY = toPos.y + toH;
+  return roundedOrthogonalPath([
+    { x: startX, y: startY },
+    { x: sideX, y: startY },
+    { x: sideX, y: gutterY },
+    { x: targetX, y: gutterY },
+    { x: targetX, y: targetY },
+  ], Math.min(10, gapX / 2, gutter / 2));
+}
+
 /**
  * Session tree plus one straight chronological turn chain per Session. In
  * vertical mode the chain runs down from the Session; in horizontal mode it
@@ -250,9 +332,8 @@ function layoutWithTurns(rows, mode, options) {
     }
   }
 
-  // Fork edges keep their parent-child semantics. Both cards share the
-  // frontier, so routed links bow through a clear outer gutter instead of
-  // crossing nodes or turn chains.
+  // Fork edges attach to the parent's boundary turn when it is visible (and
+  // fall back to the parent Session card when turns are hidden/collapsed).
   let forkIndex = 0;
   for (const session of lanes) {
     if (!session.parentId || !allById.has(session.parentId)) continue;
@@ -260,11 +341,32 @@ function layoutWithTurns(rows, mode, options) {
     if (parent?.kind !== 'session') continue;
     const gutter = FORK_GUTTER + (forkIndex % 3) * FORK_GUTTER_STEP;
     forkIndex += 1;
-    const edge = edgeOf(parent, session, 'session', false, {
+    const visibleTurns = turnNodesBySession.get(parent.id) ?? [];
+    const boundaryBySeq = session.forkAtSeq != null
+      ? visibleTurns.find((turn) => Number(turn.atSeq) === Number(session.forkAtSeq))
+      : undefined;
+    const boundaryByTurn = session.forkTurn != null
+      ? visibleTurns.find((turn) => Number(turn.turn) === Number(session.forkTurn))
+      : undefined;
+    const forkTurn = boundaryBySeq ?? boundaryByTurn ?? null;
+    const edge = edgeOf(forkTurn ?? parent, session, 'session', false, {
       routed: true,
       gutter,
     });
-    if (edge) edges.push(edge);
+    if (edge) {
+      if (forkTurn !== null) {
+        edge.path = turnForkPath(horizontal ? 'horizontal' : 'vertical', edge, {
+          nodeW,
+          nodeH,
+          gapX,
+          gapY,
+          frontier,
+          gutter,
+        });
+        edge.forkFromTurn = true;
+      }
+      edges.push(edge);
+    }
   }
 
   const nodes = allNodes.map((node) => ({
@@ -297,6 +399,74 @@ function layoutWithTurns(rows, mode, options) {
     timeline: true,
   };
 }
+
+/**
+ * Apply user-arranged Session positions on top of an automatic layout.
+ * Only Session cards are draggable; turn nodes stay on their computed chains.
+ * Edge endpoints follow the moved cards and world bounds grow to include them.
+ */
+function applyManualPositions(layout, positions) {
+  if (!positions || typeof positions !== 'object' || Array.isArray(positions)) return layout;
+  const manualSessions = new Map();
+  for (const node of layout.nodes) {
+    if ((node.kind ?? 'session') !== 'session') continue;
+    const point = positions[node.id];
+    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) continue;
+    manualSessions.set(node.sessionId, {
+      x: point.x,
+      y: point.y,
+      dx: point.x - node.x,
+      dy: point.y - node.y,
+    });
+  }
+  if (manualSessions.size === 0) return layout;
+  const moved = new Set();
+  let manual = false;
+  const nodes = layout.nodes.map((node) => {
+    if ((node.kind ?? 'session') === 'session') {
+      const point = manualSessions.get(node.sessionId);
+      if (!point) return node;
+      manual = true;
+      // A Session and its completed-turn chain are one draggable unit. Even a
+      // saved position matching the auto slot still marks it manual so later
+      // turns appended to the chain stay relative to the chosen position.
+      if (point.dx !== 0 || point.dy !== 0) moved.add(node.id);
+      return { ...node, x: point.x, y: point.y, manual: true };
+    }
+    if (node.kind === 'turn') {
+      const point = manualSessions.get(node.sessionId);
+      if (!point) return node;
+      if (point.dx !== 0 || point.dy !== 0) moved.add(node.id);
+      return { ...node, x: node.x + point.dx, y: node.y + point.dy };
+    }
+    return node;
+  });
+  if (!manual) return layout;
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const edges = layout.edges.map((edge) => {
+    const from = byId.get(edge.from);
+    const to = byId.get(edge.to);
+    if (!from || !to) return edge;
+    const next = {
+      ...edge,
+      fromPos: { ...edge.fromPos, x: from.x, y: from.y },
+      toPos: { ...edge.toPos, x: to.x, y: to.y },
+    };
+    // Timeline fork routes bake an orthogonal path at layout time. Once either
+    // endpoint card is moved by hand, fall back to the endpoint-driven curve.
+    if (next.path && (moved.has(edge.from) || moved.has(edge.to))) delete next.path;
+    return next;
+  });
+  let maxX = layout.width || 0;
+  let maxY = layout.height || 0;
+  for (const node of nodes) {
+    const { w, h } = sizeOf(node, NODE_W, NODE_H);
+    maxX = Math.max(maxX, node.x + w);
+    maxY = Math.max(maxY, node.y + h);
+  }
+  return { ...layout, nodes, edges, width: Math.max(1, maxX), height: Math.max(1, maxY) };
+}
+
 export function buildLayout(sessions, mode = 'vertical', opts = {}) {
   const rows = Array.isArray(sessions) ? sessions : [];
   const gapX = opts.gapX ?? (mode === 'horizontal' ? 96 : 44);
@@ -304,15 +474,18 @@ export function buildLayout(sessions, mode = 'vertical', opts = {}) {
   const nodeW = opts.nodeW ?? NODE_W;
   const nodeH = opts.nodeH ?? NODE_H;
   if (opts.showTurns) {
-    return layoutWithTurns(rows, mode, {
-      gapX,
-      gapY,
-      nodeW,
-      nodeH,
-      turnW: opts.turnW ?? TURN_W,
-      turnH: opts.turnH ?? TURN_H,
-      collapsedTurns: opts.collapsedTurns,
-    });
+    return applyManualPositions(
+      layoutWithTurns(rows, mode, {
+        gapX,
+        gapY,
+        nodeW,
+        nodeH,
+        turnW: opts.turnW ?? TURN_W,
+        turnH: opts.turnH ?? TURN_H,
+        collapsedTurns: opts.collapsedTurns,
+      }),
+      opts.positions,
+    );
   }
 
   const allNodes = buildNodes(rows).map((node) => ({
@@ -440,19 +613,23 @@ export function buildLayout(sessions, mode = 'vertical', opts = {}) {
     maxX = Math.max(maxX, node.x + w);
     maxY = Math.max(maxY, node.y + h);
   }
-  return {
-    nodes,
-    edges,
-    roots: roots.map((row) => row.sessionId),
-    width: maxX,
-    height: maxY,
-    nodeW,
-    nodeH,
-    mode,
-  };
+  return applyManualPositions(
+    {
+      nodes,
+      edges,
+      roots: roots.map((row) => row.sessionId),
+      width: maxX,
+      height: maxY,
+      nodeW,
+      nodeH,
+      mode,
+    },
+    opts.positions,
+  );
 }
 
 export function edgePath(edge, mode = 'vertical') {
+  if (typeof edge.path === 'string' && edge.path.length > 0) return edge.path;
   const { fromPos, toPos } = edge;
   const fromW = Number(edge.fromW) || NODE_W;
   const fromH = Number(edge.fromH) || NODE_H;
@@ -608,4 +785,22 @@ export function centerOn(node, viewport, z, nodeW = NODE_W, nodeH = NODE_H) {
 
 export function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
+}
+
+/**
+ * Zoom a view around a fixed screen-space point. Keeping the world point under
+ * the cursor or viewport center stationary prevents both wheel zoom and the
+ * +/- controls from making the canvas appear to jump when the zoom changes.
+ */
+export function zoomViewAt(view, factor, screenX, screenY) {
+  const currentZ = Number(view?.z) || 1;
+  const nextZ = clamp(currentZ * (Number(factor) || 1), 0.25, 2.5);
+  if (nextZ === currentZ) return view;
+  const worldX = (screenX - view.x) / currentZ;
+  const worldY = (screenY - view.y) / currentZ;
+  return {
+    x: screenX - worldX * nextZ,
+    y: screenY - worldY * nextZ,
+    z: nextZ,
+  };
 }

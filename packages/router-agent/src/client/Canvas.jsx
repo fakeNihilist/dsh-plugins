@@ -2,8 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { NodeCard } from './NodeCard.jsx';
 import { TurnNode } from './TurnNode.jsx';
 import { Tip } from './Tooltip.jsx';
-import { CollapseTurnsIcon, FitIcon, MinusIcon, PlusIcon, RecentIcon } from './icons.jsx';
-import { clamp, edgePath } from './layout.js';
+import { CollapseTurnsIcon, FitIcon, MinusIcon, PlusIcon, RecentIcon, ResetIcon } from './icons.jsx';
+import { edgePath, zoomViewAt } from './layout.js';
 
 const EMPTY_SET = new Set();
 
@@ -24,9 +24,15 @@ export function Canvas({
   onActivateTurn,
   onSelect,
   onOpen,
+  onDragStart,
+  onDragMove,
+  onDragEnd,
+  onDragCancel,
   onViewportChange,
   onFit,
   onLatest,
+  onResetLayout,
+  resettingLayout = false,
 }) {
   const canvasRef = useRef(null);
   const [viewport, setViewport] = useState({ width: 900, height: 700 });
@@ -57,12 +63,10 @@ export function Canvas({
       const rect = element.getBoundingClientRect();
       const px = event.clientX - rect.left;
       const py = event.clientY - rect.top;
-      const current = viewRef.current;
       const factor = event.deltaY > 0 ? 0.9 : 1.1;
-      const z = clamp(current.z * factor, 0.25, 2.5);
-      const worldX = (px - current.x) / current.z;
-      const worldY = (py - current.y) / current.z;
-      setView({ x: px - worldX * z, y: py - worldY * z, z });
+      // Functional updates accumulate every wheel tick, even before React
+      // commits the previous one, and keep the point under the pointer fixed.
+      setView((current) => zoomViewAt(current, factor, px, py));
     };
     element.addEventListener('wheel', onWheel, { passive: false });
     return () => element.removeEventListener('wheel', onWheel);
@@ -81,6 +85,7 @@ export function Canvas({
         startY: event.clientY,
         viewX: viewRef.current.x,
         viewY: viewRef.current.y,
+        z: viewRef.current.z,
         moved: false,
       };
       setPanning(true);
@@ -99,9 +104,16 @@ export function Canvas({
     setView({
       x: pan.viewX + event.clientX - pan.startX,
       y: pan.viewY + event.clientY - pan.startY,
-      z: viewRef.current.z,
+      z: pan.z,
     });
   }, [setView]);
+
+  const zoomBy = useCallback((factor) => {
+    const element = canvasRef.current;
+    const width = element?.clientWidth || viewport.width || 900;
+    const height = element?.clientHeight || viewport.height || 700;
+    setView((current) => zoomViewAt(current, factor, width / 2, height / 2));
+  }, [setView, viewport.width, viewport.height]);
 
   const endPan = useCallback((event) => {
     const pan = panRef.current;
@@ -196,12 +208,17 @@ export function Canvas({
               pending={pendingIds.has(node.sessionId)}
               isNew={newIds.has(node.sessionId)}
               dim={dimmed(node)}
+              zoom={view.z}
               turnToggle={showTurns && hasTurns ? {
                 collapsed: collapsedTurns.has(node.sessionId),
                 onToggle: () => onToggleSessionTurns?.(node.sessionId),
               } : null}
               onSelect={onSelect}
               onOpen={onOpen}
+              onDragStart={onDragStart}
+              onDragMove={onDragMove}
+              onDragEnd={onDragEnd}
+              onDragCancel={onDragCancel}
             />
           );
         })}
@@ -212,7 +229,7 @@ export function Canvas({
             className="dra-icon-btn"
             type="button"
             aria-label="缩小"
-            onClick={() => setView({ ...view, z: clamp(view.z / 1.15, 0.25, 2.5) })}
+            onClick={() => zoomBy(1 / 1.15)}
           >
             <MinusIcon width={14} height={14} />
           </button>
@@ -223,7 +240,7 @@ export function Canvas({
             className="dra-icon-btn"
             type="button"
             aria-label="放大"
-            onClick={() => setView({ ...view, z: clamp(view.z * 1.15, 0.25, 2.5) })}
+            onClick={() => zoomBy(1.15)}
           >
             <PlusIcon width={14} height={14} />
           </button>
@@ -231,6 +248,18 @@ export function Canvas({
         <Tip asChild label="适应画布">
           <button className="dra-icon-btn" type="button" aria-label="适应画布" onClick={onFit}>
             <FitIcon width={14} height={14} />
+          </button>
+        </Tip>
+        <Tip asChild label="重置布局">
+          <button
+            className="dra-icon-btn"
+            type="button"
+            aria-label="重置布局"
+            data-reset-layout
+            disabled={resettingLayout}
+            onClick={() => onResetLayout?.()}
+          >
+            <ResetIcon width={14} height={14} />
           </button>
         </Tip>
         <Tip asChild label="回到最近">

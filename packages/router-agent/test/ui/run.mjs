@@ -578,7 +578,7 @@ async function main() {
     })()`);
     assert.equal(clicked, true, 'Router sidebar entry not clickable');
     await waitFor(evaluate, "document.querySelectorAll('.dra-node').length >= 13", 15000);
-    await waitFor(evaluate, "document.querySelector('.dra-project')?.innerText.includes('16 会话')", 10000);
+    await waitFor(evaluate, "document.querySelector('.dra-project .dra-select-value')?.textContent === 'dsh-ra-ui-test'", 10000);
     // With a credential-free profile DSH may show its own sign-in sheet after
     // the panel paints. Close only that sheet so plugin screenshots stay clean.
     for (let attempt = 0; attempt < 4; attempt += 1) {
@@ -618,6 +618,8 @@ async function main() {
       proposal: document.querySelector('.dra-proposal[data-proposal]')?.innerText ?? '',
       project: document.querySelector('.dra-project [aria-haspopup="listbox"]')?.dataset.value,
       countText: document.querySelector('.dra-project')?.innerText ?? '',
+      projectInComposer: Boolean(document.querySelector('.dra-composer-bar .dra-project')),
+      projectInHeader: Boolean(document.querySelector('.dra-header .dra-project')),
       composer: !!document.querySelector('.dra-composer'),
       search: !!document.querySelector('.dra-search input'),
       onboarding: document.body.innerText.includes('建立会话索引'),
@@ -630,8 +632,10 @@ async function main() {
     assert.equal(summary.edges, 5, 'expected 5 parent→child edges');
     assert.equal(summary.mode, '工作区内修改', 'the composer follows the RA session, not a stale plan setting');
     assert.equal(String(summary.project).split(String.fromCharCode(92)).join('/'), PROJECT);
-    assert.ok(summary.countText.includes('16 会话'));
-    assert.ok(summary.countText.includes('13 跟踪'), 'project label reports the tracked subset');
+    assert.equal(summary.countText.trim(), 'dsh-ra-ui-test', 'the workspace trigger shows only its name');
+    assert.doesNotMatch(summary.countText, /会话|跟踪|\d/, 'workspace trigger hides session and tracking counts');
+    assert.equal(summary.projectInComposer, true, 'workspace switcher lives beside the composer');
+    assert.equal(summary.projectInHeader, false, 'the header no longer carries the workspace dropdown');
     assert.equal(summary.onboarding, false, 'onboarding overlay should be gone');
     assert.match(summary.proposal, /T2/);
     assert.match(summary.proposal, /确认发送/);
@@ -960,6 +964,8 @@ async function main() {
         width: pop.getBoundingClientRect().width,
         triggerWidth: trigger.getBoundingClientRect().width,
         inPanel: Boolean(pop.closest('.dra')),
+        opensUp: pop.style.top === 'auto' && pop.style.bottom !== '',
+        labels: options.map((option) => option.querySelector('.dra-select-option-label')?.textContent?.trim() ?? ''),
       };
     })()`);
     console.log('project menu', JSON.stringify(projectMenu));
@@ -968,6 +974,8 @@ async function main() {
     assert.equal(projectMenu.optionFont, projectMenu.triggerFont, 'project menu font must match the trigger');
     assert.ok(projectMenu.width >= projectMenu.triggerWidth, 'project menu is at least as wide as its trigger');
     assert.equal(projectMenu.inPanel, true, 'project menu stays inside the panel');
+    assert.equal(projectMenu.opensUp, true, 'the composer-anchored workspace menu opens upward');
+    assert.deepEqual(projectMenu.labels.slice().sort(), ['dsh-ra-ui-other', 'dsh-ra-ui-test'], 'workspace options show names without counts');
     const caretAfter = await evaluate(`(() => {
       const caret = document.querySelector('.dra-project .dra-caret');
       const rect = caret?.getBoundingClientRect();
@@ -1149,7 +1157,7 @@ async function main() {
     assert.equal(settingsMenu.infoTips, 2, 'display rows expose concise info tooltips');
     assert.equal(settingsMenu.layoutLabel, '纵向', 'layout option copy is compact');
     assert.equal(settingsMenu.selectWidths.length, 1);
-    assert.ok(settingsMenu.selectWidths.every((width) => width >= 180 && width <= 212), `settings dropdowns stay compact, got ${settingsMenu.selectWidths}`);
+    assert.ok(settingsMenu.selectWidths.every((width) => width >= 160 && width <= 172), `settings dropdowns are reduced to the compact column, got ${settingsMenu.selectWidths}`);
     assert.ok(settingsMenu.selectHeights.every((height) => height >= 24 && height <= 40), `settings dropdowns stay one-line tall, got ${settingsMenu.selectHeights}`);
     assert.doesNotMatch(settingsMenu.text, /只用于 Router 的对话与路由判断|用于首次建立索引和后台摘要刷新|在会话下方只读显示已完成轮次/);
     await screenshot('03-settings');
@@ -1191,7 +1199,7 @@ async function main() {
     assert.equal(settingsModels.rows, 3);
     assert.equal(settingsModels.height, settingsMenu.height, 'the dialog height stays fixed on the model group');
     assert.ok(settingsModels.selectWidths.length >= 3);
-    assert.ok(settingsModels.selectWidths.every((width) => width >= 180 && width <= 212), `model dropdowns stay compact, got ${settingsModels.selectWidths}`);
+    assert.ok(settingsModels.selectWidths.every((width) => width >= 160 && width <= 172), `model dropdowns are reduced to the compact column, got ${settingsModels.selectWidths}`);
     assert.ok(settingsModels.selectHeights.every((height) => height >= 24 && height <= 40), `model dropdowns stay one-line tall, got ${settingsModels.selectHeights}`);
     assert.equal(settingsModels.descriptions.length, 0, 'model rows use short labels only');
     assert.match(settingsModels.text, /新会话模型/);
@@ -1240,6 +1248,28 @@ async function main() {
       return {
         hasAutoAsk: !!document.querySelector('#dra-auto-ask'),
         hasTracking: !!document.querySelector('#dra-tracking-days'),
+        hasBlockDispatch: !!document.querySelector('#dra-block-dispatch-compaction'),
+        hasCompactionBlockCount: !!document.querySelector('#dra-compaction-block-count'),
+        hasCompactionBlockPercent: !!document.querySelector('#dra-compaction-block-percent'),
+        blockDispatchChecked: Boolean(document.querySelector('#dra-block-dispatch-compaction')?.checked),
+        compactionBlockCount: document.querySelector('#dra-compaction-block-count')?.value ?? '',
+        compactionBlockPercent: document.querySelector('#dra-compaction-block-percent')?.value ?? '',
+        cardRows: document.querySelector('[data-settings-card="compaction-dispatch"]')?.querySelectorAll('.dra-setting-row').length ?? 0,
+        cardContainsAll: ['dra-block-dispatch-compaction', 'dra-compaction-block-count', 'dra-compaction-block-percent'].every((id) => Boolean(document.querySelector('[data-settings-card="compaction-dispatch"] #' + id))),
+        cardBorder: document.querySelector('[data-settings-card="compaction-dispatch"]') ? getComputedStyle(document.querySelector('[data-settings-card="compaction-dispatch"]')).borderTopStyle : '',
+        cardTitle: document.querySelector('[data-settings-card="compaction-dispatch"] .dra-settings-card-title')?.textContent ?? '',
+        cardLabelledBy: document.querySelector('[data-settings-card="compaction-dispatch"]')?.getAttribute('aria-labelledby') ?? '',
+        cardHeadHeight: document.querySelector('[data-settings-card="compaction-dispatch"] .dra-settings-card-head')?.getBoundingClientRect().height ?? 0,
+        cardGap: (() => {
+          const card = document.querySelector('[data-settings-card="compaction-dispatch"]');
+          const tracking = document.querySelector('#dra-tracking-days')?.closest('.dra-setting-row');
+          return card && tracking ? card.getBoundingClientRect().top - tracking.getBoundingClientRect().bottom : 0;
+        })(),
+        cardTitleAboveRows: (() => {
+          const title = document.querySelector('[data-settings-card="compaction-dispatch"] .dra-settings-card-title');
+          const row = document.querySelector('[data-settings-card="compaction-dispatch"] .dra-setting-row');
+          return Boolean(title && row && title.getBoundingClientRect().bottom < row.getBoundingClientRect().top);
+        })(),
         hasRaModel: !!document.querySelector('#dra-ra-model'),
         height: pane?.closest('.dra-modal')?.getBoundingClientRect().height ?? 0,
         rows: pane?.querySelectorAll('.dra-setting-row').length ?? 0,
@@ -1251,15 +1281,32 @@ async function main() {
     })()`);
     assert.equal(settingsBehavior.hasAutoAsk, true, 'settings expose the auto-ask policy');
     assert.equal(settingsBehavior.hasTracking, true, 'settings expose the tracking window');
+    assert.equal(settingsBehavior.hasBlockDispatch, true, 'settings expose compaction handoff blocking');
+    assert.equal(settingsBehavior.hasCompactionBlockCount, true, 'settings expose the compaction count threshold');
+    assert.equal(settingsBehavior.hasCompactionBlockPercent, true, 'settings expose the occupancy threshold');
+    assert.equal(settingsBehavior.blockDispatchChecked, true, 'compaction handoff blocking defaults on');
+    assert.equal(settingsBehavior.compactionBlockCount, '3', 'default compaction count threshold is 3');
+    assert.equal(settingsBehavior.compactionBlockPercent, '40', 'default occupancy threshold is 40%');
+    assert.equal(settingsBehavior.cardRows, 3, 'the three compaction controls share one card');
+    assert.equal(settingsBehavior.cardContainsAll, true);
+    assert.equal(settingsBehavior.cardBorder, 'solid');
+    assert.equal(settingsBehavior.cardTitle, '会话阈值处理', 'one heading names all three threshold settings');
+    assert.equal(settingsBehavior.cardLabelledBy, 'dra-session-threshold-title', 'the grouped card is labelled by its heading');
+    assert.ok(settingsBehavior.cardHeadHeight >= 28, 'the grouped title gets its own header row');
+    assert.equal(settingsBehavior.cardTitleAboveRows, true, 'the title sits above all grouped controls');
+    assert.ok(settingsBehavior.cardGap >= 10, `the threshold card is separated from the preceding row, got ${settingsBehavior.cardGap}px`);
     assert.equal(settingsBehavior.hasRaModel, false, 'model controls belong to the model group');
-    assert.equal(settingsBehavior.rows, 2);
+    assert.equal(settingsBehavior.rows, 5);
     assert.equal(settingsBehavior.height, settingsMenu.height, 'the dialog height stays fixed on the behavior group');
     assert.equal(settingsBehavior.selectWidths.length, 2);
-    assert.ok(settingsBehavior.selectWidths.every((width) => width >= 180 && width <= 212), `behavior dropdowns stay compact, got ${settingsBehavior.selectWidths}`);
+    assert.ok(settingsBehavior.selectWidths.every((width) => width >= 160 && width <= 172), `behavior dropdowns are reduced to the compact column, got ${settingsBehavior.selectWidths}`);
     assert.equal(settingsBehavior.descriptions.length, 0);
-    assert.equal(settingsBehavior.infoTips, 2, 'behavior rows explain details through info tooltips');
+    assert.equal(settingsBehavior.infoTips, 5, 'behavior rows explain details through info tooltips');
     assert.match(settingsBehavior.text, /自动执行追问/);
     assert.match(settingsBehavior.text, /跟踪范围/);
+    assert.match(settingsBehavior.text, /不再交给该会话/);
+    assert.match(settingsBehavior.text, /压缩次数阈值/);
+    assert.match(settingsBehavior.text, /占用阈值/);
     await screenshot('03-settings-behavior');
     // Prompt group: two tabs (Router prompt / RA system prompt), each with its
     // own default, variable tags, reset button and concise explanation.
@@ -1539,7 +1586,7 @@ async function main() {
     assert.equal(settingsSessions.filter.exists, true, 'the session index has a workspace filter dropdown above the list');
     assert.equal(settingsSessions.filter.label, '工作区');
     assert.equal(settingsSessions.filter.value, '全部工作区');
-    assert.ok(settingsSessions.filter.width >= 180 && settingsSessions.filter.width <= 222, `the session filter stays compact, got ${settingsSessions.filter.width}`);
+    assert.ok(settingsSessions.filter.width >= 160 && settingsSessions.filter.width <= 172, `the session filter uses the same compact dropdown width, got ${settingsSessions.filter.width}`);
     assert.match(settingsSessions.text, /旧版：导出修复/);
     assert.match(settingsSessions.text, /旧版：CSV 转义/);
     assert.match(settingsSessions.text, /旧版：登录态过期/);
@@ -1799,7 +1846,7 @@ async function main() {
     );
     assert.doesNotMatch(
       promptDebug.systemPrompt ?? '',
-      /You are the Router Agent for one project/,
+      /你是本项目的 Router Agent/,
       'custom RA system prompt replaces the built-in default',
     );
     await sleep(3400);
@@ -2418,6 +2465,9 @@ async function main() {
       const panel = document.querySelector('.dra')?.getBoundingClientRect();
       const rect = node?.getBoundingClientRect();
       const style = node ? getComputedStyle(node) : null;
+      const anchorRect = document.querySelector('.dra-auto')?.getBoundingClientRect();
+      const arrowLeft = style ? Number.parseFloat(getComputedStyle(node, '::after').left) : NaN;
+      const scale = rect && node ? rect.width / node.offsetWidth : 1;
       return {
         text: node?.textContent ?? '',
         role: node?.getAttribute('role'),
@@ -2427,6 +2477,9 @@ async function main() {
         side: node?.dataset.side ?? '',
         inPanel: Boolean(node?.closest('.dra')),
         insideX: Boolean(panel && rect && rect.left >= panel.left - 1 && rect.right <= panel.right + 1),
+        arrowError: rect && anchorRect
+          ? Math.abs(rect.left + arrowLeft * scale - (anchorRect.left + anchorRect.width / 2))
+          : null,
       };
     })()`);
     assert.match(tip.text, /直接执行/);
@@ -2436,18 +2489,109 @@ async function main() {
     assert.equal(tip.inPanel, true, 'custom tooltip stays inside the Router panel');
     assert.equal(tip.insideX, true, 'custom tooltip clamps horizontally inside the panel');
     assert.ok(tip.side === 'top' || tip.side === 'bottom', 'tooltip declares its flipped side');
+    assert.ok(tip.arrowError !== null && tip.arrowError <= 1.5, `tooltip arrow points at its anchor (${tip.arrowError}px)`);
     await screenshot('09-auto-tooltip');
+    // Edge-aligned controls used to clamp the bubble with a fixed worst-case
+    // half-width, leaving the arrow pointing far to the left of the control.
+    for (const target of [
+      { selector: '.dra-header button[aria-label="设置"]', text: '设置' },
+      { selector: '.dra-zoom button[aria-label="回到最近"]', text: '回到最近' },
+    ]) {
+      const point = await evaluate(`(() => {
+        const element = document.querySelector(${JSON.stringify(target.selector)});
+        const rect = element?.getBoundingClientRect();
+        return rect ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : null;
+      })()`);
+      assert.ok(point, `tooltip anchor ${target.text} is visible`);
+      await browser.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y });
+      await sleep(300);
+      const geometry = await evaluate(`(() => {
+        const anchor = document.querySelector(${JSON.stringify(target.selector)});
+        const tip = document.querySelector('.dra-tip');
+        const panel = document.querySelector('.dra')?.getBoundingClientRect();
+        if (!anchor || !tip) return null;
+        const anchorRect = anchor.getBoundingClientRect();
+        const tipRect = tip.getBoundingClientRect();
+        const arrowLeft = Number.parseFloat(getComputedStyle(tip, '::after').left);
+        const scale = tipRect.width / tip.offsetWidth;
+        return {
+          text: tip.textContent.trim(),
+          arrowError: Math.abs(tipRect.left + arrowLeft * scale - (anchorRect.left + anchorRect.width / 2)),
+          centerError: Math.abs(tipRect.left + tipRect.width / 2 - (anchorRect.left + anchorRect.width / 2)),
+          tipWidth: tipRect.width,
+          insideX: Boolean(panel && tipRect.left >= panel.left + 7 && tipRect.right <= panel.right - 7),
+          arrowVar: tip.style.getPropertyValue('--dra-tip-arrow'),
+        };
+      })()`);
+      assert.ok(geometry, `tooltip for ${target.text} is rendered`);
+      assert.equal(geometry.text, target.text);
+      assert.ok(geometry.arrowVar.endsWith('px'), `arrow offset is measured in panel pixels: ${geometry.arrowVar}`);
+      assert.ok(geometry.arrowError <= 1.5, `${target.text} arrow stays on its anchor: ${geometry.arrowError}px`);
+      assert.ok(
+        geometry.centerError <= geometry.tipWidth / 2 + 2,
+        `${target.text} bubble stays beside its anchor instead of using a fixed max-width clamp: ${geometry.centerError}px`,
+      );
+      assert.equal(geometry.insideX, true, `${target.text} bubble stays inside the panel`);
+    }
     await browser.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
     await sleep(150);
     assert.equal(await evaluate("!!document.querySelector('.dra-tip')"), false, 'tooltip hides on leave');    assert.equal(await evaluate("document.querySelectorAll('.dra [title]').length"), 0, 'plugin UI uses no native title attributes');
     await evaluate(`(() => { const input=document.querySelector('.dra-auto input'); input.click(); })()`);
 
-    // Zoom controls change the world transform.
-    const beforeZoom = await evaluate("document.querySelector('.dra-world')?.style.transform ?? ''");
-    await evaluate("document.querySelector('button[aria-label=\\\"放大\\\"]')?.click()");
+    // Zoom is center-anchored and accumulates rapid clicks / wheel ticks without
+    // stale-view jumps or drifting world content.
+    const readZoom = () => evaluate(`(() => {
+      const world = document.querySelector('.dra-world');
+      const canvas = document.querySelector('.dra-canvas').getBoundingClientRect();
+      const matrix = new DOMMatrixReadOnly(getComputedStyle(world).transform);
+      return {
+        a: matrix.a,
+        e: matrix.e,
+        f: matrix.f,
+        label: document.querySelector('.dra-zoom-label')?.textContent ?? '',
+        width: canvas.width,
+        height: canvas.height,
+        left: canvas.left,
+        top: canvas.top,
+      };
+    })()`);
+    const zoomBefore = await readZoom();
+    const beforeWorldX = (zoomBefore.width / 2 - zoomBefore.e) / zoomBefore.a;
+    const beforeWorldY = (zoomBefore.height / 2 - zoomBefore.f) / zoomBefore.a;
+    await evaluate("(() => { const button = document.querySelector('button[aria-label=\\\"放大\\\"]'); button.click(); button.click(); button.click(); })()");
+    await sleep(320);
+    const zoomIn = await readZoom();
+    assert.ok(Math.abs(zoomIn.a / zoomBefore.a - 1.15 ** 3) < 1e-5, 'three rapid zoom-in clicks accumulate');
+    assert.ok(Math.abs(zoomIn.e + beforeWorldX * zoomIn.a - zoomBefore.width / 2) < 0.05, 'zoom keeps the viewport-centre world point fixed horizontally');
+    assert.ok(Math.abs(zoomIn.f + beforeWorldY * zoomIn.a - zoomBefore.height / 2) < 0.05, 'zoom keeps the viewport-centre world point fixed vertically');
+    assert.equal(zoomIn.label, `${Math.round(zoomIn.a * 100)}%`, 'zoom label stays in step with the transform');
+    await evaluate("(() => { const button = document.querySelector('button[aria-label=\\\"缩小\\\"]'); button.click(); button.click(); button.click(); })()");
+    await sleep(320);
+    const zoomBack = await readZoom();
+    assert.ok(Math.abs(zoomBack.a - zoomBefore.a) < 1e-6);
+    assert.ok(Math.abs(zoomBack.e - zoomBefore.e) < 0.05 && Math.abs(zoomBack.f - zoomBefore.f) < 0.05, 'inverse zoom buttons return to the same view');
+
+    const wheelPoint = {
+      x: Math.round(zoomBefore.left + zoomBefore.width * 0.32),
+      y: Math.round(zoomBefore.top + zoomBefore.height * 0.3),
+    };
+    const wheelLocalX = wheelPoint.x - zoomBefore.left;
+    const wheelLocalY = wheelPoint.y - zoomBefore.top;
+    const wheelWorldX = (wheelLocalX - zoomBefore.e) / zoomBefore.a;
+    const wheelWorldY = (wheelLocalY - zoomBefore.f) / zoomBefore.a;
+    for (let index = 0; index < 4; index += 1) {
+      await browser.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: wheelPoint.x, y: wheelPoint.y, deltaX: 0, deltaY: -120 });
+    }
+    await sleep(320);
+    const wheelZoom = await readZoom();
+    assert.ok(Math.abs(wheelZoom.a / zoomBefore.a - 1.1 ** 4) < 1e-4, `rapid wheel ticks accumulate smoothly: ${wheelZoom.a / zoomBefore.a}`);
+    assert.ok(Math.abs(wheelZoom.e + wheelWorldX * wheelZoom.a - wheelLocalX) < 0.75, `wheel zoom keeps the world point under the pointer fixed horizontally (${wheelZoom.e + wheelWorldX * wheelZoom.a} vs ${wheelLocalX})`);
+    assert.ok(Math.abs(wheelZoom.f + wheelWorldY * wheelZoom.a - wheelLocalY) < 0.75, `wheel zoom keeps the world point under the pointer fixed vertically (${wheelZoom.f + wheelWorldY * wheelZoom.a} vs ${wheelLocalY})`);
+    await evaluate("document.querySelector('button[aria-label=\\\"适应画布\\\"]')?.click()");
     await sleep(250);
-    const afterZoom = await evaluate("document.querySelector('.dra-world')?.style.transform ?? ''");
-    assert.notEqual(beforeZoom, afterZoom);
+    const fittedAfterWheel = await readZoom();
+    assert.ok(fittedAfterWheel.a >= 0.25 && fittedAfterWheel.a <= 1.4, 'fit returns the zoom to a usable range');
+    assert.equal(fittedAfterWheel.label, `${Math.round(fittedAfterWheel.a * 100)}%`, 'fit updates the zoom label');
 
     // First edit is user-confirmed: reset to the pre-confirmation state, assert
     // the explanation card, then start the real Host queue.
@@ -2499,6 +2643,265 @@ async function main() {
     assert.ok(narrowDetail, 'narrow detail should open');
     assert.ok(narrowDetail.left >= 0 && narrowDetail.right <= narrowDetail.viewport, 'narrow detail must stay inside the viewport');
     await screenshot('11-narrow');
+
+    // Session cards can be freely dragged in world space at any zoom. The drop
+    // position is persisted in the project's .dsh_RA sidecar, not just in DOM.
+    await waitFor(evaluate, "![...document.querySelectorAll('.dra-modal')].some((modal) => modal.textContent.includes('正在建立索引'))", 20000);
+    await browser.send('Emulation.clearDeviceMetricsOverride');
+    await sleep(700);
+    await evaluate("document.querySelector('.dra-detail button[aria-label=\\\"关闭详情\\\"]')?.click()");
+    await sleep(200);
+    const beforeDrag = await fetchJson(`${server.base}/api/router/state?project=${encodeURIComponent(PROJECT)}`, server.cookie);
+    const connectedIds = new Set(beforeDrag.tree.edges.flatMap((edge) => [edge.from, edge.to]));
+    const dragCandidates = await evaluate(`(() => {
+      const canvas = document.querySelector('.dra-canvas')?.getBoundingClientRect();
+      const composer = document.querySelector('.dra-composer-wrap')?.getBoundingClientRect();
+      if (!canvas) return [];
+      const found = [];
+      for (const node of document.querySelectorAll('.dra-node')) {
+        const rect = node.getBoundingClientRect();
+        const x = rect.left + rect.width / 2;
+        const y = rect.top + rect.height * 0.72;
+        if (rect.width < 40 || rect.height < 30) continue;
+        if (x < canvas.left + 5 || x > canvas.right - 5 || y < canvas.top + 5 || y > canvas.bottom - 5) continue;
+        if (composer && y > composer.top - 12) continue;
+        const hit = document.elementFromPoint(x, y);
+        if (!hit || hit.closest('.dra-node') !== node || hit.closest('button')) continue;
+        found.push({
+          sessionId: node.dataset.sessionId,
+          x,
+          y,
+          scale: rect.width / node.offsetWidth,
+          beforeLeft: parseFloat(node.style.left),
+          beforeTop: parseFloat(node.style.top),
+        });
+      }
+      return found;
+    })()`);
+    const dragNode = dragCandidates.find((item) => connectedIds.has(item.sessionId)) ?? dragCandidates[0];
+    assert.ok(dragNode, 'a visible Session card is available for dragging');
+    const beforePaths = await evaluate("[...document.querySelectorAll('.dra-edge')].map((edge) => edge.getAttribute('d'))");
+    const dragDx = 108;
+    const dragDy = 66;
+    await browser.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: dragNode.x, y: dragNode.y, button: 'left', buttons: 1, clickCount: 1 });
+    for (let step = 1; step <= 6; step += 1) {
+      await browser.send('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        x: dragNode.x + (dragDx * step) / 6,
+        y: dragNode.y + (dragDy * step) / 6,
+        button: 'left',
+        buttons: 1,
+      });
+      await sleep(25);
+    }
+    await browser.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: dragNode.x + dragDx, y: dragNode.y + dragDy, button: 'left', buttons: 0, clickCount: 1 });
+    const expectedX = Math.round(dragNode.beforeLeft + dragDx / dragNode.scale);
+    const expectedY = Math.round(dragNode.beforeTop + dragDy / dragNode.scale);
+    let savedPosition = null;
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      await sleep(150);
+      const state = await fetchJson(`${server.base}/api/router/state?project=${encodeURIComponent(PROJECT)}`, server.cookie);
+      savedPosition = state.positions?.[dragNode.sessionId] ?? null;
+      if (savedPosition) break;
+    }
+    assert.ok(savedPosition, 'drag end saves the Session position through the Host API');
+    assert.ok(Math.abs(savedPosition.x - expectedX) <= 1, `dragged x ${savedPosition.x} follows pointer delta ${expectedX}`);
+    assert.ok(Math.abs(savedPosition.y - expectedY) <= 1, `dragged y ${savedPosition.y} follows pointer delta ${expectedY}`);
+    await waitFor(evaluate, `Math.abs(parseFloat(document.querySelector('.dra-node[data-session-id="${dragNode.sessionId}"]').style.left) - ${savedPosition.x}) < 0.01`, 4000);
+    const dragResult = await evaluate(`(() => {
+      const node = document.querySelector('.dra-node[data-session-id="${dragNode.sessionId}"]');
+      return {
+        left: parseFloat(node.style.left),
+        top: parseFloat(node.style.top),
+        dragging: node.dataset.dragging,
+        selected: document.querySelectorAll('.dra-node[data-selected="true"]').length,
+        detail: !!document.querySelector('.dra-detail'),
+      };
+    })()`);
+    assert.equal(dragResult.left, savedPosition.x);
+    assert.equal(dragResult.top, savedPosition.y);
+    assert.equal(dragResult.dragging, 'false');
+    assert.equal(dragResult.selected, 0, 'finishing a drag does not click-select the card');
+    assert.equal(dragResult.detail, false);
+    const afterPaths = await evaluate("[...document.querySelectorAll('.dra-edge')].map((edge) => edge.getAttribute('d'))");
+    if (connectedIds.has(dragNode.sessionId)) {
+      assert.notDeepEqual(afterPaths, beforePaths, 'edges re-anchor to the moved Session card');
+    }
+    const onDisk = JSON.parse(await readFile(join(PROJECT, '.dsh_RA', 'state.json'), 'utf8'));
+    assert.deepEqual(onDisk.positions[dragNode.sessionId], savedPosition, 'the position is stored in the project .dsh_RA sidecar');
+    await sleep(2500);
+    assert.deepEqual(
+      (await fetchJson(`${server.base}/api/router/state?project=${encodeURIComponent(PROJECT)}`, server.cookie)).positions[dragNode.sessionId],
+      savedPosition,
+      'later polls keep the manual position instead of snapping back to auto layout',
+    );
+
+    // A blocked handoff keeps the indexed card (and its manual position) but
+    // switches it to a dashed border; selecting it closes the manual route
+    // action while fork/new stay available. Seed the durable sidecar flag and
+    // let the real Host poll pick it up, just as a compaction trigger would.
+    const sidecarPath = join(PROJECT, '.dsh_RA', 'state.json');
+    const sidecar = JSON.parse(await readFile(sidecarPath, 'utf8'));
+    sidecar.dispatchBlocked = {
+      ...(sidecar.dispatchBlocked ?? {}),
+      [dragNode.sessionId]: {
+        at: new Date().toISOString(),
+        reason: 'compaction',
+        compactions: 3,
+        percent: 45,
+      },
+    };
+    await writeFile(sidecarPath, `${JSON.stringify(sidecar, null, 2)}\n`, 'utf8');
+    await waitFor(evaluate, `document.querySelector('.dra-node[data-session-id="${dragNode.sessionId}"]')?.dataset.blocked === 'true'`, 10000);
+    const blockedCard = await evaluate(`(() => {
+      const node = document.querySelector('.dra-node[data-session-id="${dragNode.sessionId}"]');
+      const style = getComputedStyle(node);
+      const result = {
+        borderStyle: style.borderTopStyle,
+        borderWidth: style.borderTopWidth,
+        left: parseFloat(node.style.left),
+        top: parseFloat(node.style.top),
+        aria: node.getAttribute('aria-label') ?? '',
+        count: document.querySelectorAll('.dra-node').length,
+      };
+      node.click();
+      return result;
+    })()`);
+    assert.equal(blockedCard.borderStyle, 'dashed', 'blocked Session cards use a dashed border');
+    assert.equal(blockedCard.borderWidth, '1px');
+    assert.equal(blockedCard.left, savedPosition.x, 'blocking does not reset the manual position');
+    assert.equal(blockedCard.top, savedPosition.y);
+    assert.match(blockedCard.aria, /不再交给该会话/);
+    assert.equal(blockedCard.count, 13, 'the blocked Session stays on the canvas');
+    await waitFor(evaluate, "!!document.querySelector('.dra-detail [data-dispatch-blocked]')", 4000);
+    await sleep(220);
+    const blockedDetail = await evaluate(`(() => ({
+      badge: document.querySelector('.dra-detail [data-dispatch-blocked]')?.textContent?.trim() ?? '',
+      actions: [...document.querySelectorAll('.dra-seg-btn')].map((button) => ({
+        text: button.textContent.trim(),
+        disabled: button.disabled,
+        active: button.dataset.active,
+      })),
+    }))()`);
+    assert.equal(blockedDetail.badge, '不再交给该会话');
+    assert.equal(blockedDetail.actions.find((item) => item.text === '指定')?.disabled, true);
+    assert.notEqual(blockedDetail.actions.find((item) => item.active === 'true')?.text, '指定');
+    assert.equal(blockedDetail.actions.find((item) => item.text === '新会话')?.disabled, false);
+
+    // The reset control belongs to the canvas zoom toolbar. It clears the
+    // project's manual positions, reflows every Session into auto layout and
+    // frames that layout, without changing the blocked-handoff state.
+    assert.equal(
+      await evaluate("Boolean(document.querySelector('.dra-zoom [data-reset-layout]'))"),
+      true,
+      'reset layout lives in the canvas controls',
+    );
+    assert.equal(await evaluate("document.querySelector('[data-reset-layout]')?.getAttribute('aria-label')"), '重置布局');
+    await evaluate("document.querySelector('[data-reset-layout]')?.click()");
+    await waitFor(
+      evaluate,
+      `Math.abs(parseFloat(document.querySelector('.dra-node[data-session-id="${dragNode.sessionId}"]')?.style.left ?? 'NaN') - ${dragNode.beforeLeft}) < 1`,
+      8000,
+    );
+    const afterReset = await fetchJson(`${server.base}/api/router/state?project=${encodeURIComponent(PROJECT)}`, server.cookie);
+    assert.deepEqual(afterReset.positions, {}, 'reset clears every manual Session position');
+    assert.deepEqual(
+      JSON.parse(await readFile(sidecarPath, 'utf8')).positions,
+      {},
+      'reset also clears positions in the project sidecar',
+    );
+    const resetNode = await evaluate(`(() => {
+      const node = document.querySelector('.dra-node[data-session-id="${dragNode.sessionId}"]');
+      return {
+        left: parseFloat(node.style.left),
+        top: parseFloat(node.style.top),
+        border: getComputedStyle(node).borderTopStyle,
+        disabled: document.querySelector('[data-reset-layout]')?.disabled,
+      };
+    })()`);
+    assert.ok(Math.abs(resetNode.left - dragNode.beforeLeft) < 1 && Math.abs(resetNode.top - dragNode.beforeTop) < 1, 'the reset card returns to its auto-layout slot');
+    assert.equal(resetNode.border, 'dashed', 'resetting positions leaves handoff blocking untouched');
+    assert.equal(resetNode.disabled, false);
+
+    // With turn display on, dragging a Session carries its whole turn chain by
+    // the same world offset (the chain is not left behind on the reset grid).
+    await evaluate("document.querySelector('.dra-detail button[aria-label=\\\"关闭详情\\\"]')?.click()");
+    const shownTurns = await postJson(`${server.base}/api/router/api`, server.cookie, {
+      op: 'settings',
+      project: PROJECT,
+      settings: { showTurns: true },
+    });
+    assert.equal(shownTurns.settings?.showTurns, true);
+    await waitFor(evaluate, "document.querySelectorAll('.dra-turn').length > 0", 10000);
+    await sleep(700);
+    const groupCandidates = await evaluate(`(() => {
+      const canvas = document.querySelector('.dra-canvas')?.getBoundingClientRect();
+      const composer = document.querySelector('.dra-composer-wrap')?.getBoundingClientRect();
+      if (!canvas) return [];
+      const found = [];
+      for (const node of document.querySelectorAll('.dra-node')) {
+        const turns = [...document.querySelectorAll('.dra-turn')].filter((turn) => turn.dataset.sessionId === node.dataset.sessionId);
+        if (turns.length === 0) continue;
+        const rect = node.getBoundingClientRect();
+        const x = rect.left + rect.width / 2;
+        const y = rect.top + rect.height * 0.72;
+        if (x < canvas.left + 5 || x > canvas.right - 5 || y < canvas.top + 5 || y > canvas.bottom - 5) continue;
+        if (composer && y > composer.top - 12) continue;
+        const hit = document.elementFromPoint(x, y);
+        if (!hit || hit.closest('.dra-node') !== node || hit.closest('button')) continue;
+        found.push({
+          sessionId: node.dataset.sessionId,
+          x,
+          y,
+          scale: rect.width / node.offsetWidth,
+          left: parseFloat(node.style.left),
+          top: parseFloat(node.style.top),
+          turns: turns.map((turn) => ({
+            id: turn.dataset.turnId,
+            left: parseFloat(turn.style.left),
+            top: parseFloat(turn.style.top),
+          })),
+        });
+      }
+      return found.sort((left, right) => right.turns.length - left.turns.length);
+    })()`);
+    const groupNode = groupCandidates[0];
+    assert.ok(groupNode, 'a visible Session with turn nodes is available in timeline mode');
+    const groupDx = 84;
+    const groupDy = 42;
+    await browser.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: groupNode.x, y: groupNode.y, button: 'left', buttons: 1, clickCount: 1 });
+    for (let step = 1; step <= 5; step += 1) {
+      await browser.send('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        x: groupNode.x + (groupDx * step) / 5,
+        y: groupNode.y + (groupDy * step) / 5,
+        button: 'left',
+        buttons: 1,
+      });
+      await sleep(25);
+    }
+    await browser.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: groupNode.x + groupDx, y: groupNode.y + groupDy, button: 'left', buttons: 0, clickCount: 1 });
+    let groupSaved = null;
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      await sleep(150);
+      const state = await fetchJson(`${server.base}/api/router/state?project=${encodeURIComponent(PROJECT)}`, server.cookie);
+      groupSaved = state.positions?.[groupNode.sessionId] ?? null;
+      if (groupSaved) break;
+    }
+    assert.ok(groupSaved, 'dragging a timeline Session persists its offset');
+    const worldDx = groupSaved.x - groupNode.left;
+    const worldDy = groupSaved.y - groupNode.top;
+    await waitFor(evaluate, `Math.abs(parseFloat(document.querySelector('.dra-node[data-session-id="${groupNode.sessionId}"]').style.left) - ${groupSaved.x}) < 0.01`, 4000);
+    const carriedTurns = await evaluate(`(() => [...document.querySelectorAll('.dra-turn')]
+      .filter((turn) => turn.dataset.sessionId === ${JSON.stringify(groupNode.sessionId)})
+      .map((turn) => ({ id: turn.dataset.turnId, left: parseFloat(turn.style.left), top: parseFloat(turn.style.top) })))()`);
+    assert.equal(carriedTurns.length, groupNode.turns.length, 'every turn node of the dragged Session remains visible');
+    for (const before of groupNode.turns) {
+      const after = carriedTurns.find((turn) => turn.id === before.id);
+      assert.ok(after, `turn ${before.id} survived the drag`);
+      assert.ok(Math.abs(after.left - (before.left + worldDx)) < 0.01, `turn ${before.id} follows the Session horizontally`);
+      assert.ok(Math.abs(after.top - (before.top + worldDy)) < 0.01, `turn ${before.id} follows the Session vertically`);
+    }
 
     assert.deepEqual(errors, [], `console errors: ${JSON.stringify(errors)}`);
     console.log('UI acceptance passed');

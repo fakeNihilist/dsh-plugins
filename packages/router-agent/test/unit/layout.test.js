@@ -11,6 +11,7 @@ import {
   TURN_GAP_Y,
   TURN_H,
   TURN_W,
+  zoomViewAt,
 } from '../../src/client/layout.js';
 
 const rows = [
@@ -216,6 +217,50 @@ test('vertical timeline orders lanes by activity, chains turns downward and bott
   assert.ok(layout.height > maxBottom, 'layout reserves room for the bottom gutter');
 });
 
+test('timeline fork edges attach to the matching boundary turn and fall back to the Session when turns collapse', () => {
+  const rows = turnRows.map((row) => (
+    row.sessionId === 'a1' ? { ...row, forkTurn: 2, forkAtSeq: 20 } : row
+  ));
+  const vertical = buildLayout(rows, 'vertical', { showTurns: true });
+  const turn = vertical.nodes.find((node) => node.id === 'turn:a:2');
+  const child = vertical.nodes.find((node) => node.id === 'a1');
+  const edge = vertical.edges.find((item) => item.to === 'a1' && item.kind === 'session');
+  assert.ok(edge);
+  assert.equal(edge.from, 'turn:a:2', 'the fork leaves the corresponding boundary turn, not only the parent card');
+  assert.equal(edge.kind, 'session');
+  assert.equal(edge.forkFromTurn, true);
+  assert.equal(vertical.edges.some((item) => item.from === 'a' && item.to === 'a1'), false);
+  const path = edgePath(edge, 'vertical');
+  assert.equal(path.includes(' C '), false);
+  assert.equal(path.includes(' Q '), true);
+  const numbers = path.match(/-?\d+(?:\.\d+)?/g).map(Number);
+  assert.equal(numbers[0], turn.x + TURN_W, 'vertical turn forks leave from the turn side');
+  assert.equal(numbers[1], turn.y + TURN_H / 2);
+  const maxBottom = Math.max(...vertical.nodes.filter((node) => node.kind === 'session').map((node) => node.y + NODE_H));
+  assert.ok(Math.max(...numbers) > maxBottom, 'the route drops through the clear gutter below the frontier');
+  assert.equal(numbers.at(-1), child.y + NODE_H, 'the child edge enters from below like other routed forks');
+
+  const collapsed = buildLayout(rows, 'vertical', { showTurns: true, collapsedTurns: ['a'] });
+  const fallback = collapsed.edges.find((item) => item.to === 'a1' && item.kind === 'session');
+  assert.equal(fallback.from, 'a', 'when the boundary turn is hidden the edge falls back to the parent Session');
+  assert.equal(fallback.forkFromTurn, undefined);
+
+  const horizontal = buildLayout(rows, 'horizontal', { showTurns: true });
+  const hTurn = horizontal.nodes.find((node) => node.id === 'turn:a:2');
+  const hChild = horizontal.nodes.find((node) => node.id === 'a1');
+  const hEdge = horizontal.edges.find((item) => item.to === 'a1' && item.kind === 'session');
+  assert.equal(hEdge.from, 'turn:a:2');
+  assert.equal(hEdge.forkFromTurn, true);
+  const hPath = edgePath(hEdge, 'horizontal');
+  const hNumbers = hPath.match(/-?\d+(?:\.\d+)?/g).map(Number);
+  assert.equal(hNumbers[0], hTurn.x + TURN_W / 2);
+  assert.equal(hNumbers[1], hTurn.y + TURN_H, 'a lower-row child routes out through the turn bottom');
+  assert.equal(hNumbers.at(-1), hChild.y + NODE_H / 2, 'the child edge enters on its right side');
+  assert.ok(hNumbers.includes(hChild.x + NODE_W), 'the route uses the outer right gutter');
+  const hCollapsed = buildLayout(rows, 'horizontal', { showTurns: true, collapsedTurns: ['a'] });
+  assert.equal(hCollapsed.edges.find((item) => item.to === 'a1' && item.kind === 'session').from, 'a');
+});
+
 test('horizontal timeline orders rows by activity, chains turns rightward and right-aligns every newest node', () => {
   const layout = buildLayout(turnRows, 'horizontal', { showTurns: true });
   assert.deepEqual(layout.lanes, ['a', 'b', 'a1'], 'older rows sit above newer rows');
@@ -338,4 +383,137 @@ test('timeline fit keeps the newest lane readable when the composer stack leaves
   const layout = buildLayout(rows, 'horizontal', { showTurns: true });
   const fitted = fitSelection(layout, { width: 1100, height: 520 }, 'horizontal', { bottomReserve: 250 });
   assert.ok(fitted.z > 0.9, `newest lanes stay readable instead of shrinking every row (${fitted.z})`);
+});
+
+test('manual Session positions override automatic layout and re-anchor tree edges', () => {
+  const auto = buildLayout(rows, 'vertical');
+  const positions = { b: { x: -180, y: 640 }, ghost: { x: 10, y: 20 } };
+  const moved = buildLayout(rows, 'vertical', { positions });
+  const movedB = moved.nodes.find((node) => node.id === 'b');
+  assert.equal(movedB.x, -180);
+  assert.equal(movedB.y, 640);
+  assert.equal(movedB.manual, true);
+  const autoA = auto.nodes.find((node) => node.id === 'a');
+  const movedA = moved.nodes.find((node) => node.id === 'a');
+  assert.deepEqual({ x: movedA.x, y: movedA.y }, { x: autoA.x, y: autoA.y }, 'other cards stay auto-laid out');
+  assert.equal(moved.nodes.some((node) => node.id === 'ghost'), false, 'stale ids are ignored');
+
+  const edge = moved.edges.find((item) => item.from === 'b' && item.to === 'b1');
+  assert.equal(edge.fromPos.x, -180);
+  assert.equal(edge.fromPos.y, 640);
+  const path = edgePath(edge, 'vertical');
+  assert.ok(path.startsWith(`M ${-180 + NODE_W / 2} ${640 + NODE_H} `), 'the curve follows the dropped card');
+  assert.ok(moved.height >= 640 + NODE_H, 'world bounds grow to include freely placed cards');
+  const horizontal = buildLayout(rows, 'horizontal', { positions });
+  assert.equal(horizontal.nodes.find((node) => node.id === 'b').x, -180);
+  assert.equal(horizontal.nodes.find((node) => node.id === 'b').y, 640);
+});
+
+test('manual positions in timeline mode move each Session together with its turn chain', () => {
+  const forkedRows = turnRows.map((row) =>
+    row.sessionId === 'a1' ? { ...row, forkTurn: 3, forkAtSeq: 30 } : row,
+  );
+  const auto = buildLayout(forkedRows, 'vertical', { showTurns: true });
+  const parentTurn = auto.nodes.find((node) => node.kind === 'turn' && node.id === 'turn:a:3');
+  assert.ok(parentTurn);
+  const beforeFork = auto.edges.find((edge) => edge.from === parentTurn.id && edge.to === 'a1');
+  assert.ok(beforeFork?.path, 'timeline fork routes normally carry a baked orthogonal path');
+  const placed = { x: 820, y: 940 };
+  const moved = buildLayout(forkedRows, 'vertical', { showTurns: true, positions: { a1: placed } });
+  const child = moved.nodes.find((node) => node.id === 'a1');
+  assert.equal(child.x, placed.x);
+  assert.equal(child.y, placed.y);
+  assert.equal(child.manual, true);
+
+  const autoChild = auto.nodes.find((node) => node.id === 'a1');
+  const deltaX = placed.x - autoChild.x;
+  const deltaY = placed.y - autoChild.y;
+  const autoTurns = turnsOf(auto, 'a1');
+  const movedTurns = turnsOf(moved, 'a1');
+  assert.deepEqual(
+    movedTurns.map(({ x, y }) => ({ x, y })),
+    autoTurns.map(({ x, y }) => ({ x: x + deltaX, y: y + deltaY })),
+    'the Session turn chain travels with the dragged card by the same offset',
+  );
+
+  const fork = moved.edges.find((edge) => edge.to === 'a1' && edge.routed);
+  assert.equal(fork.path, undefined, 'moving the child drops the stale baked route');
+  assert.equal(fork.toPos.x, placed.x);
+  assert.equal(fork.toPos.y, placed.y);
+  const forkPath = edgePath(fork, 'vertical');
+  const numbers = forkPath.match(/-?\d+(?:\.\d+)?/g).map(Number);
+  assert.equal(numbers.at(-2), placed.x + NODE_W / 2);
+  assert.equal(numbers.at(-1), placed.y + NODE_H);
+
+  const tail = moved.edges.find((edge) => edge.kind === 'turn' && edge.to === 'a1');
+  const tailPath = edgePath(tail, 'vertical');
+  const tailNumbers = tailPath.match(/-?\d+(?:\.\d+)?/g).map(Number);
+  const lastTurn = movedTurns.at(-1);
+  assert.equal(tailNumbers[1], lastTurn.y + TURN_H);
+  assert.equal(tailNumbers[2], placed.x + NODE_W / 2);
+  assert.equal(tailNumbers[3], placed.y);
+
+  // Dragging a parent also carries all of its turns; a fork edge anchored to
+  // one of those moved turns drops its stale baked gutter route.
+  const parentPlacement = { x: 110, y: 40 };
+  const movedParent = buildLayout(forkedRows, 'vertical', {
+    showTurns: true,
+    positions: { a: parentPlacement },
+  });
+  const autoParent = auto.nodes.find((node) => node.id === 'a');
+  const parentDx = parentPlacement.x - autoParent.x;
+  const parentDy = parentPlacement.y - autoParent.y;
+  assert.deepEqual(
+    turnsOf(movedParent, 'a').map(({ x, y }) => ({ x, y })),
+    turnsOf(auto, 'a').map(({ x, y }) => ({ x: x + parentDx, y: y + parentDy })),
+    'all turns of the dragged parent shift together',
+  );
+  assert.deepEqual(
+    turnsOf(movedParent, 'a1').map(({ x, y }) => ({ x, y })),
+    turnsOf(auto, 'a1').map(({ x, y }) => ({ x, y })),
+    'another Session keeps its own turn positions',
+  );
+  const movedFork = movedParent.edges.find((edge) => edge.kind === 'session' && edge.routed);
+  assert.equal(movedFork.path, undefined, 'a moved fork anchor invalidates the baked route');
+  assert.equal(movedFork.fromPos.x, parentTurn.x + parentDx);
+  assert.equal(movedFork.fromPos.y, parentTurn.y + parentDy);
+  const reforked = edgePath(movedFork, 'vertical');
+  assert.ok(
+    reforked.startsWith(`M ${parentTurn.x + parentDx + TURN_W / 2} ${parentTurn.y + parentDy + TURN_H} C`),
+    'the fork curve starts at the shifted turn anchor',
+  );
+});
+
+test('zoomViewAt keeps the anchor fixed, steps monotonically and respects limits', () => {
+  const view = { x: 140, y: -60, z: 0.8 };
+  const pointer = { x: 420, y: 260 };
+  const worldBefore = {
+    x: (pointer.x - view.x) / view.z,
+    y: (pointer.y - view.y) / view.z,
+  };
+  const zoomedIn = zoomViewAt(view, 1.15, pointer.x, pointer.y);
+  assert.ok(Math.abs(zoomedIn.z - 0.92) < 1e-9);
+  assert.ok(Math.abs((pointer.x - zoomedIn.x) / zoomedIn.z - worldBefore.x) < 1e-9);
+  assert.ok(Math.abs((pointer.y - zoomedIn.y) / zoomedIn.z - worldBefore.y) < 1e-9);
+  const zoomedOut = zoomViewAt(zoomedIn, 1 / 1.15, pointer.x, pointer.y);
+  assert.ok(Math.abs(zoomedOut.z - view.z) < 1e-9);
+  assert.ok(Math.abs(zoomedOut.x - view.x) < 1e-9);
+  assert.ok(Math.abs(zoomedOut.y - view.y) < 1e-9);
+  assert.equal(zoomViewAt(view, 1, 100, 100), view, 'a no-op zoom keeps the same view object');
+
+  let upper = view;
+  let previous = upper.z;
+  for (let index = 0; index < 40; index += 1) {
+    upper = zoomViewAt(upper, 1.15, pointer.x, pointer.y);
+    assert.ok(upper.z >= previous, 'zooming in never decreases the scale');
+    assert.ok(upper.z <= 2.5);
+    previous = upper.z;
+  }
+  assert.equal(upper.z, 2.5);
+  assert.equal(zoomViewAt(upper, 1.15, 0, 0), upper, 'the upper limit is stable');
+
+  let lower = view;
+  for (let index = 0; index < 40; index += 1) lower = zoomViewAt(lower, 0.9, 100, 80);
+  assert.equal(lower.z, 0.25);
+  assert.equal(zoomViewAt(lower, 0.9, 0, 0), lower, 'the lower limit is stable');
 });
