@@ -31,9 +31,9 @@ test('bundle manifest exports runtime, client, locales, and icon with display me
     './locale/*.json': './locale/*.json',
   });
   assert.equal(pkg.icon, './icon.svg');
-  assert.match(pkg.description, /顶部右侧/u);
-  assert.match(pkg.description, /会话面板下方/u);
-  assert.match(pkg.description, /分批\/一批/u);
+  assert.match(pkg.description, /会话面板内/u);
+  assert.match(pkg.description, /提交与上传/u);
+  assert.match(pkg.description, /分批提交/u);
   assert.match(pkg.description, /不写入会话记录/u);
 
   for (const required of ['index.js', 'lib/host.js', 'lib/git.js', 'lib/prompt.js', 'lib/errors.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'locale/zh.json', 'locale/en.json', 'README.md', 'LICENSE']) {
@@ -57,17 +57,15 @@ test('patch inserts one git-actions row whose package name matches the manifest'
 test('locales provide localized title and description without a detail image', async () => {
   const zh = await readJson('locale/zh.json');
   const en = await readJson('locale/en.json');
-  assert.equal(zh.meta.title, 'Git 提交与上传面板');
-  assert.match(zh.meta.description, /顶部右侧/u);
-  assert.match(zh.meta.description, /会话面板下方/u);
-  assert.match(zh.meta.description, /提交\/上传、分批\/一批、中文\/英文/u);
+  assert.equal(zh.meta.title, 'Git 提交与上传');
+  assert.match(zh.meta.description, /会话面板内/u);
+  assert.match(zh.meta.description, /提交或上传当前分支/u);
   assert.match(zh.meta.description, /不写入会话记录/u);
-  assert.match(zh.meta.description, /不强制/u);
-  assert.equal(en.meta.title, 'Git commit & upload panel');
-  assert.match(en.meta.description, /top right/u);
-  assert.match(en.meta.description, /independent floating panel below the Session panel/u);
-  assert.match(en.meta.description, /Commit\/Upload, Batch\/Single, Chinese\/English/u);
-  assert.match(en.meta.description, /never writes to the session log/u);
+  assert.match(zh.meta.description, /不强制推送/u);
+  assert.equal(en.meta.title, 'Git commit & upload');
+  assert.match(en.meta.description, /inside the Session panel/u);
+  assert.match(en.meta.description, /upload the current branch/u);
+  assert.match(en.meta.description, /without writing to the session log/u);
   assert.match(en.meta.description, /never force-pushes/u);
   assert.equal('detail' in zh.meta, false);
   assert.equal('detail' in en.meta, false);

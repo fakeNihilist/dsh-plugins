@@ -1,12 +1,13 @@
 /**
  * Browser half of the Git panel plugin.
  *
- * A single header utility at the top right opens/ closes an independent
- * floating panel below DSH's Session panel. The panel offers three parameters
- * (commit/upload, batch/single, Chinese/English), shows branch and upstream
- * information, loading states, editable commit messages, and the resulting
- * commits/upload information. Generation uses the clicking Session's current
- * model through the Host and never appends Session events.
+ * A custom section inside DSH's own Session panel. The first row has three
+ * equal-width icon groups for commit/upload, batch/single, and Chinese/English.
+ * The second row pairs the branch strip (name and changed count only) with the
+ * primary action at equal widths while idle. Preview and result actions are
+ * icon buttons with accessible names and tooltips. Generation uses the
+ * clicking Session's current model through the Host and never appends Session
+ * events.
  */
 
 window.__ModuleLoader__.load({
@@ -37,10 +38,8 @@ window.__ModuleLoader__.load({
     //#region dictionaries
 
     const zh = {
-      entryOpen: "打开 Git 提交与上传面板",
-      entryClose: "关闭 Git 提交与上传面板",
       panelTitle: "Git 提交与上传",
-      closePanel: "关闭面板",
+      sectionTitle: "提交与上传",
       paramsLabel: "提交参数",
       modeLabel: "操作",
       groupingLabel: "方式",
@@ -51,33 +50,22 @@ window.__ModuleLoader__.load({
       groupingSingle: "一批",
       languageZh: "中文",
       languageEn: "英文",
-      actionCommit: "生成提交文案",
-      actionUploadDirty: "生成提交并上传",
-      actionUploadClean: "上传当前分支",
-      idleHintCommit: "先生成可编辑的提交文案，确认后才会提交到本地。",
-      idleHintUploadDirty: "先生成提交文案，确认后逐批提交并上传当前分支。",
-      idleHintCleanUpload: "当前没有待提交的更改，将直接上传当前分支。",
-      idleHintBatch: "分批会按文件或模块拆成多次提交，每批一条提交信息。",
-      idleHintNoSession: "使用当前会话模型生成，过程不会写入会话记录。",
+      actionCommit: "提交",
+      actionUploadDirty: "提交并上传",
+      actionUploadClean: "上传",
       statusLoading: "正在读取分支信息…",
       statusRetry: "重试",
-      statusFiles: "{count} 个文件改动",
-      statusUpstream: "上游 {upstream}",
-      statusNoUpstream: "未设置上游",
+      statusFiles: "{count} 个改动",
       statusDetached: "分离 HEAD",
-      statusNoCommitYet: "尚无提交",
-      statusAhead: "领先 {count} 个提交",
-      statusSynced: "已同步",
       generatingTitleCommit: "正在生成提交文案…",
       generatingTitleBatch: "正在规划分批提交…",
-      generatingHint: "使用当前会话模型分析改动，不会写入会话记录。",
       regeneratingTitle: "正在重新生成提交信息…",
       executingCommitTitle: "正在提交本地更改…",
       executingBatchTitle: "正在逐批提交，共 {count} 批…",
       executingContinueTitle: "已提交 {done} / {total} 批，继续处理…",
       executingUploadTitle: "正在提交并上传当前分支…",
       uploadingBranchTitle: "正在上传当前分支…",
-      planNoChangesInfo: "当前没有待提交的更改；确认后将直接上传当前分支。",
+      planNoChangesInfo: "无待提交更改；确认后上传当前分支。",
       batchTitle: "第 {index} 批",
       singleTitle: "提交文案",
       fileCount: "共 {count} 个文件",
@@ -87,12 +75,11 @@ window.__ModuleLoader__.load({
       regenerateButton: "重新生成",
       regenerateTitle: "重新生成提交文案",
       regenerateConfirmTitle: "再次点击将覆盖手动修改的文案",
-      regenerateConfirmNotice: "再次点击「重新生成」将覆盖你的修改。",
+      regenerateConfirmNotice: "再次点击将覆盖你的修改。",
       regeneratePartialTitle: "已有批次提交，不能重新生成剩余方案",
       cancelButton: "取消",
       confirmButton: "确认",
       committedSoFarTitle: "已提交 {count} 个提交",
-      committedSoFarHint: "已提交的批次会保留；可修改剩余文案后重试确认。",
       batchCommitError: "第 {batch} 批提交失败：{message}",
       resultCommittedTitle: "已完成本地提交",
       resultUploadedTitle: "提交并上传完成",
@@ -100,12 +87,12 @@ window.__ModuleLoader__.load({
       resultUploadFailedTitle: "提交完成，上传失败",
       resultUploadOnlyFailedTitle: "上传失败",
       resultUploadOnlyTitle: "上传完成",
-      resultOnlyCommittedLocal: "共 {count} 个提交只保存在本地，尚未上传。",
-      resultOnlyUploadedNew: "已将分支 {branch} 上传至 {remote}，上游设为 {upstream}。",
+      resultOnlyCommittedLocal: "共 {count} 个提交仅在本地，尚未上传。",
+      resultOnlyUploadedNew: "已上传分支 {branch} 至 {remote}，上游 {upstream}。",
       resultOnlyUploadedExisting: "已上传至 {upstream}。",
-      resultUpToDate: "远程分支 {upstream} 已是最新，没有需要上传的提交。",
-      pushRetryHint: "本地提交已完成；点击「完成」后可重新选择上传重试。",
-      pushOnlyRetryHint: "点击「完成」后可重新选择上传重试。",
+      resultUpToDate: "远程 {upstream} 已是最新。",
+      pushRetryHint: "本地提交已完成；关闭后重试上传。",
+      pushOnlyRetryHint: "可重试上传。",
       resultFiles: "{count} 个文件",
       doneButton: "完成",
       withDetail: "{base}：{detail}",
@@ -141,10 +128,8 @@ window.__ModuleLoader__.load({
     };
 
     const en = {
-      entryOpen: "Open Git commit and upload panel",
-      entryClose: "Close Git commit and upload panel",
       panelTitle: "Git commit & push",
-      closePanel: "Close panel",
+      sectionTitle: "Commit & upload",
       paramsLabel: "Commit parameters",
       modeLabel: "Mode",
       groupingLabel: "Grouping",
@@ -155,33 +140,22 @@ window.__ModuleLoader__.load({
       groupingSingle: "Single",
       languageZh: "Chinese",
       languageEn: "English",
-      actionCommit: "Generate commit message",
-      actionUploadDirty: "Generate commits & push",
-      actionUploadClean: "Push current branch",
-      idleHintCommit: "Generate an editable commit message first; changes are committed locally only after you confirm.",
-      idleHintUploadDirty: "Generate commit messages first; after you confirm, each batch is committed and the branch is pushed.",
-      idleHintCleanUpload: "There are no uncommitted changes; confirming pushes the current branch directly.",
-      idleHintBatch: "Batch mode splits changes into multiple commits by file or module, with one message per batch.",
-      idleHintNoSession: "Uses the current session model without adding anything to the conversation.",
+      actionCommit: "Commit",
+      actionUploadDirty: "Commit & upload",
+      actionUploadClean: "Upload",
       statusLoading: "Reading branch information…",
       statusRetry: "Retry",
-      statusFiles: "{count} changed files",
-      statusUpstream: "Upstream {upstream}",
-      statusNoUpstream: "No upstream",
+      statusFiles: "{count} changes",
       statusDetached: "Detached HEAD",
-      statusNoCommitYet: "No commits yet",
-      statusAhead: "{count} commits ahead",
-      statusSynced: "Up to date",
       generatingTitleCommit: "Generating a commit message…",
       generatingTitleBatch: "Planning batched commits…",
-      generatingHint: "Analyzing changes with the current session model; nothing is written to the conversation.",
       regeneratingTitle: "Regenerating commit information…",
       executingCommitTitle: "Committing local changes…",
       executingBatchTitle: "Committing batches, {count} in total…",
       executingContinueTitle: "Committed {done} of {total} batches; continuing…",
       executingUploadTitle: "Committing and pushing the current branch…",
       uploadingBranchTitle: "Pushing the current branch…",
-      planNoChangesInfo: "There are no uncommitted changes; confirming pushes the current branch directly.",
+      planNoChangesInfo: "No pending changes; confirming pushes the current branch.",
       batchTitle: "Batch {index}",
       singleTitle: "Commit message",
       fileCount: "{count} files",
@@ -196,7 +170,6 @@ window.__ModuleLoader__.load({
       cancelButton: "Cancel",
       confirmButton: "Confirm",
       committedSoFarTitle: "{count} commits already created",
-      committedSoFarHint: "Committed batches are kept; edit the remaining messages and confirm to retry.",
       batchCommitError: "Batch {batch} failed to commit: {message}",
       resultCommittedTitle: "Local commit complete",
       resultUploadedTitle: "Committed and pushed",
@@ -204,12 +177,12 @@ window.__ModuleLoader__.load({
       resultUploadFailedTitle: "Committed, but upload failed",
       resultUploadOnlyFailedTitle: "Upload failed",
       resultUploadOnlyTitle: "Upload complete",
-      resultOnlyCommittedLocal: "{count} commits are only stored locally and have not been pushed.",
-      resultOnlyUploadedNew: "Pushed branch {branch} to {remote} and set upstream {upstream}.",
+      resultOnlyCommittedLocal: "{count} commits are local only and not uploaded.",
+      resultOnlyUploadedNew: "Pushed {branch} to {remote}; upstream {upstream}.",
       resultOnlyUploadedExisting: "Pushed to {upstream}.",
-      resultUpToDate: "Remote branch {upstream} is already up to date; nothing needed to be pushed.",
-      pushRetryHint: "The local commits are complete; click Done, then choose Upload again to retry.",
-      pushOnlyRetryHint: "Click Done, then choose Upload again to retry.",
+      resultUpToDate: "Remote {upstream} is up to date.",
+      pushRetryHint: "Local commits are complete; reopen and retry upload.",
+      pushOnlyRetryHint: "Reopen to retry upload.",
       resultFiles: "{count} files",
       doneButton: "Done",
       withDetail: "{base}: {detail}",
@@ -550,6 +523,11 @@ window.__ModuleLoader__.load({
         if (closed !== undefined && !isInFlight(closed)) cleanupIfAway(sessionId);
       };
 
+      const openSection = (sessionId) => {
+        if (disposed) return;
+        if (getState(sessionId)?.open !== true) togglePanel(sessionId);
+      };
+
       const triggerBySession = new Map();
 
       const mountSession = (sessionId) => {
@@ -835,6 +813,7 @@ window.__ModuleLoader__.load({
         },
         getSnapshot: () => snapshot,
         togglePanel,
+        openSection,
         closePanel,
         mountSession,
         unmountSession,
@@ -866,18 +845,10 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function CloseIcon() {
-      return h(
-        "svg",
-        { viewBox: "0 0 16 16", width: 15, height: 15, fill: "none", "aria-hidden": "true", focusable: "false" },
-        h("path", { d: "m4 4 8 8M12 4l-8 8", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round" }),
-      );
-    }
-
     function RegenerateIcon() {
       return h(
         "svg",
-        { viewBox: "0 0 16 16", width: 13, height: 13, fill: "none", "aria-hidden": "true", focusable: "false" },
+        { viewBox: "0 0 16 16", width: 14, height: 14, fill: "none", "aria-hidden": "true", focusable: "false" },
         h("path", {
           d: "M13 6.2A5.3 5.3 0 1 0 13.2 9M13 2.8v3.6H9.4",
           stroke: "currentColor",
@@ -915,6 +886,82 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function strokeIcon(children, size = 15) {
+      return h(
+        "svg",
+        { viewBox: "0 0 16 16", width: size, height: size, fill: "none", "aria-hidden": "true", focusable: "false" },
+        children,
+      );
+    }
+
+    function CommitModeIcon() {
+      return strokeIcon([
+        h("circle", { key: "node", cx: 8, cy: 8, r: 2.5, stroke: "currentColor", strokeWidth: 1.4 }),
+        h("path", { key: "line", d: "M1.8 8h3.7M10.5 8h3.7", stroke: "currentColor", strokeWidth: 1.4, strokeLinecap: "round" }),
+      ]);
+    }
+
+    function UploadModeIcon() {
+      return strokeIcon(h("path", {
+        d: "M8 10.4V2.6M5 5.5l3-2.9 3 2.9M2.8 10.2v2.2c0 .5.3.8.8.8h8.8c.5 0 .8-.3.8-.8v-2.2",
+        stroke: "currentColor",
+        strokeWidth: 1.4,
+        strokeLinecap: "round",
+        strokeLinejoin: "round",
+      }));
+    }
+
+    function BatchIcon() {
+      return strokeIcon([
+        h("rect", { key: "1", x: 2.2, y: 2.6, width: 11.6, height: 3, rx: 1, stroke: "currentColor", strokeWidth: 1.3 }),
+        h("rect", { key: "2", x: 2.2, y: 6.5, width: 11.6, height: 3, rx: 1, stroke: "currentColor", strokeWidth: 1.3 }),
+        h("rect", { key: "3", x: 2.2, y: 10.4, width: 11.6, height: 3, rx: 1, stroke: "currentColor", strokeWidth: 1.3 }),
+      ]);
+    }
+
+    function SingleIcon() {
+      return strokeIcon([
+        h("rect", { key: "box", x: 2.2, y: 4.9, width: 11.6, height: 6.2, rx: 1.6, stroke: "currentColor", strokeWidth: 1.4 }),
+        h("path", { key: "line", d: "M5.2 8h5.6", stroke: "currentColor", strokeWidth: 1.4, strokeLinecap: "round" }),
+      ]);
+    }
+
+    function ChineseIcon() {
+      return strokeIcon([
+        h("rect", { key: "box", x: 2.7, y: 3.5, width: 10.6, height: 6.3, rx: 1.1, stroke: "currentColor", strokeWidth: 1.4 }),
+        h("path", { key: "stem", d: "M8 1.8v12.4", stroke: "currentColor", strokeWidth: 1.4, strokeLinecap: "round" }),
+      ]);
+    }
+
+    function EnglishIcon() {
+      return strokeIcon(h("path", {
+        d: "M3.5 13 8 2.9 12.5 13M5.5 9.2h5",
+        stroke: "currentColor",
+        strokeWidth: 1.4,
+        strokeLinecap: "round",
+        strokeLinejoin: "round",
+      }));
+    }
+
+    function CancelIcon() {
+      return strokeIcon(h("path", {
+        d: "m4.2 4.2 7.6 7.6M11.8 4.2l-7.6 7.6",
+        stroke: "currentColor",
+        strokeWidth: 1.5,
+        strokeLinecap: "round",
+      }));
+    }
+
+    function CheckMarkIcon() {
+      return strokeIcon(h("path", {
+        d: "m3.2 8.3 3.2 3.2 6.4-7",
+        stroke: "currentColor",
+        strokeWidth: 1.6,
+        strokeLinecap: "round",
+        strokeLinejoin: "round",
+      }));
+    }
+
     function BranchLabel(translate, branch) {
       return branch === null || branch === undefined ? translate("statusDetached") : branch;
     }
@@ -928,55 +975,18 @@ window.__ModuleLoader__.load({
 
     //#region components
 
-    /** Top-right header utility: one Git branch icon that opens or closes the panel. */
-    function GitActionsEntry({ t, controller, sessionId }) {
-      const translate = translatorFor(t);
+    /** Custom section inside DSH's own Session panel (no separate floating card). */
+    function GitActionsSection({ t, controller, sessionId }) {
       const snapshot = React.useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
       const state = snapshot.states[sessionId];
-      const open = state?.open === true;
-      const buttonRef = React.useRef(null);
-      const wasOpen = React.useRef(open);
 
       React.useEffect(() => {
         controller.mountSession(sessionId);
+        controller.openSection(sessionId);
         return () => controller.unmountSession(sessionId);
       }, [controller, sessionId]);
 
-      React.useEffect(() => {
-        if (wasOpen.current && !open) {
-          const active = typeof document === "undefined" ? null : document.activeElement;
-          const body = typeof document === "undefined" ? null : document.body;
-          if (buttonRef.current !== null && (active === null || active === body)) {
-            buttonRef.current.focus({ preventScroll: true });
-          }
-        }
-        wasOpen.current = open;
-      }, [open]);
-
-      const label = translate(open ? "entryClose" : "entryOpen");
-      return h(
-        "button",
-        {
-          ref: buttonRef,
-          type: "button",
-          className: "dga-entry",
-          "aria-label": label,
-          title: label,
-          "aria-expanded": open,
-          "aria-controls": open ? PANEL_ID : undefined,
-          "data-open": open ? "true" : undefined,
-          onClick: () => controller.togglePanel(sessionId, buttonRef.current),
-        },
-        h(GitBranchIcon),
-      );
-    }
-
-    /** Floating panel host: renders only the currently open Session's panel. */
-    function GitActionsOverlay({ controller, t }) {
-      const snapshot = React.useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
-      const sessionId = snapshot.openSessionId;
-      const state = sessionId === null ? undefined : snapshot.states[sessionId];
-      if (sessionId === null || state === undefined || state.open !== true) return null;
+      if (state === undefined || state.open !== true) return null;
       return h(GitPanel, { key: sessionId, sessionId, state, controller, t });
     }
 
@@ -984,10 +994,6 @@ window.__ModuleLoader__.load({
       const translate = translatorFor(t);
       const panelRef = React.useRef(null);
       const previousPhase = React.useRef({ phase: state.phase, busy: state.busy });
-
-      React.useEffect(() => {
-        if (panelRef.current !== null) panelRef.current.focus({ preventScroll: true });
-      }, []);
 
       // Async work replaces the control that started it. Move focus to the
       // new editable text, result heading, or panel itself so keyboard users
@@ -1012,49 +1018,31 @@ window.__ModuleLoader__.load({
         }
       }, [state.phase, state.busy]);
 
-      const onKeyDown = (event) => {
-        if (event.key !== "Escape" || event.defaultPrevented) return;
-        const tag = event.target?.tagName;
-        if (tag === "TEXTAREA" || tag === "INPUT") return;
-        event.preventDefault();
-        event.stopPropagation();
-        controller.closePanel(sessionId);
-      };
-
-      const closeButton = h(
-        "button",
-        {
-          type: "button",
-          className: "dga-icon-btn",
-          "aria-label": translate("closePanel"),
-          title: translate("closePanel"),
-          onClick: () => controller.closePanel(sessionId),
-        },
-        h(CloseIcon),
-      );
-
       return h(
-        "aside",
+        "div",
         {
           ref: panelRef,
           id: PANEL_ID,
-          className: "dga-float",
-          role: "region",
+          className: "dga-embed",
+          role: "group",
           "aria-label": translate("panelTitle"),
           tabIndex: -1,
           "data-phase": state.phase,
-          onKeyDown,
         },
-        h(
-          "header",
-          { className: "dga-head" },
-          h("div", { className: "dga-head-title" }, h("span", { className: "dga-mark" }, h(GitBranchIcon)), h("h2", { className: "dga-title" }, translate("panelTitle"))),
-          closeButton,
-        ),
-        h(BranchStrip, { sessionId, state, controller, translate }),
         h(Params, { sessionId, state, controller, translate }),
+        h(PrimaryRow, { sessionId, state, controller, translate }),
         h(PanelBody, { sessionId, state, controller, translate }),
         h(PanelFooter, { sessionId, state, controller, translate }),
+      );
+    }
+
+    function PrimaryRow({ sessionId, state, controller, translate }) {
+      const idle = state.phase === "idle";
+      return h(
+        "div",
+        { className: `dga-primary-row${idle ? "" : " is-solo"}` },
+        h(BranchStrip, { sessionId, state, controller, translate }),
+        idle ? actionButton(sessionId, state, controller, translate) : null,
       );
     }
 
@@ -1064,16 +1052,6 @@ window.__ModuleLoader__.load({
       if (status.data !== null) {
         const data = status.data;
         const branch = BranchLabel(translate, data.branch);
-        const details = [];
-        if (data.upstream !== null) {
-          details.push(translate("statusUpstream", { upstream: data.upstream }));
-          if (data.ahead !== null && data.ahead > 0) details.push(translate("statusAhead", { count: data.ahead }));
-          else if (data.ahead === 0) details.push(translate("statusSynced"));
-        } else {
-          details.push(translate("statusNoUpstream"));
-        }
-        if (data.head !== null) details.push(`HEAD ${data.head}`);
-        else details.push(translate("statusNoCommitYet"));
         content = [
           h(
             "div",
@@ -1081,12 +1059,6 @@ window.__ModuleLoader__.load({
             h("span", { className: "dga-branch-glyph" }, h(GitBranchIcon, { size: 14 })),
             h("span", { className: "dga-branch-name", title: data.branch ?? translate("statusDetached") }, branch),
             h("span", { className: "dga-branch-files" }, translate("statusFiles", { count: data.fileCount })),
-          ),
-          h(
-            "div",
-            { className: "dga-branch-sub", key: "sub" },
-            details.map((item, index) => h(React.Fragment, { key: `${index}-${item}` }, index > 0 ? h("span", { className: "dga-dot", "aria-hidden": "true" }, "·") : null, h("span", null, item))),
-            status.loading ? h(SpinnerIcon, { size: 11 }) : null,
           ),
           status.error !== null
             ? h(
@@ -1116,40 +1088,42 @@ window.__ModuleLoader__.load({
     function Params({ sessionId, state, controller, translate }) {
       const locked = state.phase === "generating" || state.phase === "preview" || state.busy !== null;
       const groups = [
-        { key: "mode", label: translate("modeLabel"), options: [["commit", "modeCommit"], ["upload", "modeUpload"]] },
-        { key: "grouping", label: translate("groupingLabel"), options: [["batch", "groupingBatch"], ["single", "groupingSingle"]] },
-        { key: "language", label: translate("languageLabel"), options: [["zh", "languageZh"], ["en", "languageEn"]] },
+        { key: "mode", label: translate("modeLabel"), options: [["commit", "modeCommit", CommitModeIcon], ["upload", "modeUpload", UploadModeIcon]] },
+        { key: "grouping", label: translate("groupingLabel"), options: [["batch", "groupingBatch", BatchIcon], ["single", "groupingSingle", SingleIcon]] },
+        { key: "language", label: translate("languageLabel"), options: [["zh", "languageZh", ChineseIcon], ["en", "languageEn", EnglishIcon]] },
       ];
       return h(
         "div",
         { className: "dga-params", role: "group", "aria-label": translate("paramsLabel"), "data-locked": locked ? "true" : undefined },
-        groups.map((group) =>
-          h(
-            "div",
-            { className: "dga-param-row", key: group.key },
-            h("span", { className: "dga-param-label", id: `dga-param-${group.key}-label` }, group.label),
-            h(
-              "div",
-              { className: "dga-segmented", role: "group", "aria-labelledby": `dga-param-${group.key}-label`, "data-param": group.key },
-              group.options.map(([value, key]) =>
-                h(
-                  "button",
-                  {
-                    key: value,
-                    type: "button",
-                    className: "dga-seg",
-                    "aria-pressed": state.params[group.key] === value,
-                    disabled: locked,
-                    onClick: () => {
-                      if (state.params[group.key] !== value) controller.setParams(sessionId, { [group.key]: value });
-                    },
-                  },
-                  translate(key),
-                ),
-              ),
-            ),
-          ),
-        ),
+        groups.map((group) => h(
+          "div",
+          {
+            key: group.key,
+            className: "dga-segmented",
+            role: "group",
+            "aria-label": group.label,
+            "data-param": group.key,
+          },
+          group.options.map(([value, key, Icon]) => {
+            const label = translate(key);
+            return h(
+              "button",
+              {
+                key: value,
+                type: "button",
+                className: "dga-seg",
+                "aria-label": label,
+                title: translate("withDetail", { base: group.label, detail: label }),
+                "aria-pressed": state.params[group.key] === value,
+                disabled: locked,
+                onClick: () => {
+                  if (state.params[group.key] !== value) controller.setParams(sessionId, { [group.key]: value });
+                },
+              },
+              h(Icon),
+            );
+          }),
+        )),
       );
     }
 
@@ -1162,20 +1136,12 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function LoadingBlock({ title, hint, translate }) {
+    function LoadingBlock({ title }) {
       return h(
         "div",
         { className: "dga-loading", role: "status", "aria-live": "polite" },
         h("div", { className: "dga-loading-spinner" }, h(SpinnerIcon, { size: 20 })),
         h("p", { className: "dga-loading-title" }, title),
-        hint ? h("p", { className: "dga-loading-hint" }, hint) : null,
-        h(
-          "div",
-          { className: "dga-skeleton", "aria-hidden": "true" },
-          h("span", null),
-          h("span", null),
-          h("span", null),
-        ),
       );
     }
 
@@ -1223,32 +1189,13 @@ window.__ModuleLoader__.load({
       return translate("actionUploadDirty");
     }
 
-    function IdleBody({ sessionId, state, controller, translate }) {
-      const hints = [];
-      if (state.params.mode === "upload" && state.status.data !== null && state.status.data.fileCount === 0) {
-        hints.push(translate("idleHintCleanUpload"));
-      } else {
-        hints.push(translate(state.params.mode === "upload" ? "idleHintUploadDirty" : "idleHintCommit"));
-        if (state.params.mode === "upload" && state.status.data === null) hints[0] = translate("idleHintUploadDirty");
-        if (state.params.grouping === "batch") hints.push(translate("idleHintBatch"));
-      }
-      hints.push(translate("idleHintNoSession"));
-      const statusPending = state.status.loading && state.status.data === null;
-      return h(
-        React.Fragment,
-        null,
-        state.error !== null ? h(Banner, { tone: "error" }, errorMessage(translate, state.error)) : null,
-        h(
-          "div",
-          { className: "dga-idle" },
-          hints.map((hint, index) => h("p", { className: "dga-hint", key: index }, hint)),
-        ),
-        h("div", { className: "dga-idle-action" }, actionButton(sessionId, state, controller, translate, statusPending)),
-      );
+    function IdleBody({ state, translate }) {
+      return state.error !== null ? h(Banner, { tone: "error" }, errorMessage(translate, state.error)) : null;
     }
 
-    function actionButton(sessionId, state, controller, translate, statusPending) {
+    function actionButton(sessionId, state, controller, translate) {
       const label = actionLabel(translate, state);
+      const statusPending = state.status.loading && state.status.data === null;
       return h(
         "button",
         {
@@ -1306,14 +1253,14 @@ window.__ModuleLoader__.load({
       const hasPartialCommits = committed.length > 0;
 
       if (busy === "regenerate") {
-        return h(LoadingBlock, { title: translate("regeneratingTitle"), hint: translate("generatingHint"), translate });
+        return h(LoadingBlock, { title: translate("regeneratingTitle") });
       }
       if (busy === "execute") {
         return [
           hasPartialCommits
             ? h("div", { className: "dga-partial", key: "partial" }, h("div", { className: "dga-partial-title" }, translate("committedSoFarTitle", { count: committed.length })), h(CommitCards, { commits: committed, plan, translate, compact: true }))
             : null,
-          h(LoadingBlock, { title: executionLoadingText(plan, execution, translate), hint: translate("generatingHint"), translate, key: "loading" }),
+          h(LoadingBlock, { title: executionLoadingText(plan, execution, translate), key: "loading" }),
         ];
       }
 
@@ -1329,7 +1276,6 @@ window.__ModuleLoader__.load({
             { className: "dga-partial", key: "partial" },
             h("div", { className: "dga-partial-title" }, translate("committedSoFarTitle", { count: committed.length })),
             h(CommitCards, { commits: committed, plan, translate, compact: true }),
-            h("p", { className: "dga-partial-hint" }, translate("committedSoFarHint")),
           ),
         );
       }
@@ -1458,15 +1404,13 @@ window.__ModuleLoader__.load({
       if (state.phase === "generating") {
         children = h(LoadingBlock, {
           title: translate(state.params.grouping === "batch" ? "generatingTitleBatch" : "generatingTitleCommit"),
-          hint: translate("generatingHint"),
-          translate,
         });
       } else if (state.phase === "preview") {
         children = h(PreviewBody, { sessionId, state, controller, translate });
       } else if (state.phase === "result") {
         children = h(ResultBody, { state, translate });
       } else {
-        children = h(IdleBody, { sessionId, state, controller, translate });
+        children = h(IdleBody, { state, translate });
       }
       return h("div", { className: "dga-body", "data-phase": state.phase, "aria-busy": state.phase === "generating" || state.busy !== null ? "true" : undefined }, children);
     }
@@ -1477,7 +1421,18 @@ window.__ModuleLoader__.load({
         return h(
           "footer",
           { className: "dga-foot" },
-          h("button", { type: "button", className: "dga-btn dga-btn-primary", onClick: () => controller.finishResult(sessionId), disabled: state.busy !== null }, translate("doneButton")),
+          h(
+            "button",
+            {
+              type: "button",
+              className: "dga-btn dga-btn-primary dga-btn--icon",
+              "aria-label": translate("doneButton"),
+              title: translate("doneButton"),
+              onClick: () => controller.finishResult(sessionId),
+              disabled: state.busy !== null,
+            },
+            h(CheckMarkIcon),
+          ),
         );
       }
       if (state.phase !== "preview" || state.plan === null) return null;
@@ -1486,12 +1441,6 @@ window.__ModuleLoader__.load({
       const noChanges = plan.noChanges === true;
       const committedCount = state.execution?.commits?.length ?? 0;
       const regenerateDisabled = busy !== null || committedCount > 0;
-      const regenLabel = h(
-        React.Fragment,
-        null,
-        busy === "regenerate" ? h(SpinnerIcon, { size: 13 }) : h(RegenerateIcon),
-        h("span", null, translate("regenerateButton")),
-      );
       return h(
         "footer",
         { className: "dga-foot" },
@@ -1501,30 +1450,39 @@ window.__ModuleLoader__.load({
             "button",
             {
               type: "button",
-              className: "dga-btn dga-btn-secondary dga-btn-regenerate",
+              className: "dga-btn dga-btn-secondary dga-btn--icon dga-btn-regenerate",
+              "aria-label": translate("regenerateButton"),
               disabled: regenerateDisabled,
               title: committedCount > 0 ? translate("regeneratePartialTitle") : state.confirmRegenerate ? translate("regenerateConfirmTitle") : translate("regenerateTitle"),
               "aria-busy": busy === "regenerate" ? "true" : undefined,
               onClick: () => void controller.regenerate(sessionId),
             },
-            regenLabel,
+            busy === "regenerate" ? h(SpinnerIcon, { size: 13 }) : h(RegenerateIcon),
           ),
         h(
           "button",
-          { type: "button", className: "dga-btn dga-btn-secondary", disabled: busy !== null, onClick: () => controller.cancelPreview(sessionId) },
-          translate("cancelButton"),
+          {
+            type: "button",
+            className: "dga-btn dga-btn-secondary dga-btn--icon",
+            "aria-label": translate("cancelButton"),
+            title: translate("cancelButton"),
+            disabled: busy !== null,
+            onClick: () => controller.cancelPreview(sessionId),
+          },
+          h(CancelIcon),
         ),
         h(
           "button",
           {
             type: "button",
-            className: "dga-btn dga-btn-primary",
+            className: "dga-btn dga-btn-primary dga-btn--icon",
+            "aria-label": translate("confirmButton"),
+            title: translate("confirmButton"),
             disabled: busy !== null,
             "aria-busy": busy === "execute" ? "true" : undefined,
             onClick: () => void controller.confirm(sessionId),
           },
-          busy === "execute" ? h(SpinnerIcon, { size: 13 }) : null,
-          h("span", null, translate("confirmButton")),
+          busy === "execute" ? h(SpinnerIcon, { size: 13 }) : h(CheckMarkIcon),
         ),
       );
     }
@@ -1533,153 +1491,104 @@ window.__ModuleLoader__.load({
 
     //#region styles
 
-    const STYLES = `
-.dga-entry{display:inline-flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;padding:0;border:0;border-radius:var(--dsw-radius-sm,8px);outline:none;background:transparent;color:var(--dsw-alias-label-secondary,#61666d);cursor:pointer;touch-action:manipulation;transition:background-color .12s ease,color .12s ease}
-@media(hover:hover){.dga-entry:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,131,140,.12));color:var(--dsw-alias-label-primary,#15171b)}}
-.dga-entry[aria-expanded="true"]{background:var(--dsw-alias-interactive-bg-hover-solid,rgba(127,131,140,.18));color:var(--dsw-alias-label-primary,#15171b)}
-.dga-entry:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary,#15171b));outline-offset:1px}
-.dga-entry>svg{display:block;flex:none}
-.dga-float{--dga-float-top:clamp(264px,38vh,440px);position:fixed;top:var(--dga-float-top);right:8px;z-index:900;box-sizing:border-box;display:flex;flex-direction:column;width:min(360px,calc(100vw - 16px));max-height:calc(100vh - var(--dga-float-top) - 184px);max-height:calc(100dvh - var(--dga-float-top) - 184px);overflow-x:hidden;overflow-y:auto;border:1px solid var(--dsw-alias-border-l2,rgba(128,131,140,.22));border-radius:16px;background:var(--dsw-alias-bg-layer-2,#fff);color:var(--dsw-alias-label-primary,#15171b);box-shadow:var(--dsw-elevation-panel,0 16px 40px rgba(15,23,42,.2));font-family:var(--dsw-font-family,system-ui,-apple-system,"Segoe UI",sans-serif);font-size:13px;line-height:1.5;outline:none;animation:dga-pop .15s ease-out}
-.dga-float:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary,#15171b));outline-offset:2px}
-.dga-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none;padding:11px 10px 9px 14px}
-.dga-head-title{display:flex;align-items:center;gap:8px;min-width:0}
-.dga-mark{display:inline-flex;align-items:center;justify-content:center;flex:none;color:var(--dsw-alias-label-primary,#15171b)}
-.dga-title{margin:0;font-size:14px;font-weight:650;line-height:1.35;letter-spacing:-.01em;color:var(--dsw-alias-label-primary,#15171b);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.dga-icon-btn{display:inline-flex;align-items:center;justify-content:center;flex:none;width:30px;height:30px;padding:0;border:0;border-radius:8px;outline:none;background:transparent;color:var(--dsw-alias-label-secondary,#61666d);cursor:pointer;touch-action:manipulation;transition:background-color .12s ease,color .12s ease}
-@media(hover:hover){.dga-icon-btn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,131,140,.12));color:var(--dsw-alias-label-primary,#15171b)}}
-.dga-icon-btn:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary,#15171b));outline-offset:1px}
-.dga-icon-btn>svg{display:block;flex:none}
-.dga-branchbar{flex:none;box-sizing:border-box;margin:0 12px 10px;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,131,140,.22));border-radius:10px;background:var(--dsw-alias-bg-overlay,#f4f5f7);background:color-mix(in srgb,var(--dsw-alias-label-primary,#15171b) 4%,var(--dsw-alias-bg-layer-2,#fff));font-size:12px;line-height:18px}
+    const STYLES = `.dga-embed{display:flex;flex-direction:column;gap:7px;box-sizing:border-box;min-width:0;padding:2px 6px 4px;color:var(--dsw-alias-label-primary,#15171b);font-family:var(--dsw-font-family,system-ui,-apple-system,"Segoe UI",sans-serif);font-size:12.5px;line-height:1.5;outline:none}
+.dga-embed:focus{outline:none}
+.dga-branchbar{display:flex;flex-direction:column;justify-content:center;box-sizing:border-box;min-width:0;height:100%;margin:0;padding:6px 8px;border:1px solid var(--dsw-alias-border-l2,rgba(128,131,140,.22));border-radius:8px;background:color-mix(in srgb,var(--dsw-alias-label-primary,#15171b) 4%,var(--dsw-alias-bg-layer-2,#fff));font-size:11.5px;line-height:17px}
 .dga-branch-main{display:flex;align-items:center;gap:6px;min-width:0}
 .dga-branch-glyph{display:inline-flex;align-items:center;justify-content:center;flex:none;color:var(--dsw-alias-label-secondary,#61666d)}
-.dga-branch-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;font-weight:650;color:var(--dsw-alias-label-primary,#15171b)}
-.dga-branch-files{flex:none;margin-left:auto;color:var(--dsw-alias-label-secondary,#61666d);font-size:11.5px;white-space:nowrap}
-.dga-branch-sub{display:flex;flex-wrap:wrap;align-items:center;gap:2px 5px;margin-top:3px;padding-left:20px;color:var(--dsw-alias-label-secondary,#61666d);font-size:11.5px;line-height:17px;min-width:0}
-.dga-branch-sub>span{min-width:0;overflow-wrap:anywhere}
-.dga-dot{opacity:.65}
-.dga-branch-sub .dga-spinner{margin-left:2px;color:var(--dsw-alias-label-secondary,#61666d)}
-.dga-branch-loading{display:flex;align-items:center;gap:7px;min-height:22px;color:var(--dsw-alias-label-secondary,#61666d);font-size:12px}
-.dga-branch-error{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin-top:4px;color:var(--dsw-alias-label-primary,#15171b);font-size:11.5px;line-height:17px}
+.dga-branch-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:650;color:var(--dsw-alias-label-primary,#15171b)}
+.dga-branch-files{flex:none;margin-left:auto;color:var(--dsw-alias-label-secondary,#61666d);font-size:11px;white-space:nowrap}
+.dga-branch-loading{display:flex;align-items:center;gap:6px;min-height:20px;color:var(--dsw-alias-label-secondary,#61666d);font-size:11.5px}
+.dga-branch-error{display:flex;flex-wrap:wrap;align-items:center;gap:3px 6px;margin-top:3px;color:var(--dsw-alias-label-primary,#15171b);font-size:11px;line-height:16px}
 .dga-branch-error.is-block{margin-top:0;color:var(--dsw-alias-label-secondary,#61666d)}
 .dga-branch-error.is-block>svg{flex:none;color:var(--dsw-alias-state-error-primary,#d92d20)}
 .dga-branch-error>span{min-width:0;overflow-wrap:anywhere}
-.dga-link{display:inline-flex;align-items:center;flex:none;min-height:24px;padding:0 5px;border:0;border-radius:5px;outline:none;background:transparent;color:var(--dsw-alias-label-primary,#15171b);font:inherit;font-weight:600;text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.dga-link{display:inline-flex;align-items:center;flex:none;min-height:22px;padding:0 4px;border:0;border-radius:5px;outline:none;background:transparent;color:var(--dsw-alias-label-primary,#15171b);font:inherit;font-weight:600;text-decoration:underline;text-underline-offset:2px;cursor:pointer}
 @media(hover:hover){.dga-link:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,131,140,.12))}}
-.dga-link:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary,#15171b));outline-offset:1px}
-.dga-params{flex:none;display:flex;flex-direction:column;gap:7px;padding:0 16px 12px}
-.dga-param-row{display:flex;align-items:center;gap:8px;min-height:30px}
-.dga-param-label{flex:none;width:32px;color:var(--dsw-alias-label-secondary,#61666d);font-size:11.5px;font-weight:550;line-height:18px;white-space:nowrap}
-.dga-segmented{flex:1 1 auto;display:flex;gap:2px;min-width:0;padding:2px;border-radius:10px;background:var(--dsw-alias-interactive-bg-hover,rgba(127,131,140,.12))}
-.dga-seg{flex:1 1 0;min-width:0;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;min-height:27px;padding:0 6px;border:0;border-radius:8px;outline:none;background:transparent;color:var(--dsw-alias-label-secondary,#61666d);font-family:inherit;font-size:12px;font-weight:550;line-height:1.25;white-space:nowrap;cursor:pointer;touch-action:manipulation;transition:background-color .12s ease,color .12s ease,opacity .12s ease}
-@media(hover:hover){.dga-seg:hover:not(:disabled):not([aria-pressed="true"]){background:var(--dsw-alias-interactive-bg-hover-solid,rgba(127,131,140,.18));color:var(--dsw-alias-label-primary,#15171b)}}
-.dga-seg[aria-pressed="true"]{background:var(--dsw-alias-label-primary,#15171b);color:var(--dsw-alias-bg-base,#fff);font-weight:650;box-shadow:0 1px 2px rgba(0,0,0,.12)}
-.dga-seg:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary,#15171b));outline-offset:1px}
+.dga-link:focus-visible,.dga-seg:focus-visible,.dga-btn:focus-visible,.dga-files-toggle:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary,#15171b));outline-offset:1px}
+.dga-params{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:center;gap:6px;min-width:0;padding:0}
+.dga-segmented{display:flex;box-sizing:border-box;min-width:0;width:100%;gap:1px;padding:2px;border-radius:8px;background:var(--dsw-alias-interactive-bg-hover,rgba(127,131,140,.12))}
+.dga-seg{flex:1 1 0;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;min-width:0;width:auto;height:24px;padding:0;border:0;border-radius:6px;outline:none;background:transparent;color:var(--dsw-alias-label-secondary,#61666d);cursor:pointer;touch-action:manipulation;transition:background-color .12s ease,color .12s ease,opacity .12s ease}
+.dga-seg>svg{display:block;flex:none}
+@media(hover:hover){.dga-seg:hover:not(:disabled):not([aria-pressed="true"]){background:color-mix(in srgb,var(--dsw-alias-label-primary,#15171b) 7%,transparent);color:var(--dsw-alias-label-primary,#15171b)}}
+.dga-seg[aria-pressed="true"]{background:color-mix(in srgb,var(--dsw-alias-label-primary,#15171b) 14%,transparent);color:var(--dsw-alias-label-primary,#15171b)}
 .dga-seg:disabled{opacity:.55;cursor:default}
-.dga-body{flex:1 1 auto;min-height:96px;overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;display:flex;flex-direction:column;gap:10px;padding:0 16px 12px}
-.dga-body[data-phase="idle"]{gap:9px}
-.dga-body:focus{outline:none}
-.dga-hint{margin:0;color:var(--dsw-alias-label-secondary,#61666d);font-size:12px;line-height:1.65;overflow-wrap:anywhere}
-.dga-hint:last-child{color:var(--dsw-alias-label-tertiary,#8a8f98)}
-.dga-idle{display:flex;flex-direction:column;gap:5px;padding-top:1px}
-.dga-idle-action{display:flex;margin-top:3px}
-.dga-action{width:100%;min-height:36px}
-.dga-banner{display:flex;align-items:flex-start;gap:7px;box-sizing:border-box;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,131,140,.22));border-radius:10px;background:var(--dsw-alias-bg-overlay,#f4f5f7);font-size:12px;font-weight:500;line-height:1.55}
+.dga-primary-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;gap:6px;min-width:0}
+.dga-primary-row.is-solo{grid-template-columns:minmax(0,1fr)}
+.dga-body{display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0;padding:0}
+.dga-action{align-self:stretch;width:100%;min-width:0}
+.dga-banner{display:flex;align-items:flex-start;gap:6px;box-sizing:border-box;padding:7px 8px;border:1px solid var(--dsw-alias-border-l2,rgba(128,131,140,.22));border-radius:8px;background:var(--dsw-alias-bg-overlay,#f4f5f7);font-size:11.5px;font-weight:500;line-height:1.55}
 .dga-banner.is-error{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#d92d20) 42%,var(--dsw-alias-border-l2,rgba(128,131,140,.22)));background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#d92d20) 8%,var(--dsw-alias-bg-layer-2,#fff));color:var(--dsw-alias-label-primary,#15171b)}
 .dga-banner.is-error .dga-banner-icon{color:var(--dsw-alias-state-error-primary,#d92d20)}
-.dga-banner.is-info{border-color:var(--dsw-alias-border-l2,rgba(128,131,140,.22));background:var(--dsw-alias-bg-overlay,#f4f5f7);color:var(--dsw-alias-label-primary,#15171b)}
 .dga-banner.is-info .dga-banner-icon{color:var(--dsw-alias-label-secondary,#61666d)}
 .dga-banner.is-warn{border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#f59e0b) 45%,var(--dsw-alias-border-l2,rgba(128,131,140,.22)));background:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#f59e0b) 10%,var(--dsw-alias-bg-layer-2,#fff));color:var(--dsw-alias-label-primary,#15171b)}
 .dga-banner.is-warn .dga-banner-icon{color:var(--dsw-alias-state-warn-primary,#b45309)}
 .dga-banner.is-success{border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary,#16a34a) 36%,var(--dsw-alias-border-l2,rgba(128,131,140,.22)));background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#16a34a) 8%,var(--dsw-alias-bg-layer-2,#fff));color:var(--dsw-alias-label-primary,#15171b)}
 .dga-banner.is-success .dga-banner-icon{color:var(--dsw-alias-state-success-primary,#16a34a)}
-.dga-banner-icon{display:inline-flex;align-items:center;justify-content:center;flex:none;margin-top:2px}
+.dga-banner-icon{display:inline-flex;align-items:center;justify-content:center;flex:none;margin-top:1px}
 .dga-banner-icon>svg{display:block}
 .dga-banner-text{min-width:0;overflow-wrap:anywhere}
-.dga-loading{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;box-sizing:border-box;min-height:150px;padding:18px 8px 10px;text-align:center;color:var(--dsw-alias-label-secondary,#61666d)}
+.dga-loading{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;box-sizing:border-box;min-height:78px;padding:12px 4px;text-align:center;color:var(--dsw-alias-label-secondary,#61666d)}
 .dga-loading-spinner{display:inline-flex;color:var(--dsw-alias-label-primary,#15171b)}
-.dga-loading-title{margin:0;color:var(--dsw-alias-label-primary,#15171b);font-size:13px;font-weight:600;line-height:1.5;overflow-wrap:anywhere}
-.dga-loading-hint{margin:0;max-width:270px;color:var(--dsw-alias-label-secondary,#61666d);font-size:11.5px;line-height:1.6;overflow-wrap:anywhere}
-.dga-skeleton{display:flex;flex-direction:column;gap:6px;width:min(220px,80%);margin-top:5px}
-.dga-skeleton>span{display:block;height:7px;border-radius:99px;background:var(--dsw-alias-interactive-bg-hover-solid,rgba(127,131,140,.18));animation:dga-pulse 1.4s ease-in-out infinite}
-.dga-skeleton>span:nth-child(2){width:84%;animation-delay:.16s}
-.dga-skeleton>span:nth-child(3){width:58%;animation-delay:.32s}
-.dga-batches{display:flex;flex-direction:column;gap:9px}
-.dga-batch{display:flex;flex-direction:column;gap:7px;box-sizing:border-box;padding:9px 10px 10px;border:1px solid var(--dsw-alias-border-l2,rgba(128,131,140,.22));border-radius:12px;background:var(--dsw-alias-bg-base,#fff)}
-.dga-batch-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
-.dga-batch-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary,#15171b);font-size:12.5px;font-weight:650;line-height:18px}
-.dga-batch-count{flex:none;color:var(--dsw-alias-label-secondary,#61666d);font-size:11.5px;line-height:18px;white-space:nowrap}
-.dga-files{display:flex;flex-direction:column;align-items:flex-start;min-width:0;margin:0;color:var(--dsw-alias-label-secondary,#61666d);font-size:11.5px;line-height:17px}
-.dga-files-toggle{display:inline-flex;align-items:center;gap:5px;min-height:22px;padding:1px 2px;border:0;border-radius:4px;outline:none;background:transparent;color:inherit;font:inherit;cursor:pointer;user-select:none}
+.dga-loading-title{margin:0;color:var(--dsw-alias-label-primary,#15171b);font-size:12px;font-weight:600;line-height:1.5;overflow-wrap:anywhere}
+.dga-batches{display:flex;flex-direction:column;gap:7px}
+.dga-batch{display:flex;flex-direction:column;gap:6px;box-sizing:border-box;padding:8px;border:1px solid var(--dsw-alias-border-l2,rgba(128,131,140,.22));border-radius:10px;background:var(--dsw-alias-bg-base,#fff)}
+.dga-batch-head{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
+.dga-batch-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary,#15171b);font-size:12px;font-weight:650;line-height:17px}
+.dga-batch-count{flex:none;color:var(--dsw-alias-label-secondary,#61666d);font-size:11px;line-height:17px;white-space:nowrap}
+.dga-files{display:flex;flex-direction:column;align-items:flex-start;min-width:0;margin:0;color:var(--dsw-alias-label-secondary,#61666d);font-size:11px;line-height:16px}
+.dga-files-toggle{display:inline-flex;align-items:center;gap:4px;min-height:21px;padding:1px 2px;border:0;border-radius:4px;outline:none;background:transparent;color:inherit;font:inherit;cursor:pointer;user-select:none}
 .dga-files-toggle:hover{color:var(--dsw-alias-label-primary,#15171b)}
-.dga-files-toggle:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary,#15171b));outline-offset:1px}
 .dga-caret{display:inline-block;flex:none;width:0;height:0;border-top:4px solid transparent;border-bottom:4px solid transparent;border-left:5px solid currentColor;transform-origin:35% 50%;transition:transform .12s ease}
 .dga-files-toggle[aria-expanded="true"] .dga-caret{transform:rotate(90deg)}
-.dga-filelist{display:flex;flex-direction:column;gap:1px;margin:3px 0 0;padding:0 0 0 2px;max-height:78px;overflow-y:auto;list-style:none;font-family:var(--dsw-font-family-mono,ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace);font-size:11px;line-height:1.55;color:var(--dsw-alias-label-secondary,#61666d)}
+.dga-filelist{display:flex;flex-direction:column;gap:1px;margin:2px 0 0;padding:0 0 0 2px;max-height:72px;overflow-y:auto;list-style:none;font-family:var(--dsw-font-family-mono,ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace);font-size:10.5px;line-height:1.5;color:var(--dsw-alias-label-secondary,#61666d)}
 .dga-filelist>li{min-width:0;overflow-wrap:anywhere;white-space:normal}
-.dga-field{display:flex;flex-direction:column;gap:4px;min-width:0;margin:0}
-.dga-field-label{color:var(--dsw-alias-label-secondary,#61666d);font-size:11.5px;font-weight:550;line-height:16px}
-.dga-textarea{display:block;box-sizing:border-box;width:100%;min-height:72px;max-height:190px;resize:vertical;padding:8px 9px;border:1px solid var(--dsw-alias-border-l2,rgba(128,131,140,.28));border-radius:9px;outline:none;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#15171b);font-family:var(--dsw-font-family,system-ui,-apple-system,"Segoe UI",sans-serif);font-size:12.5px;font-weight:450;line-height:1.6;letter-spacing:0;caret-color:var(--dsw-alias-brand-primary,#15171b);transition:border-color .12s ease,box-shadow .12s ease}
+.dga-field{display:flex;flex-direction:column;gap:3px;min-width:0;margin:0}
+.dga-field-label{color:var(--dsw-alias-label-secondary,#61666d);font-size:11px;font-weight:550;line-height:15px}
+.dga-textarea{display:block;box-sizing:border-box;width:100%;min-height:64px;max-height:180px;resize:vertical;padding:7px 8px;border:1px solid var(--dsw-alias-border-l2,rgba(128,131,140,.28));border-radius:8px;outline:none;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#15171b);font-family:var(--dsw-font-family,system-ui,-apple-system,"Segoe UI",sans-serif);font-size:12px;font-weight:450;line-height:1.6;letter-spacing:0;caret-color:var(--dsw-alias-brand-primary,#15171b);transition:border-color .12s ease,box-shadow .12s ease}
 .dga-textarea::placeholder{color:var(--dsw-alias-label-secondary,#61666d);opacity:1}
 .dga-textarea:focus{border-color:var(--dsw-alias-brand-primary,#15171b);box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-border-l2,rgba(128,131,140,.3)))}
-.dga-textarea:disabled{opacity:.68;resize:none;cursor:default}
-.dga-partial{display:flex;flex-direction:column;gap:6px;box-sizing:border-box;padding:8px 9px;border:1px solid color-mix(in srgb,var(--dsw-alias-state-success-primary,#16a34a) 32%,var(--dsw-alias-border-l2,rgba(128,131,140,.22)));border-radius:10px;background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#16a34a) 6%,var(--dsw-alias-bg-layer-2,#fff))}
-.dga-partial-title{color:var(--dsw-alias-label-primary,#15171b);font-size:12px;font-weight:650;line-height:17px}
-.dga-partial-hint{margin:0;color:var(--dsw-alias-label-secondary,#61666d);font-size:11.5px;line-height:1.55}
-.dga-commit-list{display:flex;flex-direction:column;gap:7px}
-.dga-commit-list.is-compact{gap:5px}
-.dga-commit-card{display:flex;flex-direction:column;gap:4px;box-sizing:border-box;padding:8px 9px;border:1px solid var(--dsw-alias-border-l2,rgba(128,131,140,.22));border-radius:10px;background:var(--dsw-alias-bg-base,#fff);min-width:0}
-.dga-commit-head{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-width:0}
-.dga-hash{display:inline-flex;align-items:center;padding:1px 6px;border-radius:6px;background:var(--dsw-alias-interactive-bg-hover,rgba(127,131,140,.12));color:var(--dsw-alias-label-primary,#15171b);font-family:var(--dsw-font-family-mono,ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace);font-size:11px;font-weight:600;line-height:1.55;white-space:nowrap}
-.dga-commit-meta{min-width:0;color:var(--dsw-alias-label-secondary,#61666d);font-size:11.5px;line-height:17px;overflow-wrap:anywhere}
-.dga-commit-message{margin:0;color:var(--dsw-alias-label-primary,#15171b);font-size:12.5px;font-weight:500;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
+.dga-partial{display:flex;flex-direction:column;gap:5px;box-sizing:border-box;padding:7px 8px;border:1px solid color-mix(in srgb,var(--dsw-alias-state-success-primary,#16a34a) 32%,var(--dsw-alias-border-l2,rgba(128,131,140,.22)));border-radius:8px;background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#16a34a) 6%,var(--dsw-alias-bg-layer-2,#fff))}
+.dga-partial-title{color:var(--dsw-alias-label-primary,#15171b);font-size:11.5px;font-weight:650;line-height:16px}
+.dga-commit-list{display:flex;flex-direction:column;gap:6px}
+.dga-commit-list.is-compact{gap:4px}
+.dga-commit-card{display:flex;flex-direction:column;gap:4px;box-sizing:border-box;padding:7px 8px;border:1px solid var(--dsw-alias-border-l2,rgba(128,131,140,.22));border-radius:8px;background:var(--dsw-alias-bg-base,#fff);min-width:0}
+.dga-commit-head{display:flex;flex-wrap:wrap;align-items:center;gap:3px 6px;min-width:0}
+.dga-hash{display:inline-flex;align-items:center;padding:1px 5px;border-radius:5px;background:var(--dsw-alias-interactive-bg-hover,rgba(127,131,140,.12));color:var(--dsw-alias-label-primary,#15171b);font-family:var(--dsw-font-family-mono,ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace);font-size:10.5px;font-weight:600;line-height:1.55;white-space:nowrap}
+.dga-commit-meta{min-width:0;color:var(--dsw-alias-label-secondary,#61666d);font-size:11px;line-height:16px;overflow-wrap:anywhere}
+.dga-commit-message{margin:0;color:var(--dsw-alias-label-primary,#15171b);font-size:12px;font-weight:500;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
 .dga-result{display:flex;flex-direction:column;gap:4px}
-.dga-result-head{display:flex;align-items:flex-start;gap:7px;min-width:0}
+.dga-result-head{display:flex;align-items:flex-start;gap:6px;min-width:0}
 .dga-result-glyph{display:inline-flex;align-items:center;justify-content:center;flex:none;margin-top:2px;color:var(--dsw-alias-state-success-primary,#16a34a)}
 .dga-result-titles{min-width:0}
-.dga-result-title{margin:0;color:var(--dsw-alias-label-primary,#15171b);font-size:13px;font-weight:650;line-height:1.5;overflow-wrap:anywhere;border-radius:4px}
+.dga-result-title{margin:0;color:var(--dsw-alias-label-primary,#15171b);font-size:12.5px;font-weight:650;line-height:1.5;overflow-wrap:anywhere;border-radius:4px}
 .dga-result-title:focus{outline:none}
 .dga-result-title[data-tone="error"]{color:var(--dsw-alias-label-primary,#15171b)}
-.dga-result-desc{margin:2px 0 0;color:var(--dsw-alias-label-secondary,#61666d);font-size:12px;line-height:1.6;overflow-wrap:anywhere}
-.dga-foot{display:flex;flex:none;align-items:center;justify-content:flex-end;gap:7px;padding:10px 14px 12px;border-top:1px solid var(--dsw-alias-border-l2,rgba(128,131,140,.16))}
-.dga-btn{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:34px;padding:0 12px;border:1px solid transparent;border-radius:9px;font-family:inherit;font-size:12.5px;font-weight:600;line-height:1.2;white-space:nowrap;cursor:pointer;touch-action:manipulation;transition:background-color .12s ease,border-color .12s ease,opacity .12s ease}
+.dga-result-desc{margin:2px 0 0;color:var(--dsw-alias-label-secondary,#61666d);font-size:11.5px;line-height:1.55;overflow-wrap:anywhere}
+.dga-foot{display:flex;flex:none;align-items:center;justify-content:flex-end;gap:6px;padding:8px 0 0;border-top:1px solid var(--dsw-alias-border-l2,rgba(128,131,140,.16))}
+.dga-btn{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:28px;padding:0 12px;border:1px solid transparent;border-radius:8px;font-family:inherit;font-size:12px;font-weight:600;line-height:1.2;white-space:nowrap;cursor:pointer;touch-action:manipulation;transition:background-color .12s ease,border-color .12s ease,opacity .12s ease}
 .dga-btn>svg{display:block;flex:none}
-.dga-btn:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary,#15171b));outline-offset:2px}
 .dga-btn:disabled{opacity:.5;cursor:default}
 .dga-btn[aria-busy="true"]:disabled{opacity:.74;cursor:progress}
 .dga-btn-primary{border-color:var(--dsw-alias-label-primary,#15171b);background:var(--dsw-alias-label-primary,#15171b);color:var(--dsw-alias-bg-base,#fff)}
 @media(hover:hover){.dga-btn-primary:hover:not(:disabled){border-color:var(--dsw-alias-label-secondary,#61666d);background:var(--dsw-alias-label-secondary,#61666d)}}
 .dga-btn-secondary{border-color:var(--dsw-alias-border-l2,rgba(128,131,140,.28));background:transparent;color:var(--dsw-alias-label-primary,#15171b)}
 @media(hover:hover){.dga-btn-secondary:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(127,131,140,.12))}}
-.dga-btn-regenerate{margin-right:auto;padding-left:9px}
+.dga-btn--icon{width:28px;min-width:28px;min-height:28px;padding:0;border-radius:7px}
+.dga-btn-regenerate{margin-right:auto}
 .dga-spinner{display:block;flex:none;animation:dga-spin .8s linear infinite}
 @keyframes dga-spin{to{transform:rotate(360deg)}}
-@keyframes dga-pop{from{opacity:0;transform:translateY(5px) scale(.985)}to{opacity:1;transform:none}}
-@keyframes dga-pulse{0%,100%{opacity:.45}50%{opacity:.95}}
-@media(max-height:900px){
-  .dga-float{--dga-float-top:clamp(140px,28vh,340px);max-height:calc(100vh - var(--dga-float-top) - 150px);max-height:calc(100dvh - var(--dga-float-top) - 150px)}
-}
-@media(max-height:640px){
-  .dga-float{--dga-float-top:clamp(120px,22vh,220px);max-height:calc(100vh - var(--dga-float-top) - 132px);max-height:calc(100dvh - var(--dga-float-top) - 132px)}
-  .dga-body{min-height:84px}
-}
-@media(max-width:640px){
-  .dga-float{--dga-float-top:clamp(120px,20vh,240px);right:8px;width:calc(100vw - 16px);max-height:calc(100vh - var(--dga-float-top) - 140px);max-height:calc(100dvh - var(--dga-float-top) - 140px);border-radius:14px}
-}
 @media(pointer:coarse){
-  .dga-entry{width:44px;height:44px}
-  .dga-icon-btn{width:44px;height:44px}
-  .dga-seg{min-height:40px}
-  .dga-btn{min-height:44px;padding:0 14px}
-  .dga-action{min-height:44px}
-  .dga-link{min-height:36px;padding:0 8px}
-  .dga-files-toggle{min-height:34px;padding:2px 4px}
+  .dga-btn{min-height:40px;padding:0 12px}
+  .dga-btn--icon{width:40px;min-width:40px;min-height:40px;padding:0}
+  .dga-seg{height:32px}
+  .dga-link{min-height:32px;padding:0 7px}
+  .dga-files-toggle{min-height:32px;padding:2px 4px}
 }
 @media(prefers-reduced-motion:reduce){
-  .dga-float,.dga-entry,.dga-icon-btn,.dga-seg,.dga-btn,.dga-caret{animation:none;transition:none}
+  .dga-seg,.dga-btn,.dga-caret{transition:none}
   .dga-spinner{animation-duration:2.4s}
-  .dga-skeleton>span{animation:none;opacity:.7}
-}
-`;
+}`;
 
     //#endregion
 
@@ -1704,29 +1613,28 @@ window.__ModuleLoader__.load({
       });
       ctx.effect(() => () => controller.dispose(), "git-actions: controller");
 
-      ctx.slots.inject("conversation.session.header.utilities", () =>
+      const localeBind = typeof ctx.locale?.bind === "function" ? ctx.locale.bind(NS) : undefined;
+      const sectionLabel = () => {
+        try {
+          const value = typeof localeBind === "function" ? localeBind("sectionTitle") : undefined;
+          if (typeof value === "string" && value.length > 0) return value;
+        } catch {
+          // fall through to the source dictionary
+        }
+        return zh.sectionTitle;
+      };
+
+      ctx.slots.inject("conversation.session.panel.section", () =>
         ctx.slots.register(
           {
-            name: "conversation.session.header.utilities",
+            name: "conversation.session.panel.section",
             id: "git-actions",
             order: 10,
+            label: sectionLabel,
             locale: NS,
             inject: () => ({ controller }),
           },
-          GitActionsEntry,
-        ),
-      );
-
-      ctx.slots.inject("shell.overlay", () =>
-        ctx.slots.register(
-          {
-            name: "shell.overlay",
-            id: "git-actions.panel",
-            order: 40,
-            locale: NS,
-            inject: () => ({ controller }),
-          },
-          GitActionsOverlay,
+          GitActionsSection,
         ),
       );
     }
@@ -1748,8 +1656,7 @@ window.__ModuleLoader__.load({
       normalizeError,
       requestJson,
       createController,
-      GitActionsEntry,
-      GitActionsOverlay,
+      GitActionsSection,
       GitPanel,
       BranchLabel,
       batchNumber,

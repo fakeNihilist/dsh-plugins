@@ -1,6 +1,6 @@
 # dsh-plugins
 
-一组面向 **[DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness)** 的开源插件：让模型自己操作浏览器、在会话内查找、统计 Token 用量、给 Web 界面换上护眼配色并一键切换明暗、点击一次生成局域网手机配对链接与二维码，把任务路由到更合适的会话，在任务完成或等待确认时弹出桌面通知，以及在顶部右侧入口打开浮动面板来查看分支信息、分批提交并上传 Git。
+一组面向 **[DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness)** 的开源插件：让模型自己操作浏览器、在会话内查找、统计 Token 用量、给 Web 界面换上护眼配色并一键切换明暗、点击一次生成局域网手机配对链接与二维码，把任务路由到更合适的会话，在任务完成或等待确认时弹出桌面通知，以及在会话面板内查看分支信息、分批提交并上传 Git。
 
 *Plugins for DeepSeek Harness (DSH) — [English below](#english).*
 
@@ -23,7 +23,7 @@
 | [`notification`](packages/notification) | Host + Web 客户端 | Windows 桌面消息通知：任务完成、等待确认或等待回答时弹出系统通知，两种场景提示音不同；点击通知经本机协议回传并打开对应会话（窗口隐藏时同时唤回）。 |
 | [`usage-stats`](packages/usage-stats) | Host + Web 客户端 | 跨全部会话的 Token 用量统计：当日/累计 Token、缓存命中率、一年活动热力图、每日趋势、按模型明细。只读本地会话日志，数据不出本机。 |
 | [`mobile-quick`](packages/mobile-quick) | Host + Web 客户端 | 独立局域网一键手机访问：点击侧栏「手机扫码」，由插件自带 HTTPS 网关生成一次性配对链接与二维码，手机兑换独立会话后访问 DSH；不依赖 `dsh-mobile`，不开放远程通道。 |
-| [`git-actions`](packages/git-actions) | Host + Web 客户端 | Git 提交与上传面板：会话顶部右侧一个 Git 入口，在会话面板下方打开独立浮动面板。展示分支、上游与 HEAD；提供「提交/上传、分批/一批、中文/英文」三组参数，显示 loading、可编辑提交信息与提交结果。「分批」按文件/模块拆成多次提交；上传在确认后逐批提交并推送当前分支，工作区干净时直接推送现有提交。生成沿用当前会话模型、不写入会话记录；推送不强制、不覆盖远程。 |
+| [`git-actions`](packages/git-actions) | Host + Web 客户端 | Git 提交与上传：以「提交与上传」自定义分区嵌入 DSH 会话面板；展示分支、上游与 HEAD，提供「提交/上传、分批/一批、中文/英文」参数和极简 loading/预览/结果状态。分批按文件或模块多次提交；上传确认后提交并推送当前分支，工作区干净时直接推送。生成沿用当前会话模型、不写入会话记录；推送不强制、不覆盖远程。 |
 
 ### 环境要求
 
@@ -179,7 +179,7 @@ dsh-plugins/
 │  ├─ notification/     # 桌面消息通知（Host + Web 客户端）
 │  ├─ usage-stats/      # Token 用量仪表盘（Host + Web 客户端）
 │  ├─ mobile-quick/     # 独立局域网一次性配对与一键手机扫码（Host + Web 客户端）
-│  └─ git-actions/      # 顶部右侧入口 + 右侧独立 Git 面板：分支信息、分批提交、可选中英文文案与上传（Host + Web 客户端）
+│  └─ git-actions/      # 会话面板内的提交与上传分区：分支信息、分批提交、可选中英文文案与上传（Host + Web 客户端）
 ├─ scripts/
 │  └─ test-all.mjs      # 依次跑每个包的测试
 ├─ LICENSE
