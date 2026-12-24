@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "DeepSeek Harness（DSH）插件合集：Playwright 浏览器工具、会话内聊天搜索、护眼配色与深浅色快捷切换、局域网一键手机扫码、项目级路由代理、桌面消息通知、Token 速度曲线，以及全语料 token 用量统计。",
+  "description": "DeepSeek Harness（DSH）插件合集：Playwright 浏览器工具、会话内搜索、Git 提交与上传、手机扫码、桌面通知、项目级路由代理、护眼主题与深浅切换、Token 速度曲线、token 用量统计。",
   "license": "MIT",
   "author": "fakeNihilist (https://github.com/fakeNihilist)",
   "homepage": "https://github.com/fakeNihilist/dsh-plugins#readme",
