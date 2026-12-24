@@ -24,6 +24,11 @@ test('ensure creates the sidecar, gitignore and default settings', async () => {
     assert.equal(state.settings.autoAsk, 'keep');
     assert.equal(state.settings.trackingDays, 7);
     assert.equal(state.settings.showTurns, false);
+    assert.equal(state.settings.autoBlockDispatchOnCompaction, true);
+    assert.equal(state.settings.compactionBlockCount, 3);
+    assert.equal(state.settings.compactionBlockPercent, 40);
+    assert.deepEqual(state.dispatchBlocked, {});
+    assert.deepEqual(state.positions, {});
     assert.equal(state.settings.routerPrompt, '');
     assert.equal(state.settings.raSystemPrompt, '');
     assert.equal(state.onboarding.status, 'awaiting');
@@ -45,6 +50,81 @@ test('stop/restore and explicit pinning survive a reload', async () => {
     assert.equal(state.pinned.s1, true);
     const reloaded = new ProjectStore(store.project);
     assert.equal((await reloaded.read()).pinned.s1, true);
+  });
+});
+
+test('older auto-stop settings and stops migrate to handoff blocking while staying indexed', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-ra-store-'));
+  try {
+    await mkdir(join(dir, '.dsh_RA'), { recursive: true });
+    await writeFile(
+      join(dir, '.dsh_RA', 'state.json'),
+      JSON.stringify({
+        version: 1,
+        settings: {
+          autoStopIndexOnCompaction: false,
+          compactionStopCount: 5,
+          compactionStopPercent: 55,
+        },
+        stopped: {
+          auto: { at: '2026-12-23T03:00:00.000Z', reason: 'compaction', compactions: 3, percent: 41 },
+          manual: { at: '2026-12-23T03:01:00.000Z', reason: 'manual' },
+        },
+        autoStopOverrides: { old: '2026-01-01T00:00:00.000Z' },
+        positions: { p: { x: 12.5, y: -4 }, bad: { x: 'nope', y: 3 } },
+      }),
+      'utf8',
+    );
+    const store = new ProjectStore(dir);
+    let state = await store.read();
+    assert.equal(state.settings.autoBlockDispatchOnCompaction, false);
+    assert.equal(state.settings.compactionBlockCount, 5);
+    assert.equal(state.settings.compactionBlockPercent, 55);
+    assert.equal(state.settings.autoStopIndexOnCompaction, undefined);
+    assert.equal(state.settings.compactionStopCount, undefined);
+    assert.equal(state.autoStopOverrides, undefined);
+    assert.equal(state.stopped.auto, undefined, 'an old automatic stop becomes indexed again');
+    assert.equal(state.stopped.manual.reason, 'manual');
+    assert.deepEqual(state.dispatchBlocked.auto, {
+      at: '2026-12-23T03:00:00.000Z',
+      reason: 'compaction',
+      compactions: 3,
+      percent: 41,
+    });
+    assert.deepEqual(state.positions, { p: { x: 12.5, y: -4 } });
+
+    await store.clearDispatchBlocks();
+    state = await store.read();
+    assert.deepEqual(state.dispatchBlocked, {});
+    assert.equal(state.stopped.manual.reason, 'manual');
+    assert.equal(state.stopped.auto, undefined);
+
+    await store.setPosition('p', -300, 820);
+    await store.setPosition('c', 40, 0);
+    const reloaded = new ProjectStore(dir);
+    state = await store.read();
+    assert.deepEqual((await reloaded.read()).positions, {
+      p: { x: -300, y: 820 },
+      c: { x: 40, y: 0 },
+    });
+    await store.pruneStateKeep(new Set(['p']));
+    assert.deepEqual((await store.read()).positions, { p: { x: -300, y: 820 } });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('invalid handoff-block settings fall back to defaults', async () => {
+  await withStore(async (store) => {
+    await store.setSettings({
+      autoBlockDispatchOnCompaction: 'yes',
+      compactionBlockCount: 0,
+      compactionBlockPercent: 101,
+    });
+    const state = await new ProjectStore(store.project).read();
+    assert.equal(state.settings.autoBlockDispatchOnCompaction, true);
+    assert.equal(state.settings.compactionBlockCount, 3);
+    assert.equal(state.settings.compactionBlockPercent, 40);
   });
 });
 

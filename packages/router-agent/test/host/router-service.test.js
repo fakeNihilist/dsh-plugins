@@ -52,6 +52,44 @@ function makeEvents(title, turns = 2, start = Date.now() - 3600_000) {
   return events;
 }
 
+/** Append realistic closed compactions; failed attempts also close with `error`. */
+function addCompactions(harness, sessionId, { success = 0, failed = 0 } = {}) {
+  const record = harness.records.get(sessionId);
+  let seq = record.events.reduce((max, item) => Math.max(max, Number(item.seq) || 0), -1) + 1;
+  const time = Date.now();
+  const append = (succeeded) => {
+    const compactionId = `compaction-${sessionId}-${seq}`;
+    record.events.push(event(seq++, 'compaction/start', { compactionId, turn: null }, time));
+    if (succeeded) {
+      record.events.push(
+        event(seq++, 'compaction/summary', { compactionId, turn: null, summary: [] }, time),
+      );
+    }
+    record.events.push(
+      event(
+        seq++,
+        'compaction/end',
+        { compactionId, turn: null, ...(succeeded ? {} : { error: { message: 'summary failed' } }) },
+        time,
+      ),
+    );
+  };
+  for (let index = 0; index < success; index += 1) append(true);
+  for (let index = 0; index < failed; index += 1) append(false);
+  const summary = harness.summaries.get(sessionId);
+  if (summary) summary.updatedAt = Math.max(Date.now(), Number(summary.updatedAt) + 1);
+}
+
+/** Set the fake DSH contextPressure projection to an exact rounded percent. */
+function setOccupancy(harness, sessionId, percent) {
+  const window = 200_000;
+  harness.projectionFor(sessionId).contextPressure = {
+    pressureTokens: Math.round((window * percent) / 100),
+    projectedTokens: Math.round((window * percent) / 100),
+    contextWindow: window,
+  };
+}
+
 async function createHarness() {
   const project = await mkdtemp(join(tmpdir(), 'dsh-ra-host-'));
   const records = new Map();
@@ -237,6 +275,7 @@ async function createHarness() {
       async fork({ sessionId, atSeq }) {
         const id = `session-fork-${nextId++}`;
         addSession(id, { title: '分叉会话', turns: 1, age: 0 });
+        records.get(id).inheritedEventCount = atSeq + 1;
         forks.push({ sessionId, atSeq, childId: id });
         makeAgent(id);
         return { sessionId: id };
@@ -546,6 +585,64 @@ test('a turn/end event refreshes the brief incrementally', async () => {
     const brief = await harness.service.storeFor(harness.project).getBrief('p');
     assert.equal(brief.summarizedThroughSeq, record.events.at(-1).seq);
     assert.match(brief.overview, /旁路追加的新任务/);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('a directly started conversation is indexed while its first turn is still running', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    harness.addSession('blank-idle', { title: '尚未开头', turns: 0, age: 0, blank: true });
+    harness.addSession('direct-live', { title: '直接发起对话', turns: 0, age: 0, blank: true });
+    const record = harness.records.get('direct-live');
+    const now = Date.now();
+    record.events.push(event(0, 'turn/start', { turn: 1 }, now));
+    record.events.push(event(1, 'user/message', {
+      content: [{ type: 'text', text: '直接输入的新任务' }],
+      source: { kind: 'user', rpcId: 'r-direct' },
+      role: 'user',
+      id: 'u-direct',
+    }, now + 1));
+    record.events.push(event(2, 'step/start', { turn: 1, step: 1 }, now + 2));
+    const summary = harness.summaries.get('direct-live');
+    summary.running = true;
+    // DSH's list projection may still say blank while the first turn streams,
+    // and its activity timestamp can lag the live log.
+    summary.blank = true;
+    summary.updatedAt = now - 30 * DAY;
+    const agent = harness.makeAgent('direct-live');
+    agent.status = 'running';
+
+    const beforeTurnEnd = await harness.service.state({ project: harness.project });
+    const row = beforeTurnEnd.tree.sessions.find((item) => item.sessionId === 'direct-live');
+    assert.ok(row, 'the running direct conversation appears before its first turn/end');
+    assert.equal(row.running, true);
+    assert.equal(row.turns, 1);
+    assert.equal(row.title, '直接发起对话');
+    assert.ok(
+      beforeTurnEnd.allSessions.some((item) => item.sessionId === 'direct-live' && item.tracked === true),
+      'the tracking list marks the live conversation as tracked',
+    );
+    assert.equal(
+      beforeTurnEnd.tree.sessions.some((item) => item.sessionId === 'blank-idle'),
+      false,
+      'an idle blank session stays hidden',
+    );
+
+    let collects = 0;
+    const collect = harness.service.collect.bind(harness.service);
+    harness.service.collect = async (...args) => {
+      collects += 1;
+      return collect(...args);
+    };
+    harness.service.onSessionEvent(
+      { id: 'direct-live', header: { cwd: harness.project, agentPreset: 'standard' } },
+      { type: 'user/message', data: { source: { kind: 'user' } } },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 320));
+    assert.ok(collects >= 1, 'a direct user/message schedules a Host refresh before turn/end');
   } finally {
     await harness.cleanup();
   }
@@ -869,7 +966,10 @@ test('fork proposal records atSeq, lineage and the child task', async () => {
     const workspace = harness.workspaces[0];
     assert.ok(workspace.sessionIds.includes(childId), 'fork child must join the Workspace');
     const after = await harness.service.state({ project: harness.project });
-    assert.equal(after.tree.sessions.find((row) => row.sessionId === childId).parentSessionId, 'c');
+    const forkedRow = after.tree.sessions.find((row) => row.sessionId === childId);
+    assert.equal(forkedRow.parentSessionId, 'c');
+    assert.equal(forkedRow.forkAtSeq, boundary.atSeq);
+    assert.equal(forkedRow.forkTurn, boundary.turn);
   } finally {
     await harness.cleanup();
   }
@@ -1883,6 +1983,306 @@ test('attachments reach the Router and target through separate DSH receipts, the
     assert.deepEqual(history.at(-1).attachments, [
       { name: '需求 笔记.txt', bytes: Buffer.byteLength('hello attachment', 'utf8') },
     ]);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('blocks task handoff at three successful compactions and 40% context occupancy while staying indexed', async () => {
+  const harness = await createHarness();
+  try {
+    let state = await harness.waitComplete();
+    assert.equal(state.tree.sessions.find((row) => row.sessionId === 'p').compactions, 0);
+    assert.equal(state.tree.sessions.find((row) => row.sessionId === 'p').dispatchBlocked, false);
+    assert.deepEqual(state.positions, {});
+
+    // Failed attempts do not count as compactions.
+    addCompactions(harness, 'p', { success: 2, failed: 2 });
+    setOccupancy(harness, 'p', 80);
+    state = await harness.service.state({ project: harness.project });
+    let row = state.tree.sessions.find((item) => item.sessionId === 'p');
+    assert.equal(row.compactions, 2);
+    assert.equal(row.context.percent, 80);
+    assert.equal(row.dispatchBlocked, false, 'two successful compactions still receive tasks at 80%');
+
+    // Three compactions alone are not enough below the occupancy threshold.
+    addCompactions(harness, 'p', { success: 1 });
+    setOccupancy(harness, 'p', 39);
+    state = await harness.service.state({ project: harness.project });
+    row = state.tree.sessions.find((item) => item.sessionId === 'p');
+    assert.equal(row.compactions, 3);
+    assert.equal(row.context.percent, 39);
+    assert.equal(row.dispatchBlocked, false, '39% still receives tasks');
+
+    // Missing occupancy is unknown, not zero or high: never auto-stop on it.
+    delete harness.projectionFor('p').contextPressure;
+    state = await harness.service.state({ project: harness.project });
+    row = state.tree.sessions.find((item) => item.sessionId === 'p');
+    assert.equal(row.compactions, 3);
+    assert.equal(row.context.percent, null);
+    assert.equal(row.dispatchBlocked, false, 'unknown occupancy never blocks handoff');
+
+    // Both inclusive thresholds met: keep it indexed and on canvas, but stop
+    // handing new tasks to it.
+    setOccupancy(harness, 'p', 40);
+    state = await harness.service.state({ project: harness.project });
+    row = state.tree.sessions.find((item) => item.sessionId === 'p');
+    assert.ok(row, 'the session stays in the indexed tree');
+    assert.equal(row.dispatchBlocked, true);
+    assert.equal(row.compactions, 3);
+    assert.equal(row.context.percent, 40);
+    assert.deepEqual(state.tree.sessions.map((item) => item.sessionId).sort(), ['c', 'p']);
+    assert.equal(state.tree.edges.length, 1, 'the parent keeps its tree edge');
+    assert.equal(state.tree.trackedCount, 2);
+    assert.equal(state.untracked.some((item) => item.sessionId === 'p'), false);
+    const listed = state.allSessions.find((item) => item.sessionId === 'p');
+    assert.equal(listed.tracked, true);
+    assert.equal(listed.reason, null);
+    assert.equal(listed.compactions, 3);
+    const groups = (await harness.service.allSessions({ all: true })).groups;
+    const groupRow = groups
+      .find((group) => group.project === harness.project)
+      .sessions.find((item) => item.sessionId === 'p');
+    assert.equal(groupRow.tracked, true);
+
+    // RA sees the session for context, plus the explicit handoff flag.
+    const tree = await harness.service.raTree(harness.fakeAgent);
+    assert.equal(tree.sessions.find((item) => item.sessionId === 'p').dispatchBlocked, true);
+    assert.equal(tree.sessions.find((item) => item.sessionId === 'c').dispatchBlocked, false);
+    const brief = await harness.service.raBrief(harness.fakeAgent, 'p');
+    assert.equal(brief.dispatchBlocked, true);
+
+    const saved = await harness.service.storeFor(harness.project).read();
+    assert.equal(saved.stopped.p, undefined);
+    assert.equal(saved.dispatchBlocked.p.reason, 'compaction');
+    assert.equal(saved.dispatchBlocked.p.compactions, 3);
+    assert.equal(saved.dispatchBlocked.p.percent, 40);
+    assert.equal(saved.pinned.p, undefined);
+
+    // The decision is durable; later polls keep it blocked without rewriting it.
+    const again = await harness.service.state({ project: harness.project });
+    assert.equal(again.tree.sessions.find((item) => item.sessionId === 'p').dispatchBlocked, true);
+    assert.equal(
+      (await harness.service.storeFor(harness.project).read()).dispatchBlocked.p.at,
+      saved.dispatchBlocked.p.at,
+    );
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('compaction handoff thresholds are configurable and invalid values are ignored', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    addCompactions(harness, 'p', { success: 3 });
+    setOccupancy(harness, 'p', 45);
+
+    let saved = await harness.service.saveSettings({
+      project: harness.project,
+      settings: { compactionBlockCount: 4 },
+    });
+    assert.equal(saved.settings.compactionBlockCount, 4);
+    let state = await harness.service.state({ project: harness.project });
+    assert.equal(state.tree.sessions.find((item) => item.sessionId === 'p').dispatchBlocked, false, '3 < configured count 4');
+
+    saved = await harness.service.saveSettings({
+      project: harness.project,
+      settings: { compactionBlockCount: 3, compactionBlockPercent: 50 },
+    });
+    assert.equal(saved.settings.compactionBlockPercent, 50);
+    state = await harness.service.state({ project: harness.project });
+    assert.equal(state.tree.sessions.find((item) => item.sessionId === 'p').dispatchBlocked, false, '45% < configured 50%');
+
+    saved = await harness.service.saveSettings({
+      project: harness.project,
+      settings: { compactionBlockCount: 0, compactionBlockPercent: 101 },
+    });
+    assert.equal(saved.settings.compactionBlockCount, 3);
+    assert.equal(saved.settings.compactionBlockPercent, 50);
+
+    await harness.service.saveSettings({
+      project: harness.project,
+      settings: { compactionBlockCount: 3, compactionBlockPercent: 45 },
+    });
+    state = await harness.service.state({ project: harness.project });
+    const row = state.tree.sessions.find((item) => item.sessionId === 'p');
+    assert.equal(row.dispatchBlocked, true);
+    assert.equal(row.context.percent, 45);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('disabling compaction handoff blocking clears automatic blocks but keeps manual stops', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    addCompactions(harness, 'p', { success: 3 });
+    setOccupancy(harness, 'p', 40);
+    await harness.service.storeFor(harness.project).update((draft) => {
+      draft.pinned.p = true;
+    });
+    await harness.service.stop({ project: harness.project, sessionId: 'c' });
+    let state = await harness.service.state({ project: harness.project });
+    assert.equal(state.tree.sessions.find((item) => item.sessionId === 'p').dispatchBlocked, true);
+    assert.equal(state.allSessions.find((item) => item.sessionId === 'c').reason, 'stopped');
+    const disabled = await harness.service.saveSettings({
+      project: harness.project,
+      settings: { autoBlockDispatchOnCompaction: false },
+    });
+    assert.equal(disabled.settings.autoBlockDispatchOnCompaction, false);
+    state = await harness.service.state({ project: harness.project });
+    assert.equal(state.tree.sessions.find((item) => item.sessionId === 'p').dispatchBlocked, false, 'feature off restores handoff');
+    assert.equal(state.allSessions.find((item) => item.sessionId === 'c').reason, 'stopped');
+    let saved = await harness.service.storeFor(harness.project).read();
+    assert.deepEqual(saved.dispatchBlocked, {});
+    assert.equal(saved.pinned.p, true, 'handoff blocking never touches explicit pins');
+    assert.equal(saved.stopped.c.reason, 'manual');
+
+    await harness.service.saveSettings({
+      project: harness.project,
+      settings: { autoBlockDispatchOnCompaction: true },
+    });
+    state = await harness.service.state({ project: harness.project });
+    assert.equal(state.tree.sessions.find((item) => item.sessionId === 'p').dispatchBlocked, true);
+    saved = await harness.service.storeFor(harness.project).read();
+    assert.equal(saved.stopped.c.reason, 'manual', 'manual stops survive feature toggles');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('blocked sessions reject route handoffs from RA and manual dispatch but still allow forks', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    addCompactions(harness, 'p', { success: 3 });
+    setOccupancy(harness, 'p', 50);
+    let state = await harness.service.state({ project: harness.project });
+    const blockedRow = state.tree.sessions.find((item) => item.sessionId === 'p');
+    assert.equal(blockedRow.dispatchBlocked, true);
+
+    await assert.rejects(
+      harness.service.raPropose(harness.fakeAgent, {
+        action: 'route',
+        targetSessionId: 'p',
+        task: '继续这个任务',
+        reason: '看起来相关',
+      }),
+      /不再交给该会话/,
+    );
+    await assert.rejects(
+      harness.service.manual({
+        project: harness.project,
+        task: '手动发给它',
+        action: 'route',
+        targetSessionId: 'p',
+        composer: { mode: 'standard', permissions: 'workspace-write', auto: false },
+      }),
+      (error) => error.status === 409 && error.code === 'dispatch-blocked' && /不再接收新任务/.test(error.message),
+    );
+    assert.equal(harness.prompts.length, 0, 'no blocked route reaches the target');
+
+    // Forking creates a new child and does not hand the task to the blocked source.
+    const boundary = blockedRow.boundaries.at(-1);
+    const fork = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'fork',
+      targetSessionId: 'p',
+      atSeq: boundary.atSeq,
+      task: '从它分叉一个新会话',
+      reason: '保留旧会话，同时在新会话继续',
+    });
+    assert.equal(fork.action, 'fork');
+    assert.equal(fork.confirmRequired, true);
+    const pendingFork = await harness.service.storeFor(harness.project).getProposal(fork.token);
+    assert.equal(pendingFork.targetSessionId, 'p');
+    assert.equal(pendingFork.status, 'pending');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('a pending route proposal is rejected if its target becomes blocked before confirmation', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    addCompactions(harness, 'c', { success: 3 });
+    const pending = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'route',
+      targetSessionId: 'c',
+      task: '稍后执行这个任务',
+      reason: '当前看起来合适',
+    });
+    assert.equal(pending.confirmRequired, true);
+    setOccupancy(harness, 'c', 60);
+    const state = await harness.service.state({ project: harness.project });
+    assert.equal(state.tree.sessions.find((item) => item.sessionId === 'c').dispatchBlocked, true);
+    await assert.rejects(
+      harness.service.confirm({ project: harness.project, token: pending.token }),
+      (error) => error.status === 409 && error.code === 'dispatch-blocked',
+    );
+    assert.equal(harness.prompts.length, 0, 'the blocked target never receives the pending task');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('session node positions persist in the project sidecar and blocked sessions remain movable', async () => {
+  const harness = await createHarness();
+  try {
+    const initial = await harness.waitComplete();
+    assert.deepEqual(initial.positions, {});
+    const placed = await harness.service.api('position', {
+      project: harness.project,
+      sessionId: 'p',
+      x: 123.6,
+      y: -56.4,
+    });
+    assert.deepEqual(placed.position, { x: 124, y: -56 });
+    let state = await harness.service.state({ project: harness.project });
+    assert.deepEqual(state.positions, { p: { x: 124, y: -56 } });
+    assert.deepEqual((await harness.service.storeFor(harness.project).read()).positions, {
+      p: { x: 124, y: -56 },
+    });
+
+    addCompactions(harness, 'p', { success: 3 });
+    setOccupancy(harness, 'p', 40);
+    state = await harness.service.state({ project: harness.project });
+    assert.equal(state.tree.sessions.find((item) => item.sessionId === 'p').dispatchBlocked, true);
+    const moved = await harness.service.setPosition({
+      project: harness.project,
+      sessionId: 'p',
+      x: -320,
+      y: 880,
+    });
+    assert.deepEqual(moved.position, { x: -320, y: 880 });
+    assert.deepEqual((await harness.service.state({ project: harness.project })).positions.p, {
+      x: -320,
+      y: 880,
+    });
+
+    await assert.rejects(
+      harness.service.setPosition({ project: harness.project, sessionId: 'p', x: Infinity, y: 0 }),
+      /节点位置无效/,
+    );
+    await assert.rejects(
+      harness.service.setPosition({ project: harness.project, sessionId: 'p', x: 1e7, y: 0 }),
+      /节点位置无效/,
+    );
+    await assert.rejects(
+      harness.service.setPosition({ project: harness.project, sessionId: 'missing', x: 1, y: 2 }),
+      /不在当前项目的跟踪范围内/,
+    );
+    const cleared = await harness.service.api('resetPositions', { project: harness.project });
+    assert.deepEqual(cleared, { ok: true, positions: {} });
+    assert.deepEqual((await harness.service.state({ project: harness.project })).positions, {});
+    assert.deepEqual((await harness.service.storeFor(harness.project).read()).positions, {});
+    assert.equal(
+      (await harness.service.state({ project: harness.project })).tree.sessions.find((item) => item.sessionId === 'p').dispatchBlocked,
+      true,
+      'resetting positions does not clear handoff blocking',
+    );
   } finally {
     await harness.cleanup();
   }

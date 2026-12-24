@@ -37,21 +37,30 @@ export function sameProject(left, right) {
   return !!left && !!right && norm(left) === norm(right);
 }
 
-/** Extract human and machine facts from one V4 event log. */
-export function analyzeEvents(events) {
+/**
+ * Extract human and machine facts from one V4 event log.
+ *
+ * `inheritedEventCount` is the fork prefix copied from a parent session. Those
+ * events belong to the parent's activity; only compactions appended after the
+ * prefix count toward this session's own compaction policy.
+ */
+export function analyzeEvents(events, inheritedEventCount = 0) {
+  const inherited = Math.max(0, Number(inheritedEventCount) || 0);
   let title = null;
   let turns = 0;
   let lastSeq = -1;
   let lastActiveAt = 0;
   let contextWindow = null;
   let pressure = null;
+  let compactions = 0;
   const boundaries = [];
   const files = new Set();
   const prompts = [];
   const answers = [];
   const open = new Map();
 
-  for (const event of events) {
+  for (let index = 0; index < events.length; index += 1) {
+    const event = events[index];
     lastSeq = Math.max(lastSeq, Number(event.seq) || 0);
     lastActiveAt = Math.max(lastActiveAt, Number(event.time) || 0);
     if (event.type === 'session/title' && typeof event.data?.title === 'string') {
@@ -98,6 +107,13 @@ export function analyzeEvents(events) {
         });
         open.delete(turn);
       }
+    } else if (event.type === 'compaction/end') {
+      // A closed compaction without an error is one successful replacement.
+      // Failed attempts also close with `compaction/end` but carry `error`;
+      // prune-only passes use `compaction/prune` and are not full compactions.
+      // A fork inherits its parent's log prefix; only this session's own
+      // appended compactions belong to its policy count.
+      if (index >= inherited && event.data?.error === undefined) compactions += 1;
     } else if (event.type === 'tool/call') {
       const raw = event.data?.arguments;
       if (typeof raw === 'string') {
@@ -123,6 +139,7 @@ export function analyzeEvents(events) {
     lastActiveAt,
     contextWindow,
     pressure,
+    compactions,
     boundaries,
     files: [...files].slice(0, 24),
     prompts,
@@ -217,7 +234,7 @@ export class SessionReader {
       header: snapshot.session,
       events: snapshot.events ?? [],
       inheritedEventCount: snapshot.inheritedEventCount ?? 0,
-      analysis: analyzeEvents(snapshot.events ?? []),
+      analysis: analyzeEvents(snapshot.events ?? [], snapshot.inheritedEventCount ?? 0),
     };
     cache.set(sessionId, { revision, value });
     if (cache.size > CACHE_LIMIT) {
@@ -292,8 +309,10 @@ export class SessionReader {
       projectionTitle: values.title ?? null,
       updatedAt: lastActiveAt,
       turns: record?.analysis?.turns ?? 0,
+      compactions: record?.analysis?.compactions ?? 0,
       lastSeq: record?.analysis?.lastSeq ?? -1,
       boundaries: record?.analysis?.boundaries ?? [],
+      inheritedEventCount: Number(record?.inheritedEventCount) || 0,
       context,
       running: !!running,
       live: !!summary?.agentAvailable,

@@ -2,6 +2,11 @@ import { join, basename, resolve } from 'node:path';
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { readJson, readJsonLines, readJsonLinesTail, writeBuffer, writeJson, writeJsonLines, appendJsonLine } from './util/json.js';
 import { withFileLock, withLock } from './util/atomic.js';
+import {
+  COMPACTION_BLOCK_DEFAULTS,
+  parseCompactionBlockCount,
+  parseCompactionBlockPercent,
+} from './compaction-policy.js';
 
 const SIDECAR = '.dsh_RA';
 const DAY = 24 * 3600 * 1000;
@@ -34,6 +39,11 @@ const DEFAULT_SETTINGS = {
   routerPrompt: '',
   // Project-local Router Agent system prompt. Empty keeps the built-in policy.
   raSystemPrompt: '',
+  // Stop handing new tasks to a session once it has been successfully
+  // compacted at least `compactionBlockCount` times and its current context
+  // occupancy is at least `compactionBlockPercent`%. The session stays indexed
+  // and visible; unknown occupancy never triggers. Both thresholds are inclusive.
+  ...COMPACTION_BLOCK_DEFAULTS,
   composer: { mode: 'standard', permissions: 'workspace-write', auto: false },
 };
 
@@ -48,6 +58,10 @@ const DEFAULT_STATE = (project) => ({
   tracking: { days: 7 },
   stopped: {},
   pinned: {},
+  // Sessions the compaction policy marked as no longer receiving new tasks.
+  dispatchBlocked: {},
+  // User-arranged Session positions in world coordinates.
+  positions: {},
   lineage: {},
   titles: {},
   settings: structuredClone(DEFAULT_SETTINGS),
@@ -150,11 +164,32 @@ export class ProjectStore {
   normalize(stored) {
     const base = DEFAULT_STATE(this.project);
     if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return base;
+    const savedSettings =
+      stored.settings && typeof stored.settings === 'object' && !Array.isArray(stored.settings)
+        ? stored.settings
+        : {};
     const settings = {
       ...base.settings,
-      ...(stored.settings ?? {}),
-      composer: { ...base.settings.composer, ...(stored.settings?.composer ?? {}) },
+      ...savedSettings,
+      composer: { ...base.settings.composer, ...(savedSettings.composer ?? {}) },
     };
+    // Migrate the short-lived "auto-stop indexing" keys from the previous
+    // build. The policy now keeps indexing and only blocks new task handoffs.
+    if (!Object.hasOwn(savedSettings, 'autoBlockDispatchOnCompaction')
+      && typeof savedSettings.autoStopIndexOnCompaction === 'boolean') {
+      settings.autoBlockDispatchOnCompaction = savedSettings.autoStopIndexOnCompaction;
+    }
+    if (!Object.hasOwn(savedSettings, 'compactionBlockCount')
+      && Object.hasOwn(savedSettings, 'compactionStopCount')) {
+      settings.compactionBlockCount = savedSettings.compactionStopCount;
+    }
+    if (!Object.hasOwn(savedSettings, 'compactionBlockPercent')
+      && Object.hasOwn(savedSettings, 'compactionStopPercent')) {
+      settings.compactionBlockPercent = savedSettings.compactionStopPercent;
+    }
+    delete settings.autoStopIndexOnCompaction;
+    delete settings.compactionStopCount;
+    delete settings.compactionStopPercent;
     // Older sidecars kept the tracking window under `state.tracking.days`.
     // Keep following it until the user saves the new setting.
     if (!stored.settings || !Object.hasOwn(stored.settings, 'trackingDays')) {
@@ -162,6 +197,13 @@ export class ProjectStore {
     }
     if (!AUTO_ASK_VALUES.has(settings.autoAsk)) settings.autoAsk = 'keep';
     if (typeof settings.showTurns !== 'boolean') settings.showTurns = false;
+    if (typeof settings.autoBlockDispatchOnCompaction !== 'boolean') {
+      settings.autoBlockDispatchOnCompaction = base.settings.autoBlockDispatchOnCompaction;
+    }
+    settings.compactionBlockCount =
+      parseCompactionBlockCount(settings.compactionBlockCount) ?? base.settings.compactionBlockCount;
+    settings.compactionBlockPercent =
+      parseCompactionBlockPercent(settings.compactionBlockPercent) ?? base.settings.compactionBlockPercent;
     settings.routerPrompt = typeof settings.routerPrompt === 'string'
       ? settings.routerPrompt.replace(/\u0000/g, '').slice(0, 8000)
       : '';
@@ -176,13 +218,52 @@ export class ProjectStore {
     // upgraded sidecars instead of carrying dead state forward.
     const rest = { ...stored };
     delete rest.lastSeen;
+    delete rest.autoStopOverrides;
+    const stopped = { ...(stored.stopped ?? {}) };
+    const dispatchBlocked = {};
+    if (stored.dispatchBlocked && typeof stored.dispatchBlocked === 'object'
+      && !Array.isArray(stored.dispatchBlocked)) {
+      for (const [sessionId, info] of Object.entries(stored.dispatchBlocked)) {
+        if (!info || typeof info !== 'object') continue;
+        dispatchBlocked[sessionId] = {
+          ...info,
+          reason: 'compaction',
+          compactions: Number(info.compactions) || 0,
+          percent: Number(info.percent) || 0,
+        };
+      }
+    }
+    // Older sidecars represented the compaction policy as an automatic stop.
+    // Restore indexing for those rows and carry the decision into the new
+    // "do not hand more tasks to this session" map instead.
+    for (const [sessionId, info] of Object.entries(stopped)) {
+      if (info?.reason !== 'compaction') continue;
+      if (!dispatchBlocked[sessionId]) {
+        dispatchBlocked[sessionId] = {
+          at: typeof info.at === 'string' ? info.at : new Date().toISOString(),
+          reason: 'compaction',
+          compactions: Number(info.compactions) || 0,
+          percent: Number(info.percent) || 0,
+        };
+      }
+      delete stopped[sessionId];
+    }
+    const positions = {};
+    if (stored.positions && typeof stored.positions === 'object' && !Array.isArray(stored.positions)) {
+      for (const [sessionId, point] of Object.entries(stored.positions)) {
+        if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y)) continue;
+        positions[sessionId] = { x: point.x, y: point.y };
+      }
+    }
     return {
       ...base,
       ...rest,
       project: this.project,
       tracking: { ...base.tracking, ...(stored.tracking ?? {}) },
-      stopped: { ...(stored.stopped ?? {}) },
+      stopped,
       pinned: { ...(stored.pinned ?? {}) },
+      dispatchBlocked,
+      positions,
       lineage: { ...(stored.lineage ?? {}) },
       titles: { ...(stored.titles ?? {}) },
       settings,
@@ -272,6 +353,27 @@ export class ProjectStore {
     });
   }
 
+  /** Clear every compaction-policy dispatch block (manual stops are separate). */
+  async clearDispatchBlocks() {
+    return this.update((state) => {
+      state.dispatchBlocked = {};
+    });
+  }
+
+  /** Persist one Session node's user-arranged world position. */
+  async setPosition(sessionId, x, y) {
+    return this.update((state) => {
+      state.positions[sessionId] = { x, y };
+    });
+  }
+
+  /** Drop every manual Session position so the next layout is fully automatic. */
+  async clearPositions() {
+    return this.update((state) => {
+      state.positions = {};
+    });
+  }
+
   /**
    * Apply a batch of tracking decisions atomically.
    *
@@ -335,6 +437,12 @@ export class ProjectStore {
     return this.update((state) => {
       for (const id of Object.keys(state.summary)) {
         if (!keepIds.has(id)) delete state.summary[id];
+      }
+      for (const id of Object.keys(state.positions)) {
+        if (!keepIds.has(id)) delete state.positions[id];
+      }
+      for (const id of Object.keys(state.dispatchBlocked)) {
+        if (!keepIds.has(id)) delete state.dispatchBlocked[id];
       }
     });
   }

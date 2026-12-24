@@ -5,6 +5,11 @@ import { HttpError } from './http.js';
 import { probeBlockers, probeHost } from './probe.js';
 import { ProjectStore } from './project-store.js';
 import { SessionReader, sameProject } from './session-reader.js';
+import {
+  parseCompactionBlockCount,
+  parseCompactionBlockPercent,
+  shouldBlockDispatch,
+} from './compaction-policy.js';
 import { BriefPipeline } from './brief/summarize.js';
 import { buildForest } from './lineage.js';
 import { readJson } from './util/json.js';
@@ -23,6 +28,8 @@ const RA_TREE_BOUNDARY_LIMIT = 30;
 const RA_BRIEF_BOUNDARY_LIMIT = 200;
 const PROPOSAL_PRUNE_AGE = 7 * DAY;
 const PROJECT_PRUNE_INTERVAL = 10 * 60 * 1000;
+const POSITION_LIMIT = 1_000_000;
+const DISPATCH_BLOCKED_MESSAGE = '该会话已不再接收新任务；可从它分叉或新建会话。';
 const PROJECT_OPS = new Set([
   'ask',
   'confirm',
@@ -34,6 +41,8 @@ const PROJECT_OPS = new Set([
   'stop',
   'restore',
   'settings',
+  'position',
+  'resetPositions',
   'rename',
   'untracked',
   'allSessions',
@@ -382,9 +391,10 @@ export class RouterService {
    * session out of project counts and the untracked list.
    */
   async isBlank(summary) {
-    if (summary.blank === true) return true;
+    const running = this.isSummaryRunning(summary);
+    if (summary.blank === true && !running) return true;
     if (summary.blank === false) return false;
-    if (summary.projections) return false;
+    if (summary.projections && !running) return false;
     const key = `${summary.sessionId}:${summary.updatedAt}`;
     if (this.blankCache.has(key)) return this.blankCache.get(key);
     let blank = false;
@@ -430,7 +440,7 @@ export class RouterService {
       const stopped = !!meta?.stopped?.[summary.sessionId];
       const pinned = !!meta?.pinned?.[summary.sessionId];
       row.sessions += 1;
-      if (!stopped && (updatedAt >= cutoff || pinned)) row.tracked += 1;
+    if (!stopped && (updatedAt >= cutoff || pinned || this.isSummaryRunning(summary))) row.tracked += 1;
       row.lastActiveAt = Math.max(row.lastActiveAt, updatedAt);
       byCwd.set(key, row);
     }
@@ -469,7 +479,7 @@ export class RouterService {
         if (await this.isBlank(summary)) continue;
         const stopped = !!meta.stopped?.[summary.sessionId];
         const pinned = !!meta.pinned?.[summary.sessionId];
-        const fresh = Number(summary.updatedAt) >= cutoff;
+    const fresh = Number(summary.updatedAt) >= cutoff || this.isSummaryRunning(summary);
         const tracked = !stopped && (fresh || pinned);
         let title = meta.titles?.[summary.sessionId]?.title
           ?? summary.projections?.values?.title
@@ -545,13 +555,25 @@ export class RouterService {
     return summary.projections?.values?.agentPreset === 'router' || summary.sessionId === state?.raSessionId;
   }
 
+  /** A running direct conversation is active even before its first turn closes. */
+  isSummaryRunning(summary) {
+    if (!summary) return false;
+    if (summary.running === true) return true;
+    try {
+      return this.ctx.agents?.get?.(summary.sessionId)?.status === 'running';
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * Direct conversations also advance the Router index. `state` polling alone
    * would eventually notice, but a turn/end subscription refreshes the brief
    * within the configured debounce window even when the panel is closed.
    */
   onSessionEvent(session, event) {
-    if (event?.type !== 'turn/end') return;
+    if (event?.type !== 'turn/end' && event?.type !== 'user/message') return;
+    if (event.type === 'user/message' && event.data?.source?.kind !== 'user') return;
     const project = session?.header?.cwd;
     if (!project) return;
     if (session.header.agentPreset === 'router') return;
@@ -573,7 +595,7 @@ export class RouterService {
   /** Collect the tracked and untracked rows for one project. */
   async collect(project, options = {}) {
     const store = this.storeFor(project);
-    const state = await store.read();
+    let state = await store.read();
     // `state()` lists every Session once and shares the snapshot. Filter it
     // here: the tree and the untracked list are per-project, and passing the
     // global list straight through leaked other workspaces' sessions.
@@ -590,7 +612,7 @@ export class RouterService {
     for (const summary of candidates) {
       const stopped = !!state.stopped[summary.sessionId];
       const pinned = !!state.pinned?.[summary.sessionId];
-      const fresh = Number(summary.updatedAt) >= cutoff;
+    const fresh = Number(summary.updatedAt) >= cutoff || this.isSummaryRunning(summary);
       const blank = await this.isBlank(summary);
       if (!stopped && !blank && (fresh || pinned)) {
         trackedSummaries.push(summary);
@@ -618,7 +640,7 @@ export class RouterService {
       }
     }
 
-    const rows = [];
+    let rows = [];
     const readErrors = [];
     for (const summary of trackedSummaries) {
       let record;
@@ -646,6 +668,51 @@ export class RouterService {
       rows.push(row);
     }
 
+    // High-frequency compaction means older turns were already summarized
+    // away repeatedly, so handing another task to the session gets diminishing
+    // returns. Keep it indexed and visible, but mark it as closed for new task
+    // handoffs once both configured thresholds are met.
+    if (state.settings.autoBlockDispatchOnCompaction) {
+      const triggered = rows.filter(
+        (row) =>
+          !state.dispatchBlocked[row.sessionId] &&
+          shouldBlockDispatch(state.settings, {
+            compactions: row.compactions,
+            percent: row.context?.percent,
+          }),
+      );
+      if (triggered.length > 0) {
+        const at = new Date().toISOString();
+        state = await store.update((draft) => {
+          for (const row of triggered) {
+            // Another Host may have blocked the same row between our read and
+            // this serialized write. Keep the first decision and its metadata.
+            if (draft.dispatchBlocked[row.sessionId]) continue;
+            draft.dispatchBlocked[row.sessionId] = {
+              at,
+              reason: 'compaction',
+              compactions: Number(row.compactions) || 0,
+              percent: row.context.percent,
+            };
+          }
+        });
+        for (const row of triggered) {
+          if (state.dispatchBlocked[row.sessionId]?.at !== at) continue;
+          this.ctx.logger?.info?.(
+            '[dsh-router-agent] no longer handing tasks to %s after %d compactions at %d%% context occupancy',
+            row.sessionId,
+            Number(row.compactions) || 0,
+            Number(row.context?.percent) || 0,
+          );
+        }
+      }
+    }
+    for (const row of rows) {
+      row.dispatchBlocked =
+        state.settings.autoBlockDispatchOnCompaction === true
+        && !!state.dispatchBlocked[row.sessionId];
+    }
+
     // Sort by each session's own activity; a child's activity never moves its
     // parent's root position.
     rows.sort((a, b) => a.lastActiveAt - b.lastActiveAt);
@@ -655,6 +722,23 @@ export class RouterService {
     // the parent from the sidecar. Write the resolved edge back onto the public
     // row so the client renders the child under its real parent.
     for (const row of rows) row.parentSessionId = forest.parentOf.get(row.sessionId) ?? null;
+    // A DSH fork inherits the source log prefix up to its cut; the child's
+    // inheritedEventCount is therefore cut+1. Map that inclusive boundary back
+    // to the parent's completed turn so the canvas can attach the fork edge to
+    // the actual branch turn instead of only the parent Session card.
+    const rowsById = new Map(rows.map((row) => [row.sessionId, row]));
+    for (const row of rows) {
+      if (!row.parentSessionId) continue;
+      const inherited = Number(row.inheritedEventCount) || 0;
+      if (inherited <= 0) continue;
+      const parentRow = rowsById.get(row.parentSessionId);
+      if (!parentRow) continue;
+      const cutSeq = inherited - 1;
+      const boundary = parentRow.boundaries.find((item) => Number(item.atSeq) === cutSeq);
+      if (!boundary) continue;
+      row.forkAtSeq = cutSeq;
+      row.forkTurn = Number(boundary.turn);
+    }
     const parentOf = Object.fromEntries(forest.parentOf);
     const edges = rows
       .filter((row) => parentOf[row.sessionId])
@@ -674,6 +758,8 @@ export class RouterService {
         parentSessionId: row.parentSessionId,
         running: row.running,
         turns: row.turns,
+        compactions: row.compactions ?? 0,
+        dispatchBlocked: !!row.dispatchBlocked,
       })),
       ...untracked.map((item) => ({ ...item, tracked: false })),
     ].sort((a, b) => b.lastActiveAt - a.lastActiveAt);
@@ -832,6 +918,7 @@ export class RouterService {
         models: null,
         onboarding: null,
         ra: null,
+        positions: {},
         pending: [],
         history: [],
       };
@@ -888,6 +975,7 @@ export class RouterService {
           }
         : null,
       onboarding: state.onboarding,
+      positions: state.positions ?? {},
       ra: {
         sessionId: state.raSessionId,
         running: await this.raRunning(state),
@@ -907,6 +995,7 @@ export class RouterService {
       lastActiveAt: row.lastActiveAt,
       lastActiveLabel: SessionReader.label(row.lastActiveAt),
       turns: row.turns,
+      compactions: row.compactions ?? 0,
       running: row.running,
       live: row.live,
       context: row.context,
@@ -923,6 +1012,10 @@ export class RouterService {
       permissions: row.permissions,
       pending: target,
       titleSource: row.titleSource,
+      dispatchBlocked: !!row.dispatchBlocked,
+      ...(row.forkTurn === undefined
+        ? {}
+        : { forkTurn: row.forkTurn, forkAtSeq: row.forkAtSeq ?? null }),
     };
   }
 
@@ -1131,6 +1224,7 @@ export class RouterService {
         turns: row.turns,
         running: row.running,
         contextPercent: row.context.percent,
+        dispatchBlocked: !!row.dispatchBlocked,
         boundaryCount: row.boundaries.length,
         boundaries: row.boundaries.slice(-RA_TREE_BOUNDARY_LIMIT).map((boundary) => ({
           turn: boundary.turn,
@@ -1166,6 +1260,7 @@ export class RouterService {
       lastActive: row.lastActiveLabel,
       plan: row.plan,
       permissions: row.permissions,
+      dispatchBlocked: !!row.dispatchBlocked,
     };
   }
 
@@ -1227,6 +1322,11 @@ export class RouterService {
     if (action === 'route' || action === 'fork') {
       const found = await this.findRow(project, args?.targetSessionId);
       target = found.row;
+      if (action === 'route' && target.dispatchBlocked) {
+        throw new Error(
+          `会话 ${target.sessionId} 已标记为不再交给该会话。请选择其他 route 目标，或改用 fork / new。`,
+        );
+      }
       targetLastSeq = target.lastSeq;
       if (action === 'fork') {
         const boundary = args?.atSeq
@@ -1452,6 +1552,10 @@ export class RouterService {
         return this.restore(body);
       case 'settings':
         return this.saveSettings(body);
+      case 'position':
+        return this.setPosition(body);
+      case 'resetPositions':
+        return this.resetPositions(body);
       case 'rename':
         return this.rename(body);
       case 'untracked':
@@ -1811,6 +1915,9 @@ export class RouterService {
     if (action === 'route' || action === 'fork') {
       const found = await this.findRow(project, targetSessionId);
       target = found.row;
+      if (action === 'route' && target.dispatchBlocked) {
+        throw new HttpError(409, 'dispatch-blocked', DISPATCH_BLOCKED_MESSAGE);
+      }
       if (action === 'fork') {
         boundary = atSeq
           ? target.boundaries.find((item) => Number(item.atSeq) === Number(atSeq))
@@ -1937,6 +2044,9 @@ export class RouterService {
       throw new HttpError(400, 'not-retargetable', '只有继续或分叉提议可以更换目标。');
     }
     const { row } = await this.findRow(project, sessionId);
+    if (proposal.action === 'route' && row.dispatchBlocked) {
+      throw new HttpError(409, 'dispatch-blocked', DISPATCH_BLOCKED_MESSAGE);
+    }
     const boundary = proposal.action === 'fork' ? row.boundaries.at(-1) : null;
     if (proposal.action === 'fork' && !boundary) {
       throw new HttpError(400, 'no-boundary', '该会话还没有可作为分叉点的已完成轮次。');
@@ -2110,7 +2220,10 @@ export class RouterService {
     }
     if (proposal.action === 'route') {
       if (!proposal.targetSessionId) throw new HttpError(400, 'no-target', '继续动作缺少目标会话。');
-      await this.findRow(proposal.project, proposal.targetSessionId);
+      const { row } = await this.findRow(proposal.project, proposal.targetSessionId);
+      if (row.dispatchBlocked) {
+        throw new HttpError(409, 'dispatch-blocked', DISPATCH_BLOCKED_MESSAGE);
+      }
       const dispatch = await this.applyDispatchSettings(proposal.targetSessionId, proposal.composer);
       progress.settingsApplied = true;
       await this.promptWithAttachments(store, proposal.targetSessionId, proposal.task, proposal.attachments ?? []);
@@ -2314,9 +2427,42 @@ export class RouterService {
     return { ok: true, items: (await store.history(limit ?? 100)).reverse() };
   }
 
+  /**
+   * Persist one Session card's free-form world position under `.dsh_RA/state.json`.
+   * The session must still be indexed in this project; coordinates are rounded
+   * to whole world pixels and bounded to keep the sidecar and SVG view sane.
+   */
+  async setPosition({ project, sessionId, x, y }) {
+    if (typeof sessionId !== 'string' || !sessionId.trim()) {
+      throw new HttpError(400, 'bad-session', '会话标识无效。');
+    }
+    const nextX = Number(x);
+    const nextY = Number(y);
+    if (
+      !Number.isFinite(nextX) ||
+      !Number.isFinite(nextY) ||
+      Math.abs(nextX) > POSITION_LIMIT ||
+      Math.abs(nextY) > POSITION_LIMIT
+    ) {
+      throw new HttpError(400, 'bad-position', '节点位置无效。');
+    }
+    await this.findRow(project, sessionId);
+    const store = this.storeFor(project);
+    const state = await store.setPosition(sessionId, Math.round(nextX), Math.round(nextY));
+    return { ok: true, sessionId, position: state.positions[sessionId] };
+  }
+
+  /** Clear all manual Session positions in this project (reflow the canvas). */
+  async resetPositions({ project }) {
+    const store = this.storeFor(project);
+    await store.clearPositions();
+    return { ok: true, positions: {} };
+  }
+
   async saveSettings({ project, settings }) {
     const store = this.storeFor(project);
     const state = await store.read();
+    const wasBlockingDispatch = state.settings.autoBlockDispatchOnCompaction === true;
     const has = (key) => !!settings && Object.hasOwn(settings, key);
     const patch = {};
     // Only touch fields the caller actually sent: a partial update must not
@@ -2327,6 +2473,17 @@ export class RouterService {
     if (has('defaultSessionModel')) patch.defaultSessionModel = validModel(settings.defaultSessionModel);
     if (has('autoAsk') && AUTO_ASK_VALUES.has(settings.autoAsk)) patch.autoAsk = settings.autoAsk;
     if (has('showTurns') && typeof settings.showTurns === 'boolean') patch.showTurns = settings.showTurns;
+    if (has('autoBlockDispatchOnCompaction') && typeof settings.autoBlockDispatchOnCompaction === 'boolean') {
+      patch.autoBlockDispatchOnCompaction = settings.autoBlockDispatchOnCompaction;
+    }
+    if (has('compactionBlockCount')) {
+      const count = parseCompactionBlockCount(settings.compactionBlockCount);
+      if (count !== null) patch.compactionBlockCount = count;
+    }
+    if (has('compactionBlockPercent')) {
+      const percent = parseCompactionBlockPercent(settings.compactionBlockPercent);
+      if (percent !== null) patch.compactionBlockPercent = percent;
+    }
     if (has('routerPrompt')) {
       patch.routerPrompt = typeof settings.routerPrompt === 'string'
         ? settings.routerPrompt.replace(/\u0000/g, '').trim().slice(0, this.config.routerPromptMax || 8000)
@@ -2355,6 +2512,16 @@ export class RouterService {
       };
     }
     const saved = await store.setSettings(patch);
+    if (
+      has('autoBlockDispatchOnCompaction') &&
+      typeof settings.autoBlockDispatchOnCompaction === 'boolean' &&
+      (!settings.autoBlockDispatchOnCompaction || !wasBlockingDispatch)
+    ) {
+      // Turning the policy off clears every auto block. Enabling it from off
+      // clears stale carry-over too; the next collect then re-evaluates only
+      // sessions whose current metrics still meet the thresholds.
+      await store.clearDispatchBlocks();
+    }
     if (has('trackingDays') && saved.settings.trackingDays) {
       // Keep the legacy field in sync for older readers, and drop the project
       // list cache so the new window is visible on the next poll.

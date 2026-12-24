@@ -43,6 +43,9 @@ test('fillRouterPrompt expands known variables and keeps unknown tokens', () => 
 
 test('the RA system prompt has its own default and a stable-variable catalog', () => {
   assert.match(DEFAULT_RA_SYSTEM_PROMPT, /Router Agent/);
+  assert.match(DEFAULT_RA_SYSTEM_PROMPT, /你是本项目的 Router Agent/);
+  assert.match(DEFAULT_RA_SYSTEM_PROMPT, /dispatchBlocked: true/);
+  assert.doesNotMatch(DEFAULT_RA_SYSTEM_PROMPT, /Your only job is/);
   assert.match(DEFAULT_RA_SYSTEM_PROMPT, /ra_propose/);
   assert.deepEqual(
     RA_SYSTEM_PROMPT_VARIABLES.map((item) => item.token),

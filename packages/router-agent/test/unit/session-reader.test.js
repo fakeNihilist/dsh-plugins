@@ -75,6 +75,36 @@ test('analyzeEvents extracts title, turns, boundaries, files and pressure', () =
   assert.equal(analysis.lastSeq, 14);
 });
 
+test('analyzeEvents counts only successfully closed compactions', () => {
+  const base = analyzeEvents([
+    ...events,
+    event(15, 'compaction/prune', { shadowedSeqs: [1, 2] }),
+    event(16, 'compaction/start', { compactionId: 'c1', turn: 2 }),
+    event(17, 'compaction/summary', { compactionId: 'c1', turn: 2, summary: [] }),
+    event(18, 'compaction/end', { compactionId: 'c1', turn: 2 }),
+    event(19, 'compaction/start', { compactionId: 'c2', turn: 3 }),
+    event(20, 'compaction/end', { compactionId: 'c2', turn: 3, error: { message: 'cancelled' } }),
+    event(21, 'compaction/start', { compactionId: 'c3', sourceCommandId: 'cmd-1', turn: null }),
+    event(22, 'compaction/summary', { compactionId: 'c3', sourceCommandId: 'cmd-1', summary: [] }),
+    event(23, 'compaction/end', { compactionId: 'c3', sourceCommandId: 'cmd-1', turn: null }),
+  ]);
+  assert.equal(base.compactions, 2, 'failed and prune-only attempts are not compactions');
+  assert.equal(analyzeEvents(events).compactions, 0);
+
+  // A fork inherits its parent's log prefix. Only compactions appended after
+  // the inherited prefix belong to the child's own policy count.
+  const forked = [
+    event(0, 'compaction/start', { turn: null }),
+    event(1, 'compaction/summary', { summary: [] }),
+    event(2, 'compaction/end', { turn: null }),
+    event(3, 'turn/start', { turn: 1 }),
+    event(4, 'compaction/start', { turn: 1 }),
+    event(5, 'compaction/end', { turn: 1 }),
+  ];
+  assert.equal(analyzeEvents(forked).compactions, 2);
+  assert.equal(analyzeEvents(forked, 3).compactions, 1);
+});
+
 test('extractiveBrief produces a useful overview without a model', () => {
   const brief = extractiveBrief(analyzeEvents(events), '登录页表单校验');
   assert.match(brief.overview, /登录页校验误报/);

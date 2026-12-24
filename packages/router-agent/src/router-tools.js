@@ -111,7 +111,7 @@ export function apply(ctx) {
   ctx.tools.register({
     name: 'ra_tree',
     description:
-      'List the tracked sessions of this project with id, title, last activity, turn count, context usage, and available fork boundaries. Start here.',
+      'List the tracked sessions of this project with id, title, last activity, turn count, context usage, dispatchBlocked, and available fork boundaries. Start here.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -154,6 +154,7 @@ export function apply(ctx) {
       files: { type: 'array' },
       boundaries: { type: 'array' },
       context: { type: 'object' },
+      dispatchBlocked: { type: 'boolean' },
     }),
     async execute(args, exec) {
       return clean(await service.raBrief(exec.agent, args?.sessionId));
@@ -198,7 +199,7 @@ export function apply(ctx) {
         },
         targetSessionId: {
           type: 'string',
-          description: 'Target session for route or fork. Must come from ra_tree.',
+          description: 'Target session for route or fork. Must come from ra_tree. A session with dispatchBlocked: true cannot be the target of route, but may still be the source of fork.',
         },
         atSeq: {
           type: 'number',
