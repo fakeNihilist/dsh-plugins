@@ -27,14 +27,18 @@
       "lastActiveAt": 1795,
       "lastActiveLabel": "14:39",
       "turns": 2,
+      "compactions": 0,
       "running": false,
       "live": false,
       "context": { "usedTokens": 62000, "limitTokens": 200000, "percent": 31, "source": "projection" },
       "boundaries": [{ "turn": 1, "atSeq": 9, "label": "登录页表单校验总是误报", "timeLabel": "14:39" }],
       "boundaryCount": 1,
+      "forkTurn": 2,
+      "forkAtSeq": 20,
       "plan": { "active": false, "pending": false },
       "permissions": "workspace-write",
       "pending": false,
+      "dispatchBlocked": false,
       "titleSource": "native"
     }],
     "roots": ["session-..."],
@@ -55,10 +59,14 @@
     "autoAsk": "keep",
     "trackingDays": 7,
     "showTurns": false,
+    "autoBlockDispatchOnCompaction": true,
+    "compactionBlockCount": 3,
+    "compactionBlockPercent": 40,
     "routerPrompt": "",
     "raSystemPrompt": "",
     "composer": { "mode": "standard", "permissions": "workspace-write", "auto": false }
   },
+  "positions": { "session-...": { "x": 124, "y": -56 } },
   "models": {
     "default": { "provider": "deepseek-official", "model": "deepseek-flash", "reasoningEffort": "max" },
     "groups": [{ "id": "deepseek-official", "name": "DeepSeek API", "models": [
@@ -74,14 +82,19 @@
 ```
 
 - 树和 `state.allSessions` 始终只读取 `selectedProject` 的 cwd；`state()` 传入的全局摘要会先按项目过滤，不会跨项目泄漏。切换 `project` 会重建树、未跟踪列表与当前项目会话列表；设置里的“会话索引”通过 `allSessions({all:true})` 按工作区列出全部项目。
-- `allSessions` 是当前项目的全部真实会话（排除 Router 会话、subagent 与空白 starter 会话）；`tracked` 表示当前是否纳入索引，`reason` 为未纳入时的原因：`stopped | older`。`untracked` 是它的兼容子集。
+- `allSessions` 是当前项目的全部真实会话（排除 Router 会话、subagent 与空白 starter 会话）；`tracked` 表示当前是否纳入索引，`reason` 为未纳入时的原因：`stopped | older`；纳入索引的项同时带 `compactions` 与 `dispatchBlocked`。`untracked` 是它的兼容子集。
+- 树行的 `compactions` 是该会话自身的成功压缩次数：只统计 `inheritedEventCount` 之后、不带 `error` 的 `compaction/end`（手动与自动压缩都算；失败的尝试、仅修剪工具输出的 `compaction/prune` 与从父会话继承的前缀不算）。`autoBlockDispatchOnCompaction` 为 `true` 且 `compactions >= compactionBlockCount`、`context.percent >= compactionBlockPercent` 时，Host 在 `collect()` 中把该会话写入 `state.dispatchBlocked[id]` 并在树行标记 `dispatchBlocked: true`；会话**保留索引、画布节点与 brief 刷新**，只是不再接收新任务。`context.percent` 未知（`null`）时不触发；两个比较均含等于。状态一旦写入会保留（即使之后压缩让占用下降）；关闭开关清除自动标记，重新开启按当前指标重新判断。
+- `dispatchBlocked` 的强制语义：RA `ra_tree` 的会话项与 `ra_brief` 返回同一布尔值；RA 的 `ra_propose(action="route")`、`retarget`、用户手动 `route` 以及确认时 `executeProposal` 的最终目标校验，只要目标是 `dispatchBlocked` 就拒绝（RA 工具报错，API 返回 `409 dispatch-blocked`）；`fork` 不向源会话派发，仍允许从被标记会话创建新分支，`new` 不受影响。画布节点以虚线边框和 `data-blocked="true"` 标识。
+- `positions` 是项目内用户拖动过的 Session 卡片世界坐标 `{ [sessionId]: { x, y } }`，保存在 `.dsh_RA/state.json`，由 `position` 操作写入、`resetPositions` 清空。客户端 `buildLayout(rows, mode, { positions })` 覆盖这些 Session 节点，并把同一 `sessionId` 的全部 `turn` 节点按 Session 的位移一起平移（时间轴开启、收起或重新展开时都保持相对位置），未拖动节点继续自动布局；节点移动后边端点、分叉曲线与世界边界随实际位置重算。
 - `models.groups[].models[].reasoning` 是 DSH 模型目录透传的可选思考强度元数据：`efforts[{id,name,description?}]`、`defaultEffort`；不支持 reasoning 的模型没有该字段。`models.default.reasoningEffort` 是部署默认强度，缺省时回退到所选模型的 `defaultEffort`。
 - 根/兄弟顺序由客户端用 `lastActiveAt` 计算；`edges` 是 sidecar 解析后的父子关系。
 - `context` 与 DSH 对话区的上下文指针同一口径：只读取 `contextPressure`，`usedTokens = projectedTokens ?? pressureTokens`，`limitTokens = contextWindow`，`percent = min(100, round(used / window × 100))`。`context.source` 正常为 `projection`；投影或任一字段缺失时为 `unknown`（`usedTokens` / `limitTokens` / `percent` 均为 `null`），不再用日志里的 `assistant/message.usage` 或 `request/context` 另算一个可能不一致的数字。
 - `lastActiveAt` 优先取日志末尾事件时间（不是最后一次用户提问时间）。
-- `boundaries` 最多下发最近 100 条；`boundaryCount` 是完整边界数（分叉选择/校验仍可在服务端使用完整列表）。每项含 `turn / atSeq / label / timeLabel`：`turn` 来自 `turn/end`，空 label 回退为 `第 N 轮`；`timeLabel` 用 Host 本地时间（今天 `HH:mm`、昨天 `昨天`、更早 `M/D`），时间缺失或为 0 时为空字符串。`showTurns` 开启且存在有效轮次时，客户端切换为时间轴泳道布局：按 `lastActiveAt` 旧→新排列会话泳道，泳道内按时间 `T1 → … → Tn → Session`，所有会话卡片与最新轮次对齐到同一右/下前沿；纵向每个会话一列（旧→新从左到右、列内从上到下），横向每个会话一行（旧→新从上到下、行内从左到右）；fork 边从外 gutter 绕行。收起只隐藏轮次节点/边，不移动会话卡片；无有效轮次时回退普通会话树。
+- `boundaries` 最多下发最近 100 条；`boundaryCount` 是完整边界数（分叉选择/校验仍可在服务端使用完整列表）。每项含 `turn / atSeq / label / timeLabel`：`turn` 来自 `turn/end`，空 label 回退为 `第 N 轮`；`timeLabel` 用 Host 本地时间（今天 `HH:mm`、昨天 `昨天`、更早 `M/D`），时间缺失或为 0 时为空字符串。
+- 分叉会话的 `forkTurn` / `forkAtSeq` 只在能从继承前缀定位时出现：`inheritedEventCount > 0` 且父会话在该 `inheritedEventCount - 1`（包含端点）有已完成轮次时，Host 下发对应轮次与序号；原生 DSH fork 和 RA 创建的分叉都适用。`tree.edges` 仍是父/子会话 id 的树关系；客户端在 `showTurns` 开启且该边界轮次可见时，把 fork 边从父会话卡片改接到该轮次节点；轮次关闭/折叠、边界不在最近 100 条或无元数据时回退父会话卡片。
+- `showTurns` 开启且存在有效轮次时，客户端切换为时间轴泳道布局：按 `lastActiveAt` 旧→新排列会话泳道，泳道内按时间 `T1 → … → Tn → Session`，所有会话卡片与最新轮次对齐到同一右/下前沿；纵向每个会话一列（旧→新从左到右、列内从上到下），横向每个会话一行（旧→新从上到下、行内从左到右）；fork 边从对应边界轮次引出，经空闲走廊进入外 gutter 绕到子会话，不穿过其它轮次或卡片。收起只隐藏轮次节点/边，不移动会话卡片；无有效轮次时回退普通会话树。
 - 树行**不包含** brief 的 `overview`，详情里也不渲染概览。
-- `projects[].sessions` 是项目全部可跟踪会话数，`tracked` 是当前跟踪窗口内（或已固定）的数量；项目下拉同时显示两者。`tracked` 只从各项目 sidecar 的 `trackingDays/stopped/pinned` 计算，不会为了计数读取全部项目树。
+- `projects[].sessions` 是项目全部可跟踪会话数，`tracked` 是当前跟踪窗口内（或已固定）的数量；API 字段继续保留，但 Router 面板输入区底栏的工作区下拉只显示工作区名称，不显示这两个计数。`tracked` 只从各项目 sidecar 的 `trackingDays/stopped/pinned` 计算，不会为了计数读取全部项目树。
 - `onboarding.status` 为 `awaiting | running | complete | skipped | failed`。`awaiting` 表示等待用户确认索引；Host 不会自动调用模型。`skipped` 表示用户选择稍后，此时仍可路由。
 - `ra.task` 是当前等待 RA 判断的任务（`task/composer/attachments/at`）；`running` 为 true 时可以取消。panel 不再拉取 RA 对话文本。
 - 显式 `project` 不存在时返回空 `selectedProject`（只读空态）；写操作返回 `404 project-not-found`。
@@ -260,7 +273,23 @@ content-type: application/json
 ```
 
 `stop` 只写 `state.stopped[id]`；不删除会话。父会话停止后，跟踪中的子会话在树里自然成为根。
-`restore` 删除 stopped 并写 `state.pinned[id] = true`，因此更早的会话恢复后也会重新跟踪；新的批量勾选走 `tracking`。
+`restore` 删除 stopped 并写 `state.pinned[id] = true`，因此更早的会话恢复后也会重新跟踪；新的批量勾选走 `tracking`。`stopped` 只表示用户手动停止并移出索引，与压缩规则的 `dispatchBlocked` 相互独立。
+
+### `position`
+
+```json
+{ "op": "position", "project": "...", "sessionId": "session-...", "x": 124, "y": -56 }
+```
+
+用户拖动 Session 卡片松手后调用；`x` / `y` 是画布世界坐标（客户端已按缩放换算），Host 四舍五入为整数并限制绝对值不超过 `1,000,000`，无效值返回 `400 bad-position`。会话必须仍在当前项目的跟踪树中，否则返回 `404 session-not-tracked`。成功返回 `{ ok: true, sessionId, position: { x, y } }` 并写入 `.dsh_RA/state.json` 的 `positions[sessionId]`（跨 Host 原子合并，后一次拖动覆盖同一会话旧位置）；拖动被压缩规则标记的会话也允许。保存时只记录 Session 坐标；读取布局时同一 Session 的所有轮次节点按相同位移随卡片移动。会话被清理时其位置一并清理。
+
+### `resetPositions`
+
+```json
+{ "op": "resetPositions", "project": "..." }
+```
+
+画布缩放条的「重置布局」按钮调用：清空 `.dsh_RA/state.json` 的 `positions`，前端立即丢弃手动坐标并重新按自动布局计算所有 Session 及轮次节点，随后 `refresh` 并适配画布视角。返回 `{ ok: true, positions: {} }`；不修改索引、`stopped`、`dispatchBlocked`、设置或会话历史。保存位置与重置在客户端串行排队，重置后不会被更早的保存覆盖，也不会被重置前开始的轮询把坐标弹回。
 
 ### `settings`
 
@@ -276,13 +305,16 @@ content-type: application/json
     "autoAsk": "keep",
     "trackingDays": 14,
     "showTurns": true,
+    "autoBlockDispatchOnCompaction": true,
+    "compactionBlockCount": 3,
+    "compactionBlockPercent": 40,
     "routerPrompt": "优先继续父会话。",
     "raSystemPrompt": "你是 {{projectName}} 的 Router；必须调用 ra_propose 提交提议。"
   }
 }
 ```
 
-布局只接受 `vertical | horizontal`；模型只接受 `{provider, model, reasoningEffort?}`；`autoAsk` 只接受 `keep | suggest | decide`；`trackingDays` 接受 1–365 的整数；`showTurns` 只接受布尔值（默认 `false`，按项目持久化），开启且存在有效轮次时切换为时间轴泳道布局（按活动时间旧→新排列；会话与最新轮次共享右/下前沿；竖向列内/横向行内按 `T1 → … → Tn → Session`；分叉边绕外 gutter；可从缩放条或会话节点收起/展开，收起不移动卡片）。`routerPrompt` 接受字符串（去 NUL、trim、最多 8000 字），会追加到后续 `ask` / `answer` / `retry` / 自动追问等所有 RA prompt；空串表示使用内置默认提示词。模板支持 `{{project}}` / `{{projectName}}` / `{{task}}` / `{{trackingDays}}` / `{{date}}`，Host 在构建每条 RA prompt 时替换为实时值。`raSystemPrompt` 接受字符串（去 NUL、trim、最多 8000 字），空串表示使用内置 `DEFAULT_RA_SYSTEM_PROMPT`；它按项目替换 `router-agent:policy` 系统提示词段（`interpolate:false`，由 Host 填充变量），支持 `{{project}}` / `{{projectName}}` / `{{trackingDays}}` / `{{date}}`（不含 `{{task}}`）。字段缺省表示「保持不变」，显式 `null` 表示清空并跟随部署默认；只改 `raModel` 不会重置 `layout`。`raModel` 只作用于 Router 对话；`indexModel` 只作用于 brief 构建/刷新（为空时跟随模型目录默认）。`reasoningEffort` 会传递到 RA 的 `agent.model.select`、新建/分叉与索引摘要。保存 `trackingDays` 会同步旧 `state.tracking.days` 并清空项目列表缓存。
+布局只接受 `vertical | horizontal`；模型只接受 `{provider, model, reasoningEffort?}`；`autoAsk` 只接受 `keep | suggest | decide`；`trackingDays` 接受 1–365 的整数；`showTurns` 只接受布尔值（默认 `false`，按项目持久化），开启且存在有效轮次时切换为时间轴泳道布局（按活动时间旧→新排列；会话与最新轮次共享右/下前沿；竖向列内/横向行内按 `T1 → … → Tn → Session`；分叉边绕外 gutter；可从缩放条或会话节点收起/展开，收起不移动卡片）。`routerPrompt` 接受字符串（去 NUL、trim、最多 8000 字），会追加到后续 `ask` / `answer` / `retry` / 自动追问等所有 RA prompt；空串表示使用内置默认提示词。模板支持 `{{project}}` / `{{projectName}}` / `{{task}}` / `{{trackingDays}}` / `{{date}}`，Host 在构建每条 RA prompt 时替换为实时值。`raSystemPrompt` 接受字符串（去 NUL、trim、最多 8000 字），空串表示使用内置 `DEFAULT_RA_SYSTEM_PROMPT`；它按项目替换 `router-agent:policy` 系统提示词段（`interpolate:false`，由 Host 填充变量），支持 `{{project}}` / `{{projectName}}` / `{{trackingDays}}` / `{{date}}`（不含 `{{task}}`）。字段缺省表示「保持不变」，显式 `null` 表示清空并跟随部署默认；只改 `raModel` 不会重置 `layout`。`raModel` 只作用于 Router 对话；`indexModel` 只作用于 brief 构建/刷新（为空时跟随模型目录默认）。`reasoningEffort` 会传递到 RA 的 `agent.model.select`、新建/分叉与索引摘要。保存 `trackingDays` 会同步旧 `state.tracking.days` 并清空项目列表缓存。`autoBlockDispatchOnCompaction` 只接受布尔值（默认 `true`，Router 设置「行为」卡片中的「不再交给该会话」）；`compactionBlockCount` 接受 1–1000 的整数（默认 3）；`compactionBlockPercent` 接受 1–100 的整数（默认 40），无效值忽略。显式保存 `autoBlockDispatchOnCompaction: false` 会清空 `state.dispatchBlocked`（手动 `stopped` 不受影响），该开关从关闭切到开启时也会先清空旧标记，随后 `collect()` 根据当前压缩次数与占用重新判断。旧版 `autoStopIndexOnCompaction` / `compactionStopCount` / `compactionStopPercent` 与 `stopped.reason="compaction"` 会在读取侧车时自动迁移到新键与新 `dispatchBlocked`，旧自动停止的会话重新纳入索引但保持不再接收任务。
 
 ### `rename`
 
@@ -304,8 +336,8 @@ content-type: application/json
 { "op": "refresh", "project": "..." }
 ```
 
-- `allSessions`：不带 `all` 时返回 `{ ok, items }`，列出当前项目全部真实会话及其 `tracked` 状态（兼容旧调用）。`all: true` 时返回 `{ ok, groups }`：每个工作区一组 `{ project, name, tracked, total, lastActiveAt, sessions }`，`sessions` 项含 `sessionId / title / tracked / reason / lastActiveAt / lastActiveLabel / running / parentSessionId`；分组按最近活跃排序，供 Router 设置 → 会话索引使用。`project` 仍须是当前有效项目（用于鉴权/解析），聚合本身不局限于它；不加载各项目 brief，也不触发后台索引。旧 Host 未识别 `all` 时仍返回 `{ items }`（仅当前项目）；客户端用 `collectWorkspaceGroups` 逐个调用旧接口并合成同样的 `groups`，避免空列表。
-- `tracking`：批量应用勾选结果。`project` 指定要操作的工作区；设置页可对多个工作区分别提交。`track` 清除手动停止并写 `pinned`；`untrack` 删除 `pinned` 并写 `stopped`（来自树行的 `parentSessionId` 一并记录）。未知 id 返回 `404 session-not-found`；取消一个不在跟踪范围内的会话返回 `400 session-not-tracked`。成功后返回完整 state。
+- `allSessions`：不带 `all` 时返回 `{ ok, items }`，列出当前项目全部真实会话及其 `tracked` 状态（兼容旧调用）；跟踪中的项带 `compactions` 与 `dispatchBlocked`。`all: true` 时返回 `{ ok, groups }`：每个工作区一组 `{ project, name, tracked, total, lastActiveAt, sessions }`，`sessions` 项含 `sessionId / title / tracked / reason / lastActiveAt / lastActiveLabel / running / parentSessionId`。分组按最近活跃排序，供 Router 设置 → 会话索引使用。`project` 仍须是当前有效项目（用于鉴权/解析），聚合本身不局限于它；不加载各项目 brief，也不触发后台索引。旧 Host 未识别 `all` 时仍返回 `{ items }`（仅当前项目）；客户端用 `collectWorkspaceGroups` 逐个调用旧接口并合成同样的 `groups`，避免空列表。
+- `tracking`：批量应用勾选结果。`project` 指定要操作的工作区；设置页可对多个工作区分别提交。`track` 清除手动 `stopped` 并写 `pinned`；`untrack` 删除 `pinned` 并写 `stopped`（`reason: "manual"`，来自树行的 `parentSessionId` 一并记录）。压缩规则的 `dispatchBlocked` 独立于勾选：取消再勾选不会清除不再交给状态，要恢复派发请关闭对应设置。未知 id 返回 `404 session-not-found`；取消一个不在跟踪范围内的会话返回 `400 session-not-tracked`。成功后返回完整 state。
 - `untracked`：`{ ok, items }`，reason 为 `stopped | older`（兼容旧调用方；UI 使用 `allSessions({all:true})`）。
 - `history`：`{ ok, items }`，最新在前；每条记录包含脱敏后的 `attachments: [{ name, bytes }]`（不保存字节或绝对路径），供派发记录显示附件数量。
 - `onboarding`：`start` 启动或续跑首次索引（已完成的 brief 会跳过）；`skip` 写 `status: skipped`，仍允许路由；`retry` 重新启动 dirty/failed 项。`reset` 仅在 `config.dev` 下可用，把状态置回 `awaiting` 供验收测试使用。
@@ -325,6 +357,15 @@ content-type: application/json
   "tracking": { "days": 7 },
   "stopped": { "session-x": { "at": "...", "reason": "manual" } },
   "pinned": { "session-old": true },
+  "dispatchBlocked": {
+    "session-compacted": {
+      "at": "...",
+      "reason": "compaction",
+      "compactions": 3,
+      "percent": 41
+    }
+  },
+  "positions": { "session-old": { "x": 124, "y": -56 } },
   "lineage": { "session-child": "session-parent" },
   "titles": { "session-x": { "title": "...", "source": "manual", "updatedAt": "..." } },
   "settings": {
@@ -335,6 +376,9 @@ content-type: application/json
     "autoAsk": "keep",
     "trackingDays": 7,
     "showTurns": false,
+    "autoBlockDispatchOnCompaction": true,
+    "compactionBlockCount": 3,
+    "compactionBlockPercent": 40,
     "routerPrompt": "",
     "raSystemPrompt": "",
     "composer": { "mode": "standard", "permissions": "workspace-write", "auto": false }
@@ -345,6 +389,8 @@ content-type: application/json
 ```
 
 `tracking.days` 是旧字段，仍与新 `settings.trackingDays` 同步写入；读取以 `settings.trackingDays` 为准。`lastSeen` 已移除。
+
+`stopped[id]` 只记录用户手动停止（`reason: "manual"`），会让会话移出索引。`dispatchBlocked[id]` 是压缩策略的持久标记：`{ at, reason: "compaction", compactions, percent }`，会话仍被索引并显示，只是不再接收 `route` 任务；它不修改 `stopped` / `pinned`。`positions[id] = { x, y }` 是用户拖动后的世界坐标；没有条目的 Session 继续自动布局。关闭 `autoBlockDispatchOnCompaction` 清空 `dispatchBlocked`，手动 `stopped` 与 `positions` 保留。旧侧车中的 `stopped[id].reason === "compaction"` 读取时迁入 `dispatchBlocked`，`autoStopOverrides` 不再使用。
 
 ### brief
 
