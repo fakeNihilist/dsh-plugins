@@ -519,6 +519,17 @@ test("footer accessible names include the visible label when expanded", () => {
   }
 });
 
+test("footer trigger reserves room for its longer label and primary buttons use theme-safe foreground tokens", () => {
+  const css = I.STYLES;
+  assert.match(css, /\.dmq-trigger\{[^}]*flex:1\.5 1 0;[^}]*margin:0;/u);
+  assert.doesNotMatch(css, /\.dmq-trigger\{[^}]*flex:1 1 auto/u);
+  assert.match(css, /\.dmq-trigger\.is-icon\{[^}]*flex:none/u);
+  assert.match(css, /\.dmq-btn-primary\{[^}]*background:var\(--dsw-alias-button-primary-fill/u);
+  assert.match(css, /\.dmq-btn-primary\{[^}]*color:var\(--dsw-alias-label-primary-foreground/u);
+  assert.doesNotMatch(css, /\.dmq-btn-primary\{[^}]*label-primary-bluish/u);
+  assert.match(css, /\.dmq-btn-primary:hover:not\(:disabled\)\{[^}]*button-primary-hover/u);
+});
+
 test("status announcements describe progress and completion without exposing the link", () => {
   const translate = (key) => I.zh[key];
   assert.equal(
