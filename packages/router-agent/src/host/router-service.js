@@ -12,6 +12,10 @@ import {
 } from './compaction-policy.js';
 import { BriefPipeline } from './brief/summarize.js';
 import { buildForest } from './lineage.js';
+import {
+  formatNewSessionTask,
+  resolveNewSessionHandoff,
+} from './handoff.js';
 import { readJson } from './util/json.js';
 import { redactSecrets } from './util/redact.js';
 import {
@@ -1168,6 +1172,9 @@ export class RouterService {
       await store.removeUploads(staleUploads.map((attachment) => attachment.id)).catch(() => {});
     }
     const policy = autoAskPolicy(state.settings);
+    const handoffLine = state.settings.newSessionHandoff === false
+      ? '新会话交接包已关闭：如果选择 new，不要填写 handoff，新会话只接收任务原文。'
+      : '新会话交接包已开启：如果选择 new，请结合已读 brief 在 handoff 中提供简短交接包（目标、相关事实与决定、涉及文件、未决问题或下一步）；不要编造未读内容，没有可交接背景时可省略。';
     const autoLines =
       nextComposer.auto && policy === 'decide'
         ? ['自动执行已开启：不要使用 ask，请直接在 route / fork / new 中选择一个。']
@@ -1184,6 +1191,7 @@ export class RouterService {
       composerLine(nextComposer),
       attachmentLine(attachments),
       ...customPromptLines(state.settings, { project: store.project, task: text }),
+      handoffLine,
       ...autoLines,
       '',
       '请先用 ra_tree 查看会话；需要时用 ra_brief 看候选会话的分叉边界；然后用 ra_propose 提交恰好一个提议。不要直接回答任务内容。',
@@ -1344,6 +1352,15 @@ export class RouterService {
     if (action === 'ask' && !String(args?.question ?? '').trim()) {
       throw new Error('ra_propose.question is required for ask.');
     }
+    const reason = String(args?.reason ?? '').slice(0, 400);
+    const handoff = action === 'new'
+      ? resolveNewSessionHandoff({
+          enabled: state.settings.newSessionHandoff !== false,
+          handoff: args?.handoff,
+          task,
+          reason,
+        }) || null
+      : null;
     const proposal = {
       token,
       project,
@@ -1362,7 +1379,8 @@ export class RouterService {
       options: Array.isArray(args?.options)
         ? args.options.filter((value) => typeof value === 'string').slice(0, 6)
         : [],
-      reason: String(args?.reason ?? '').slice(0, 400),
+      reason,
+      handoff,
       composer,
       auto: !!composer.auto && action !== 'ask',
       status: 'pending',
@@ -2267,9 +2285,15 @@ export class RouterService {
       if (settings.settings.defaultSessionModel) await this.selectSessionModel(created.sessionId, settings.settings.defaultSessionModel);
       const dispatch = await this.applyDispatchSettings(created.sessionId, proposal.composer);
       progress.settingsApplied = true;
-      await this.promptWithAttachments(store, created.sessionId, proposal.task, proposal.attachments ?? []);
+      const handoff = proposal.handoff ? formatNewSessionTask(proposal.task, proposal.handoff) : proposal.task;
+      await this.promptWithAttachments(store, created.sessionId, handoff, proposal.attachments ?? []);
       progress.sent = true;
-      return { result: 'created', sessionId: created.sessionId, dispatch };
+      return {
+        result: 'created',
+        sessionId: created.sessionId,
+        dispatch,
+        handoff: !!proposal.handoff,
+      };
     }
     throw new HttpError(400, 'bad-action', `Unknown proposal action "${proposal.action}".`);
   }
@@ -2473,6 +2497,9 @@ export class RouterService {
     if (has('defaultSessionModel')) patch.defaultSessionModel = validModel(settings.defaultSessionModel);
     if (has('autoAsk') && AUTO_ASK_VALUES.has(settings.autoAsk)) patch.autoAsk = settings.autoAsk;
     if (has('showTurns') && typeof settings.showTurns === 'boolean') patch.showTurns = settings.showTurns;
+    if (has('newSessionHandoff') && typeof settings.newSessionHandoff === 'boolean') {
+      patch.newSessionHandoff = settings.newSessionHandoff;
+    }
     if (has('autoBlockDispatchOnCompaction') && typeof settings.autoBlockDispatchOnCompaction === 'boolean') {
       patch.autoBlockDispatchOnCompaction = settings.autoBlockDispatchOnCompaction;
     }

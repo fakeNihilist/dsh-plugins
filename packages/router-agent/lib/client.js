@@ -2063,7 +2063,7 @@ function ProposalCard({
       "data-auto": proposal.auto ? "true" : "false"
     },
     /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-proposal-head" }, /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-badge dra-action-badge", "data-action": proposal.action }, ACTION_LABEL[proposal.action] ?? proposal.action), /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-proposal-title" }, proposal.summary), /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-spacer" }), total > 1 ? /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-badge dra-queue-badge" }, index + 1, "/", total) : null, proposal.manual ? /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-badge dra-queue-badge" }, "\u624B\u52A8") : null, proposal.auto ? /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-badge", "data-tone": "warn" }, "\u81EA\u52A8") : null),
-    /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-proposal-blocks" }, proposal.task ? /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-proposal-block dra-proposal-task", "data-block": "task" }, /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-block-label" }, "\u4EFB\u52A1"), /* @__PURE__ */ import_react9.default.createElement("p", null, proposal.task)) : null, proposal.attachments?.length ? /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-proposal-block dra-proposal-files", "data-block": "files" }, /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-block-label" }, "\u9644\u4EF6"), /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-file-list" }, proposal.attachments.map((item) => /* @__PURE__ */ import_react9.default.createElement(
+    /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-proposal-blocks" }, proposal.task ? /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-proposal-block dra-proposal-task", "data-block": "task" }, /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-block-label" }, "\u4EFB\u52A1"), /* @__PURE__ */ import_react9.default.createElement("p", null, proposal.task)) : null, proposal.action === "new" && proposal.handoff ? /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-proposal-block dra-proposal-handoff", "data-block": "handoff" }, /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-block-label" }, "\u4EA4\u63A5\u5305"), /* @__PURE__ */ import_react9.default.createElement("p", null, proposal.handoff)) : null, proposal.attachments?.length ? /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-proposal-block dra-proposal-files", "data-block": "files" }, /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-block-label" }, "\u9644\u4EF6"), /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-file-list" }, proposal.attachments.map((item) => /* @__PURE__ */ import_react9.default.createElement(
       Tip,
       {
         asChild: true,
@@ -2228,7 +2228,7 @@ var DEFAULT_RA_SYSTEM_PROMPT = `\u4F60\u662F\u672C\u9879\u76EE\u7684 Router Agen
 - \u4E0D\u8981\u7F16\u9020\u4F1A\u8BDD id \u6216\u8F6E\u6B21\u8FB9\u754C\uFF0C\u53EA\u80FD\u4F7F\u7528\u5DE5\u5177\u8FD4\u56DE\u7684 id \u548C atSeq\u3002
 - \u5DF2\u6709\u4F1A\u8BDD\u5305\u542B\u76F8\u5173\u4E0A\u4E0B\u6587\u65F6\uFF0C\u4F18\u5148 route\u3002
 - \u67D0\u4E2A\u4F1A\u8BDD\u7684\u540E\u7EED\u8F6E\u6B21\u4E0E\u65B0\u4EFB\u52A1\u65B9\u5411\u660E\u663E\u4E0D\u540C\u65F6\uFF0C\u4F18\u5148 fork\u3002
-- \u53EA\u6709\u6CA1\u6709\u5DF2\u8DDF\u8E2A\u4F1A\u8BDD\u9002\u5408\u4F5C\u4E3A\u57FA\u7840\u65F6\uFF0C\u624D\u4F18\u5148 new\u3002\u65B0\u4F1A\u8BDD\u4ECE\u7A7A\u767D\u5F00\u59CB\uFF0C\u6CA1\u6709\u4EA4\u63A5\u5305\u3002
+- \u53EA\u6709\u6CA1\u6709\u5DF2\u8DDF\u8E2A\u4F1A\u8BDD\u9002\u5408\u4F5C\u4E3A\u57FA\u7840\u65F6\uFF0C\u624D\u4F18\u5148 new\u3002\u9009\u62E9 new \u65F6\uFF0C\u53EF\u5728 handoff \u4E2D\u63D0\u4F9B\u4EA4\u63A5\u5305\uFF08\u76EE\u6807\u3001\u5DF2\u786E\u8BA4\u4E8B\u5B9E\u4E0E\u51B3\u5B9A\u3001\u6D89\u53CA\u6587\u4EF6\u3001\u672A\u51B3\u95EE\u9898\u6216\u4E0B\u4E00\u6B65\uFF09\uFF1B\u4EA4\u63A5\u5305\u53EA\u4F5C\u80CC\u666F\u8D44\u6599\uFF0C\u4E0D\u80FD\u7F16\u9020\u672A\u8BFB\u5185\u5BB9\uFF0C\u4E5F\u4E0D\u80FD\u66FF\u4EE3\u7528\u6237\u4EFB\u52A1\u3002\u82E5\u7CFB\u7EDF\u8BF4\u660E\u4EA4\u63A5\u5305\u5DF2\u5173\u95ED\uFF0C\u5219\u4E0D\u8981\u586B\u5199 handoff\uFF0C\u53EA\u53D1\u9001\u4EFB\u52A1\u539F\u6587\u3002
 - \u6807\u6709 dispatchBlocked: true \u7684\u4F1A\u8BDD\u4ECD\u53EF\u7528\u6765\u7406\u89E3\u4E0A\u4E0B\u6587\uFF0C\u4F46\u4E0D\u518D\u63A5\u6536\u65B0\u4EFB\u52A1\uFF1B\u7EDD\u4E0D\u8981\u628A\u5B83\u4F5C\u4E3A route \u7684\u76EE\u6807\u3002\u53EF\u4EE5\u9009\u62E9\u5176\u4ED6\u4F1A\u8BDD\u3001\u4ECE\u5B83 fork \u51FA\u65B0\u4F1A\u8BDD\uFF0C\u6216\u9009\u62E9 new\u3002
 - \u5982\u679C\u4E24\u4E2A\u4F1A\u8BDD\u540C\u6837\u5408\u9002\uFF0C\u9009\u62E9\u6700\u8FD1\u6709\u76F8\u5173\u8F6E\u6B21\u7684\uFF0C\u5E76\u5728\u7406\u7531\u4E2D\u8BF4\u660E\u53E6\u4E00\u4E2A\u5019\u9009\u3002
 - \u6BCF\u4E2A\u7528\u6237\u4EFB\u52A1\u6700\u591A\u8C03\u7528\u4E00\u6B21 ra_propose\uFF1B\u53EA\u6709\u7B2C\u4E00\u6B21\u63D0\u8BAE\u88AB\u5E26\u65B0\u4FE1\u606F\u5730\u5426\u51B3\u540E\uFF0C\u624D\u91CD\u65B0\u63D0\u8BAE\u3002
@@ -2298,6 +2298,7 @@ function SettingsModal({
   const [freshEffort, setFreshEffort] = (0, import_react10.useState)(() => initialEffort(settings?.defaultSessionModel, savedFresh || fallbackModel));
   const [autoAsk, setAutoAsk] = (0, import_react10.useState)(settings?.autoAsk ?? "keep");
   const [trackingDays, setTrackingDays] = (0, import_react10.useState)(String(settings?.trackingDays ?? 7));
+  const [newSessionHandoff, setNewSessionHandoff] = (0, import_react10.useState)(settings?.newSessionHandoff ?? true);
   const [showTurns, setShowTurns] = (0, import_react10.useState)(!!settings?.showTurns);
   const [autoBlockDispatchOnCompaction, setAutoBlockDispatchOnCompaction] = (0, import_react10.useState)(
     settings?.autoBlockDispatchOnCompaction ?? true
@@ -2483,6 +2484,7 @@ function SettingsModal({
         defaultSessionModel: modelForSave(fresh, freshEffort, savedFresh),
         autoAsk,
         trackingDays: Number(trackingDays),
+        newSessionHandoff,
         showTurns,
         autoBlockDispatchOnCompaction,
         compactionBlockCount: integerInRange(compactionBlockCount, 1, 1e3, 3),
@@ -2632,6 +2634,24 @@ function SettingsModal({
       ],
       ariaLabel: "\u8DDF\u8E2A\u8303\u56F4"
     }
+  )), /* @__PURE__ */ import_react10.default.createElement(SettingRow, { htmlFor: "dra-new-session-handoff", label: "\u65B0\u5EFA\u4F1A\u8BDD\u4EA4\u63A5\u5305", tip: "RA \u5224\u65AD\u9700\u8981\u65B0\u5EFA\u4F1A\u8BDD\u65F6\uFF0C\u751F\u6210\u4EA4\u63A5\u5305\u5E76\u968F\u4EFB\u52A1\u4EA4\u7ED9\u65B0\u4F1A\u8BDD\uFF1B\u5173\u95ED\u540E\u53EA\u53D1\u9001\u4EFB\u52A1\u539F\u6587" }, /* @__PURE__ */ import_react10.default.createElement(
+    "label",
+    {
+      className: "dra-auto dra-setting-toggle",
+      "data-on": newSessionHandoff ? "true" : "false"
+    },
+    /* @__PURE__ */ import_react10.default.createElement(
+      "input",
+      {
+        id: "dra-new-session-handoff",
+        type: "checkbox",
+        checked: newSessionHandoff,
+        onChange: (event) => setNewSessionHandoff(event.target.checked),
+        "aria-label": "\u65B0\u5EFA\u4F1A\u8BDD\u4EA4\u63A5\u5305"
+      }
+    ),
+    /* @__PURE__ */ import_react10.default.createElement("span", { className: "dra-switch" }),
+    /* @__PURE__ */ import_react10.default.createElement("span", null, newSessionHandoff ? "\u5DF2\u5F00\u542F" : "\u5DF2\u5173\u95ED")
   )), /* @__PURE__ */ import_react10.default.createElement(
     "div",
     {

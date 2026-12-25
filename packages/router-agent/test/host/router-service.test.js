@@ -1057,7 +1057,7 @@ test('onboarding resumes and skips briefs already built', async () => {
   }
 });
 
-test('new proposal creates a clean session and applies the model', async () => {
+test('new proposal creates a session with the default handoff and applies the model', async () => {
   const harness = await createHarness();
   try {
     await harness.waitComplete();
@@ -1077,9 +1077,79 @@ test('new proposal creates a clean session and applies the model', async () => {
       harness.workspaces[0].sessionIds.includes(result.result.sessionId),
       'a Router-created Session must join the project Workspace',
     );
-    assert.equal(harness.prompts.at(-1).content[0].text, '一个全新的任务');
+    assert.equal(result.result.handoff, true);
+    const prompt = harness.prompts.at(-1).content[0].text;
+    assert.match(prompt, /^【交接包】\n/);
+    assert.match(prompt, /任务目标：一个全新的任务/);
+    assert.match(prompt, /路由判断：无关/);
+    assert.match(prompt, /\n【本次任务】\n一个全新的任务$/);
     const summary = harness.summaries.get(result.result.sessionId);
     assert.equal(summary.projections.values.title, '全新任务');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('new-session handoff settings, RA text, redaction and opt-out work together', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    const store = harness.service.storeFor(harness.project);
+    assert.equal((await store.read()).settings.newSessionHandoff, true, 'handoff defaults on');
+
+    // Disabled: the new session receives only the task, even if the RA
+    // supplied handoff text in its tool call.
+    const disabled = await harness.service.saveSettings({
+      project: harness.project,
+      settings: { newSessionHandoff: false },
+    });
+    assert.equal(disabled.settings.newSessionHandoff, false);
+    const plain = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'new',
+      task: '关闭交接的新任务',
+      reason: '全新方向',
+      handoff: '这段文字不应被保存或发送',
+    });
+    assert.equal((await store.getProposal(plain.token)).handoff, null);
+    const plainResult = await harness.service.confirm({ project: harness.project, token: plain.token });
+    assert.equal(plainResult.result.handoff, false);
+    assert.equal(harness.prompts.at(-1).content[0].text, '关闭交接的新任务');
+
+    // Enabled: explicit RA handoff is stored, redacted, previewable through the
+    // proposal and prepended to the original task.
+    const enabled = await harness.service.saveSettings({
+      project: harness.project,
+      settings: { newSessionHandoff: true },
+    });
+    assert.equal(enabled.settings.newSessionHandoff, true);
+    const secret = 'sk-1234567890abcdef';
+    const withHandoff = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'new',
+      task: '按新的口径做登录页校验',
+      reason: '与旧会话方向不同',
+      handoff: `目标：完成登录页校验\n决定：沿用已验证的表单口径\n临时密钥 ${secret}\n未决：是否需要记住登录态`,
+    });
+    const saved = await store.getProposal(withHandoff.token);
+    assert.match(saved.handoff, /目标：完成登录页校验/);
+    assert.match(saved.handoff, /未决：是否需要记住登录态/);
+    assert.ok(!saved.handoff.includes(secret), 'the stored handoff is redacted');
+    assert.match(saved.handoff, /sk-\*\*\*/);
+    const result = await harness.service.confirm({ project: harness.project, token: withHandoff.token });
+    assert.equal(result.result.handoff, true);
+    const prompt = harness.prompts.at(-1).content[0].text;
+    assert.match(prompt, /^【交接包】\n目标：完成登录页校验/);
+    assert.match(prompt, /决定：沿用已验证的表单口径/);
+    assert.ok(!prompt.includes(secret), 'the delivered handoff is redacted');
+    assert.match(prompt, /\n【本次任务】\n按新的口径做登录页校验$/);
+
+    // User-driven manual NEW is not an RA judgment and stays task-only.
+    await harness.service.manual({
+      project: harness.project,
+      task: '手动新建原文',
+      action: 'new',
+      composer: { mode: 'standard', permissions: 'workspace-write', auto: false },
+    });
+    assert.equal(harness.prompts.at(-1).content[0].text, '手动新建原文');
   } finally {
     await harness.cleanup();
   }
@@ -1102,7 +1172,9 @@ test('auto mode executes without confirmation and is recorded as auto', async ()
     });
     assert.equal(proposal.confirmRequired, false);
     assert.equal(proposal.executed, true);
-    assert.equal(harness.prompts.at(-1).content[0].text, '自动任务');
+    assert.match(harness.prompts.at(-1).content[0].text, /【交接包】/);
+    assert.match(harness.prompts.at(-1).content[0].text, /\n【本次任务】\n自动任务$/);
+    assert.equal(proposal.result.handoff, true);
     const rows = await harness.service.storeFor(harness.project).history(10);
     assert.equal(rows.at(-1).mode, 'auto');
     assert.equal(rows.at(-1).result, 'auto');

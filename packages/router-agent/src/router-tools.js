@@ -191,7 +191,7 @@ export function apply(ctx) {
         action: {
           type: 'string',
           enum: ['route', 'fork', 'new', 'ask'],
-          description: 'route = continue a session; fork = branch at a boundary; new = clean session; ask = ask the user.',
+          description: 'route = continue a session; fork = branch at a boundary; new = clean session (optionally with a handoff pack); ask = ask the user.',
         },
         task: {
           type: 'string',
@@ -208,6 +208,10 @@ export function apply(ctx) {
         title: {
           type: 'string',
           description: 'Optional short title for a new or forked session.',
+        },
+        handoff: {
+          type: 'string',
+          description: 'For new only: optional concise handoff pack for the new session. Summarize the goal, relevant facts and decisions from briefs you read, files involved, and open questions or next steps. Never invent unread facts. When the project setting is off it is ignored.',
         },
         question: {
           type: 'string',

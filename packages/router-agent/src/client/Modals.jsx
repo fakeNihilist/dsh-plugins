@@ -116,6 +116,7 @@ export function SettingsModal({
   const [freshEffort, setFreshEffort] = useState(() => initialEffort(settings?.defaultSessionModel, savedFresh || fallbackModel));
   const [autoAsk, setAutoAsk] = useState(settings?.autoAsk ?? 'keep');
   const [trackingDays, setTrackingDays] = useState(String(settings?.trackingDays ?? 7));
+  const [newSessionHandoff, setNewSessionHandoff] = useState(settings?.newSessionHandoff ?? true);
   const [showTurns, setShowTurns] = useState(!!settings?.showTurns);
   const [autoBlockDispatchOnCompaction, setAutoBlockDispatchOnCompaction] = useState(
     settings?.autoBlockDispatchOnCompaction ?? true,
@@ -328,6 +329,7 @@ export function SettingsModal({
         defaultSessionModel: modelForSave(fresh, freshEffort, savedFresh),
         autoAsk,
         trackingDays: Number(trackingDays),
+        newSessionHandoff,
         showTurns,
         autoBlockDispatchOnCompaction,
         compactionBlockCount: integerInRange(compactionBlockCount, 1, 1000, 3),
@@ -522,6 +524,22 @@ export function SettingsModal({
                     ]}
                     ariaLabel="跟踪范围"
                   />
+                </SettingRow>
+                <SettingRow htmlFor="dra-new-session-handoff" label="新建会话交接包" tip="RA 判断需要新建会话时，生成交接包并随任务交给新会话；关闭后只发送任务原文">
+                  <label
+                    className="dra-auto dra-setting-toggle"
+                    data-on={newSessionHandoff ? 'true' : 'false'}
+                  >
+                    <input
+                      id="dra-new-session-handoff"
+                      type="checkbox"
+                      checked={newSessionHandoff}
+                      onChange={(event) => setNewSessionHandoff(event.target.checked)}
+                      aria-label="新建会话交接包"
+                    />
+                    <span className="dra-switch" />
+                    <span>{newSessionHandoff ? '已开启' : '已关闭'}</span>
+                  </label>
                 </SettingRow>
                 <div
                   className="dra-settings-card"

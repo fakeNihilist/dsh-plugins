@@ -39,6 +39,9 @@ const DEFAULT_SETTINGS = {
   routerPrompt: '',
   // Project-local Router Agent system prompt. Empty keeps the built-in policy.
   raSystemPrompt: '',
+  // When the Router Agent chooses `new`, generate a handoff pack with the
+  // target task by default. The switch is snapshotted onto each new proposal.
+  newSessionHandoff: true,
   // Stop handing new tasks to a session once it has been successfully
   // compacted at least `compactionBlockCount` times and its current context
   // occupancy is at least `compactionBlockPercent`%. The session stays indexed
@@ -197,6 +200,9 @@ export class ProjectStore {
     }
     if (!AUTO_ASK_VALUES.has(settings.autoAsk)) settings.autoAsk = 'keep';
     if (typeof settings.showTurns !== 'boolean') settings.showTurns = false;
+    if (typeof settings.newSessionHandoff !== 'boolean') {
+      settings.newSessionHandoff = base.settings.newSessionHandoff;
+    }
     if (typeof settings.autoBlockDispatchOnCompaction !== 'boolean') {
       settings.autoBlockDispatchOnCompaction = base.settings.autoBlockDispatchOnCompaction;
     }

@@ -142,11 +142,25 @@ test('registered tools call the Router service with the executing agent', async 
   await harness.registered.get('ra_brief').execute({ sessionId: 's' }, { agent });
   assert.deepEqual(harness.service.calls.at(-1), ['brief', agent, 's']);
   const proposal = await harness.registered.get('ra_propose').execute(
-    { action: 'new', reason: 'because' },
+    { action: 'new', reason: 'because', handoff: '目标：新任务' },
     { agent },
   );
   assert.equal(proposal.token, 'tok');
-  assert.deepEqual(harness.service.calls.at(-1), ['propose', agent, { action: 'new', reason: 'because' }]);
+  assert.deepEqual(harness.service.calls.at(-1), [
+    'propose',
+    agent,
+    { action: 'new', reason: 'because', handoff: '目标：新任务' },
+  ]);
+});
+
+test('ra_propose exposes the optional new-session handoff parameter', () => {
+  const harness = makeCtx();
+  apply(harness.ctx);
+  const definition = harness.registered.get('ra_propose');
+  assert.equal(definition.parameters.properties.handoff.type, 'string');
+  assert.match(definition.parameters.properties.handoff.description, /For new only/);
+  assert.match(definition.parameters.properties.handoff.description, /setting is off/);
+  assert.equal(definition.parameters.additionalProperties, false);
 });
 
 test('ra_tree describes includeStopped as a count, not a session list', () => {

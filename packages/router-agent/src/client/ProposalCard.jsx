@@ -97,6 +97,13 @@ export function ProposalCard({
           </div>
         ) : null}
 
+        {proposal.action === 'new' && proposal.handoff ? (
+          <div className="dra-proposal-block dra-proposal-handoff" data-block="handoff">
+            <span className="dra-block-label">交接包</span>
+            <p>{proposal.handoff}</p>
+          </div>
+        ) : null}
+
         {proposal.attachments?.length ? (
           <div className="dra-proposal-block dra-proposal-files" data-block="files">
             <span className="dra-block-label">附件</span>

@@ -45,7 +45,10 @@ test('the RA system prompt has its own default and a stable-variable catalog', (
   assert.match(DEFAULT_RA_SYSTEM_PROMPT, /Router Agent/);
   assert.match(DEFAULT_RA_SYSTEM_PROMPT, /你是本项目的 Router Agent/);
   assert.match(DEFAULT_RA_SYSTEM_PROMPT, /dispatchBlocked: true/);
+  assert.match(DEFAULT_RA_SYSTEM_PROMPT, /handoff/);
+  assert.match(DEFAULT_RA_SYSTEM_PROMPT, /交接包/);
   assert.doesNotMatch(DEFAULT_RA_SYSTEM_PROMPT, /Your only job is/);
+  assert.doesNotMatch(DEFAULT_RA_SYSTEM_PROMPT, /没有交接包/);
   assert.match(DEFAULT_RA_SYSTEM_PROMPT, /ra_propose/);
   assert.deepEqual(
     RA_SYSTEM_PROMPT_VARIABLES.map((item) => item.token),

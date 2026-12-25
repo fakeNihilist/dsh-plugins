@@ -1248,6 +1248,9 @@ async function main() {
       return {
         hasAutoAsk: !!document.querySelector('#dra-auto-ask'),
         hasTracking: !!document.querySelector('#dra-tracking-days'),
+        hasNewSessionHandoff: !!document.querySelector('#dra-new-session-handoff'),
+        newSessionHandoffChecked: Boolean(document.querySelector('#dra-new-session-handoff')?.checked),
+        newSessionHandoffLabel: document.querySelector('#dra-new-session-handoff')?.closest('.dra-setting-toggle')?.innerText?.trim() ?? '',
         hasBlockDispatch: !!document.querySelector('#dra-block-dispatch-compaction'),
         hasCompactionBlockCount: !!document.querySelector('#dra-compaction-block-count'),
         hasCompactionBlockPercent: !!document.querySelector('#dra-compaction-block-percent'),
@@ -1262,7 +1265,7 @@ async function main() {
         cardHeadHeight: document.querySelector('[data-settings-card="compaction-dispatch"] .dra-settings-card-head')?.getBoundingClientRect().height ?? 0,
         cardGap: (() => {
           const card = document.querySelector('[data-settings-card="compaction-dispatch"]');
-          const tracking = document.querySelector('#dra-tracking-days')?.closest('.dra-setting-row');
+          const tracking = document.querySelector('#dra-new-session-handoff')?.closest('.dra-setting-row');
           return card && tracking ? card.getBoundingClientRect().top - tracking.getBoundingClientRect().bottom : 0;
         })(),
         cardTitleAboveRows: (() => {
@@ -1281,6 +1284,9 @@ async function main() {
     })()`);
     assert.equal(settingsBehavior.hasAutoAsk, true, 'settings expose the auto-ask policy');
     assert.equal(settingsBehavior.hasTracking, true, 'settings expose the tracking window');
+    assert.equal(settingsBehavior.hasNewSessionHandoff, true, 'settings expose the new-session handoff switch');
+    assert.equal(settingsBehavior.newSessionHandoffChecked, true, 'new-session handoff defaults on');
+    assert.match(settingsBehavior.newSessionHandoffLabel, /已开启/);
     assert.equal(settingsBehavior.hasBlockDispatch, true, 'settings expose compaction handoff blocking');
     assert.equal(settingsBehavior.hasCompactionBlockCount, true, 'settings expose the compaction count threshold');
     assert.equal(settingsBehavior.hasCompactionBlockPercent, true, 'settings expose the occupancy threshold');
@@ -1296,18 +1302,30 @@ async function main() {
     assert.equal(settingsBehavior.cardTitleAboveRows, true, 'the title sits above all grouped controls');
     assert.ok(settingsBehavior.cardGap >= 10, `the threshold card is separated from the preceding row, got ${settingsBehavior.cardGap}px`);
     assert.equal(settingsBehavior.hasRaModel, false, 'model controls belong to the model group');
-    assert.equal(settingsBehavior.rows, 5);
+    assert.equal(settingsBehavior.rows, 6);
     assert.equal(settingsBehavior.height, settingsMenu.height, 'the dialog height stays fixed on the behavior group');
     assert.equal(settingsBehavior.selectWidths.length, 2);
     assert.ok(settingsBehavior.selectWidths.every((width) => width >= 160 && width <= 172), `behavior dropdowns are reduced to the compact column, got ${settingsBehavior.selectWidths}`);
     assert.equal(settingsBehavior.descriptions.length, 0);
-    assert.equal(settingsBehavior.infoTips, 5, 'behavior rows explain details through info tooltips');
+    assert.equal(settingsBehavior.infoTips, 6, 'behavior rows explain details through info tooltips');
     assert.match(settingsBehavior.text, /自动执行追问/);
     assert.match(settingsBehavior.text, /跟踪范围/);
+    assert.match(settingsBehavior.text, /新建会话交接包/);
     assert.match(settingsBehavior.text, /不再交给该会话/);
     assert.match(settingsBehavior.text, /压缩次数阈值/);
     assert.match(settingsBehavior.text, /占用阈值/);
     await screenshot('03-settings-behavior');
+    await evaluate("document.querySelector('#dra-new-session-handoff')?.click()");
+    await sleep(80);
+    const handoffOff = await evaluate(`(() => ({
+      checked: Boolean(document.querySelector('#dra-new-session-handoff')?.checked),
+      text: document.querySelector('#dra-new-session-handoff')?.closest('.dra-setting-toggle')?.innerText?.trim() ?? '',
+      on: document.querySelector('#dra-new-session-handoff')?.closest('.dra-setting-toggle')?.dataset.on ?? '',
+    }))()`);
+    assert.deepEqual(handoffOff, { checked: false, text: '已关闭', on: 'false' });
+    await evaluate("document.querySelector('#dra-new-session-handoff')?.click()");
+    await sleep(80);
+    assert.equal(await evaluate("document.querySelector('#dra-new-session-handoff')?.checked"), true);
     // Prompt group: two tabs (Router prompt / RA system prompt), each with its
     // own default, variable tags, reset button and concise explanation.
     await evaluate("document.querySelector('[data-settings-tab=\\\"prompt\\\"]')?.click()");
@@ -2800,7 +2818,7 @@ async function main() {
     await evaluate("document.querySelector('[data-reset-layout]')?.click()");
     await waitFor(
       evaluate,
-      `Math.abs(parseFloat(document.querySelector('.dra-node[data-session-id="${dragNode.sessionId}"]')?.style.left ?? 'NaN') - ${dragNode.beforeLeft}) < 1`,
+      `Math.abs(parseFloat(document.querySelector('.dra-node[data-session-id="${dragNode.sessionId}"]')?.style.left ?? 'NaN') - ${dragNode.beforeLeft}) < 1 && document.querySelector('[data-reset-layout]')?.disabled === false`,
       8000,
     );
     const afterReset = await fetchJson(`${server.base}/api/router/state?project=${encodeURIComponent(PROJECT)}`, server.cookie);
