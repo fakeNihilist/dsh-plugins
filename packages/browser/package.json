@@ -37,7 +37,7 @@
     "install.ps1"
   ],
   "scripts": {
-    "test": "node --test test/policy.test.mjs test/target.test.mjs test/format.test.mjs",
+    "test": "node --test test/policy.test.mjs test/target.test.mjs test/format.test.mjs test/network-proxy.test.mjs",
     "test:contract": "node --preserve-symlinks --preserve-symlinks-main --test test/plugin.test.mjs test/cordis.test.mjs test/host-schema.test.mjs test/tools.test.mjs",
     "smoke": "node test/smoke.mjs",
     "install:desktop": "powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Profile desktop"

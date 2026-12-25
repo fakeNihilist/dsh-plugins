@@ -10,7 +10,7 @@
 - 用 ARIA 快照观察主页面与全部 iframe（含 Shadow DOM），或按目标读取文本、HTML、属性、输入值与位置。
 - 基于最新快照定位元素，执行点击、输入、按键、勾选、选择、悬停、滚动、拖拽等操作，支持等待导航；页面脚本求值默认允许，可用配置关闭。
 - 截图（整页或元素）、列出并保存下载、处理 JavaScript 对话框、录制 WebM（可附带操作 DSL）。
-- 目的地策略：`allowPrivateNetwork` 默认 `loopback`（只允许 localhost/127.0.0.1/::1）；`all` 放行私有地址但仍拒绝云元数据；`none` 拒绝所有非公网目的地。主机名在导航前解析。
+- 目的地策略：`allowPrivateNetwork` 默认 `loopback`（只允许 localhost/127.0.0.1/::1）；`all` 放行私有地址但仍拒绝云元数据；`none` 拒绝所有非公网目的地。所有 HTTP(S)/WebSocket 请求经请求层检查和本地策略代理解析并固定到已校验 IP，覆盖重定向、子资源、fetch、iframe、下载、弹窗；文件 URL 另由 `allowFileUrls` 控制。
 - 截图、下载、录制与可选的 Cookie 状态保存在会话工作区的 `.dsh-browser/`。
 
 注册十个模型工具：`browser_open`、`browser_tabs`、`browser_snapshot`、`browser_read`、`browser_act`、`browser_capture`、`browser_dialog`、`browser_download`、`browser_record`、`browser_view`。

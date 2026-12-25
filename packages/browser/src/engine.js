@@ -15,7 +15,14 @@ import { promises as fs } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { chromium } from 'playwright-core'
 import { browserLaunchCandidates, describeLaunchCandidate } from './chromium.js'
-import { BrowserPolicyError, assertAllowedUrl, resolveArtifactPath, sanitizeFilename } from './policy.js'
+import { NetworkPolicyProxy } from './network-proxy.js'
+import {
+  BrowserPolicyError,
+  assertAllowedNetworkUrl,
+  assertAllowedUrl,
+  resolveArtifactPath,
+  sanitizeFilename,
+} from './policy.js'
 
 /** Viewport limits shared with the ZCode browser contract. */
 export const VIEWPORT_LIMITS = Object.freeze({
@@ -68,6 +75,55 @@ function siteKey(value) {
   }
 }
 
+/** Whether a request URL uses a scheme this policy knows how to classify. */
+function isPolicyNetworkUrl(value) {
+  try {
+    return ['http:', 'https:', 'file:'].includes(new URL(value).protocol)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Install the network policy at the BrowserContext request layer. This covers
+ * redirects, subresources, fetch/XHR, iframes, downloads and popups — not just
+ * the top-level navigation URL checked before/after a tool call.
+ */
+export async function installContextPolicy(context, config, log) {
+  await context.route('**/*', async (route) => {
+    const url = route.request().url()
+    if (!isPolicyNetworkUrl(url)) {
+      await route.continue().catch(() => {})
+      return
+    }
+    try {
+      await assertAllowedNetworkUrl(url, config)
+      await route.continue()
+    } catch (error) {
+      log?.warn?.('browser request blocked by policy', {
+        url,
+        error: error instanceof Error ? error.message : String(error),
+      })
+      await route.abort('blockedbyclient').catch(() => {})
+    }
+  })
+  if (typeof context.routeWebSocket === 'function') {
+    await context.routeWebSocket('**/*', async (websocket) => {
+      const url = websocket.url()
+      try {
+        await assertAllowedNetworkUrl(url, config)
+        websocket.connectToServer()
+      } catch (error) {
+        log?.warn?.('browser websocket blocked by policy', {
+          url,
+          error: error instanceof Error ? error.message : String(error),
+        })
+        await websocket.close({ code: 1008, reason: 'policy_denied' }).catch(() => {})
+      }
+    })
+  }
+}
+
 /** One session's browser context and tabs. */
 export class SessionBrowser {  /** @param {{ manager: object, sessionId: string, context: object, cwd: string, config: object, log: object }} input */
   constructor(input) {
@@ -88,10 +144,38 @@ export class SessionBrowser {  /** @param {{ manager: object, sessionId: string,
     this.adopted = new WeakSet()
 
     this.context.on('page', (page) => {
-      const record = this.adopt(page)
-      this.activeTabId = record.id
-      this.touch()
+      void this.adoptPopup(page)
     })
+  }
+
+  /** Adopt a popup only after its URL has passed the network policy. */
+  async adoptPopup(page) {
+    if (this.closed || this.adopted.has(page)) return
+    try {
+      await page.waitForLoadState('domcontentloaded', {
+        timeout: Math.min(Number(this.config.navigationTimeoutMs) || 5000, 5000),
+      })
+    } catch {
+      // A blocked/slow popup still gets validated against its current URL below.
+    }
+    if (this.closed || this.adopted.has(page) || page.isClosed?.()) return
+    const url = page.url()
+    if (url && url !== 'about:blank') {
+      try {
+        await assertAllowedNetworkUrl(url, this.config)
+      } catch (error) {
+        this.log?.warn?.('browser popup closed by policy', {
+          url,
+          error: error instanceof Error ? error.message : String(error),
+        })
+        await page.close({ runBeforeUnload: false }).catch(() => {})
+        return
+      }
+    }
+    if (this.closed || this.adopted.has(page) || page.isClosed?.()) return
+    const record = this.adopt(page)
+    this.activeTabId = record.id
+    this.touch()
   }
 
   /** Mark activity so the idle sweep does not close a session in use. */
@@ -327,21 +411,39 @@ export class SessionBrowser {  /** @param {{ manager: object, sessionId: string,
       error: undefined,
       promise: undefined,
     }
+    if (this.downloads.size >= 50) {
+      const oldest = [...this.downloads.values()].find((item) => item.state !== 'saving')
+        ?? [...this.downloads.values()][0]
+      if (oldest) this.downloads.delete(oldest.id)
+    }
     this.downloads.set(id, entry)
     entry.promise = (async () => {
+      let handle
       try {
         await fs.mkdir(dirname(destination), { recursive: true })
-        await download.saveAs(destination)
+        // Stream the completed download into the workspace while enforcing the
+        // cap for every chunk, so an oversized file is never materialized there.
+        const stream = await download.createReadStream()
+        handle = await fs.open(destination, 'w')
+        let bytes = 0
+        for await (const chunk of stream) {
+          bytes += chunk.length
+          if (bytes > this.config.maxDownloadBytes) {
+            throw new Error(`download exceeds ${this.config.maxDownloadBytes} bytes`)
+          }
+          await handle.write(chunk)
+        }
         const failure = await download.failure().catch(() => undefined)
         if (failure) throw new Error(failure)
-        const stat = await fs.stat(destination)
-        if (stat.size > this.config.maxDownloadBytes) {
-          await fs.rm(destination, { force: true })
-          throw new Error(`download exceeds ${this.config.maxDownloadBytes} bytes`)
-        }
-        entry.bytes = stat.size
+        await handle.close()
+        handle = undefined
+        entry.bytes = bytes
         entry.state = 'saved'
+        await download.delete().catch(() => {})
       } catch (error) {
+        if (handle) await handle.close().catch(() => {})
+        await fs.rm(destination, { force: true }).catch(() => {})
+        await download.delete().catch(() => {})
         entry.state = 'failed'
         entry.error = error instanceof Error ? error.message : String(error)
         this.log?.warn?.('browser download failed', { id, error: entry.error })
@@ -404,6 +506,8 @@ export class BrowserManager {
     this.browser = undefined
     this.launchPromise = undefined
     this.sessions = new Map()
+    this.sessionPromises = new Map()
+    this.networkProxy = null
     this.disposed = false
     this.headed = config.headed === true
     this.lastBrowserUse = Date.now()
@@ -420,6 +524,18 @@ export class BrowserManager {
     if (this.launchPromise) return await this.launchPromise
 
     this.launchPromise = (async () => {
+      // Every Chromium HTTP(S)/WS request goes through this loopback proxy,
+      // which validates and pins the target IP before opening a socket.
+      let networkProxy = this.networkProxy
+      if (networkProxy === null) {
+        networkProxy = new NetworkPolicyProxy(this.config, this.log)
+        await networkProxy.start()
+        this.networkProxy = networkProxy
+      }
+      const proxyArgs = [
+        `--proxy-server=${networkProxy.origin}`,
+        '--proxy-bypass-list=<-loopback>',
+      ]
       const candidates = browserLaunchCandidates(this.config)
       const failures = []
       for (const candidate of candidates) {
@@ -432,6 +548,8 @@ export class BrowserManager {
               '--no-first-run',
               '--no-default-browser-check',
               ...(this.config.launchArgs ?? []),
+              // Appended last so plugin policy cannot be overridden by launchArgs.
+              ...proxyArgs,
             ],
           })
           browser.on('disconnected', () => {
@@ -476,30 +594,61 @@ export class BrowserManager {
       session.touch()
       return session
     }
+    const pending = this.sessionPromises.get(id)
+    if (pending) {
+      const existing = await pending
+      existing.setCwd(cwd)
+      existing.touch()
+      return existing
+    }
 
-    const browser = await this.ensureBrowser()
-    const storagePath = join(cwd, '.dsh-browser', 'state', 'cookies.json')
-    const storageState = this.config.persistCookies && existsSync(storagePath) ? storagePath : undefined
-    const context = await browser.newContext({
-      acceptDownloads: true,
-      viewport: this.config.viewport,
-      ...(storageState ? { storageState } : {}),
-    })
-    session = new SessionBrowser({
-      manager: this,
-      sessionId: id,
-      context,
-      cwd,
-      config: this.config,
-      log: this.log,
-    })
-    this.sessions.set(id, session)
-    return session
+    const creation = (async () => {
+      const browser = await this.ensureBrowser()
+      const storagePath = join(cwd, '.dsh-browser', 'state', 'cookies.json')
+      const storageState = this.config.persistCookies && existsSync(storagePath) ? storagePath : undefined
+      const context = await browser.newContext({
+        acceptDownloads: true,
+        viewport: this.config.viewport,
+        // Service workers can otherwise bypass context.route interception.
+        serviceWorkers: 'block',
+        ...(storageState ? { storageState } : {}),
+      })
+      try {
+        await installContextPolicy(context, this.config, this.log)
+      } catch (error) {
+        await context.close().catch(() => {})
+        throw error
+      }
+      const created = new SessionBrowser({
+        manager: this,
+        sessionId: id,
+        context,
+        cwd,
+        config: this.config,
+        log: this.log,
+      })
+      if (this.disposed) {
+        await created.dispose().catch(() => {})
+        throw new BrowserPolicyError('browser_unavailable', 'Browser plugin is disposed')
+      }
+      this.sessions.set(id, created)
+      return created
+    })()
+    this.sessionPromises.set(id, creation)
+    try {
+      const created = await creation
+      created.setCwd(cwd)
+      return created
+    } finally {
+      if (this.sessionPromises.get(id) === creation) this.sessionPromises.delete(id)
+    }
   }
 
   /** Close one session's context. */
   async closeSession(sessionId) {
     const id = String(sessionId)
+    const pending = this.sessionPromises.get(id)
+    if (pending) await pending.catch(() => {})
     const session = this.sessions.get(id)
     if (!session) return
     this.sessions.delete(id)
@@ -508,8 +657,11 @@ export class BrowserManager {
 
   /** Close every session context while keeping the manager alive. */
   async closeAllSessions() {
+    const pending = [...this.sessionPromises.values()]
+    await Promise.allSettled(pending)
     const sessions = [...this.sessions.values()]
     this.sessions.clear()
+    this.sessionPromises.clear()
     await Promise.allSettled(sessions.map((session) => session.dispose()))
   }
 
@@ -610,5 +762,8 @@ export class BrowserManager {
       }
       debug('browser close settled', 'connected=' + String(browser.isConnected?.() ?? false))
     }
+    const proxy = this.networkProxy
+    this.networkProxy = null
+    await proxy?.close().catch(() => {})
   }
 }

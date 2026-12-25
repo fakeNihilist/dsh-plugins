@@ -167,8 +167,12 @@ async function readTarget(page, args, config) {
   switch (what) {
     case 'text':
       return await locator.innerText({ timeout })
-    case 'html':
-      return await locator.evaluate((element) => element.outerHTML)
+    case 'html': {
+      const html = await locator.evaluate((element) => element.outerHTML)
+      const limit = Math.max(1, Number(config.snapshotMaxChars) || 60_000)
+      if (typeof html !== 'string' || html.length <= limit) return html
+      return `${html.slice(0, limit)}\n…[truncated ${html.length - limit} chars]`
+    }
     case 'attribute': {
       if (!args.attribute) throw new BrowserPolicyError('invalid_action', 'attribute read requires attribute')
       return await locator.getAttribute(String(args.attribute), { timeout })
@@ -511,7 +515,9 @@ function registerTools(ctx, manager, config) {
       if (args.action === 'list') return { text: formatDialog(describeDialog(dialog)) }
       if (args.action === 'accept') await dialog.accept(args.promptText)
       else await dialog.dismiss()
-      session.clearDialog(tab.id)
+      // The page may raise its next dialog before accept/dismiss resolves.
+      // Only clear our own reference so a new blocked dialog is not lost.
+      if (tab.dialog === dialog) session.clearDialog(tab.id)
       return { text: `Dialog ${args.action === 'accept' ? 'accepted' : 'dismissed'} on ${tab.id}.` }
     }),
   }))

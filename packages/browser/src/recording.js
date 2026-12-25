@@ -12,8 +12,8 @@
 import { promises as fs } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { performAction } from './actions.js'
-import { validateViewport } from './engine.js'
-import { BrowserPolicyError, resolveUserPath, resolveArtifactPath } from './policy.js'
+import { installContextPolicy, validateViewport } from './engine.js'
+import { BrowserPolicyError, assertAllowedNetworkUrl, resolveUserPath, resolveArtifactPath } from './policy.js'
 
 /** Clamp a requested duration into the supported range. */
 function clampDuration(value, fallback) {
@@ -125,10 +125,13 @@ export async function record(session, tab, args, config, manager) {
       viewport: { width, height },
       storageState,
       acceptDownloads: false,
+      serviceWorkers: 'block',
     })
+    await installContextPolicy(recordingContext, config, manager.log)
     const page = await recordingContext.newPage()
     const targetUrl = tab.page.url()
     if (targetUrl && targetUrl !== 'about:blank') {
+      await assertAllowedNetworkUrl(targetUrl, config)
       await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: config.navigationTimeoutMs })
     }
     const recordingTab = { id: 'recording', page, lifecycle: 'active' }
