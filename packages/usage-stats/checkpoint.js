@@ -54,8 +54,11 @@ const STATE_DIR_ENV = 'DSH_USAGE_STATS_STATE';
 export function checkpointDir() {
   const override = process.env[STATE_DIR_ENV];
   if (typeof override === 'string' && override.length > 0) return override;
-  const home = process.env.USERPROFILE ?? process.env.HOME ?? homedir();
-  return join(home, '.dsh', 'storages', 'usage-stats');
+  const base =
+    typeof process.env.DSH_HOME === 'string' && process.env.DSH_HOME.length > 0
+      ? process.env.DSH_HOME
+      : join(process.env.USERPROFILE ?? process.env.HOME ?? homedir(), '.dsh');
+  return join(base, 'storages', 'usage-stats');
 }
 
 /** Full path of the checkpoint file. */

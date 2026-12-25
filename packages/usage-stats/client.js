@@ -1539,9 +1539,13 @@ body[data-ds-dark-theme] .usage-panel {
       );
       const peak = Math.max(1, ...stack);
       const tickStep = peak <= 2 ? 1 : Math.ceil(peak / 2);
+      // Scale both bars and gridlines to the same tidy ceiling. Using `peak`
+      // directly for the top tick pushes 2*tickStep above the plot whenever
+      // peak is not an exact multiple of tickStep.
+      const tickMax = tickStep * 2;
       const tokenTicks = [2, 1, 0].map((multiple) => ({
         value: tickStep * multiple,
-        y: padTop + plotHeight - (plotHeight * tickStep * multiple) / peak,
+        y: padTop + plotHeight - (plotHeight * tickStep * multiple) / tickMax,
       }));
       const cacheTicks = [1, 0.5, 0].map((value) => ({
         value,
@@ -1753,7 +1757,7 @@ body[data-ds-dark-theme] .usage-panel {
               let cursor = baseline;
               return series.map((line) => {
                 const value = line.values[index];
-                const barHeight = (plotHeight * value) / peak;
+                const barHeight = (plotHeight * value) / tickMax;
                 cursor -= barHeight;
                 return h("rect", {
                   key: `${line.key}-${row.day}`,
@@ -2144,6 +2148,7 @@ body[data-ds-dark-theme] .usage-panel {
       React.useEffect(() => {
         let cancelled = false;
         let hold = null;
+        let requestSeq = 0;
         const startedAt = Date.now();
 
         /** Clear the spinner once the minimum display time has elapsed. */
@@ -2159,18 +2164,19 @@ body[data-ds-dark-theme] .usage-panel {
         };
 
         const fetchOnce = async (force) => {
+          const seq = (requestSeq += 1);
           try {
             // The payload carries a year for the heatmap; the per-model views take
             // the corpus's own span out of it, so this window never pads them.
             const response = await loadRef.current(`?days=${WINDOW_DAYS}`);
-            if (cancelled) return;
+            if (cancelled || seq !== requestSeq) return;
             if (!response.ok) {
               setState({ status: "error", message: `${response.status}` });
               finish();
               return;
             }
             const body = await response.json();
-            if (cancelled) return;
+            if (cancelled || seq !== requestSeq) return;
             setState((previous) => {
               // Same revision and same shape: keep the previous object so React
               // skips the re-render entirely.
@@ -2186,7 +2192,7 @@ body[data-ds-dark-theme] .usage-panel {
             });
             finish();
           } catch (error) {
-            if (!cancelled) {
+            if (!cancelled && seq === requestSeq) {
               setState({
                 status: "error",
                 message: String(error && error.message ? error.message : error),

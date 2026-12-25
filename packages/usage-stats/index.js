@@ -81,11 +81,11 @@ const LIVE_FOLD_ERROR_LIMIT = 3;
 const SAVE_DEBOUNCE_MS = 2_000;
 
 /**
- * Module-level ledger of one server process.
+ * Module-level ledger of the current plugin activation.
  *
- * Kept per process rather than per fiber so an HMR re-activation does not lose
- * the folded corpus; the aggregate is derived purely from durable logs, so a
- * process restart simply rebuilds it.
+ * It is reset on every `apply()` so HMR and disable/enable cycles never inherit
+ * an old `seeded` flag; durable aggregate work is hydrated from the checkpoint
+ * and any corpus change made while inactive is scanned by the fresh pass.
  */
 const ledger = {
   aggregate: emptyAggregate(),
@@ -142,6 +142,15 @@ const ledger = {
    * shrank is a reason to throw the checkpoint away rather than keep its tokens.
    */
   checkpointSessions: new Set(),
+  /**
+   * Live events held while the initial corpus pass is pending/running. The pass
+   * may read a snapshot older than an event delivered on this feed; replaying
+   * the buffer after the pass folds only events past the pass's cursor instead
+   * of letting a live seq jump the cursor over unread backlog.
+   */
+  liveBuffer: new Map(),
+  /** Bumped on every activation/deactivation to retire in-flight passes. */
+  generation: 0,
   /** Set while the checkpoint on disk is behind the in-memory aggregate. */
   dirty: false,
   saveTimer: null,
@@ -160,6 +169,38 @@ const ledger = {
   telemetry: { sessionsScanned: 0, sessionsFailed: 0, recovered: 0, corpusFailures: 0, failureReasons: [] },
   tzOffsetMinutes: 0,
 };
+
+/**
+ * Start a fresh in-memory ledger for one plugin activation. The checkpoint on
+ * disk still provides the aggregate/cursor cache, but module-scope state from
+ * an earlier HMR/disable-enable cycle must not mark the new activation seeded.
+ */
+function resetLedger() {
+  if (ledger.saveTimer !== null) clearTimeout(ledger.saveTimer);
+  ledger.aggregate = emptyAggregate();
+  ledger.revision = 0;
+  ledger.sessionCursor = new Map();
+  ledger.sessionRoute = new Map();
+  ledger.unreadable = new Map();
+  ledger.corpus = new Set();
+  ledger.fingerprints = new Map();
+  ledger.artifacts = new Map();
+  ledger.checkpointSessions = new Set();
+  ledger.liveBuffer = new Map();
+  ledger.dirty = false;
+  ledger.saveTimer = null;
+  ledger.seeded = false;
+  ledger.seeding = false;
+  ledger.backfill = null;
+  ledger.liveFoldErrors = 0;
+  ledger.telemetry = {
+    sessionsScanned: 0,
+    sessionsFailed: 0,
+    recovered: 0,
+    corpusFailures: 0,
+    failureReasons: [],
+  };
+}
 
 /** Local timezone offset in minutes **east of UTC**, captured once per process. */
 function localOffsetMinutes() {
@@ -505,6 +546,48 @@ function markUnreadable(sessionId, error) {
 
 /** Read the 4-byte little-endian magic of a zstd frame. */
 const ZSTD_MAGIC = 0xfd2fb528;
+/** First magic in the zstd skippable-frame range (0x184D2A50..0x184D2A5F). */
+const ZSTD_SKIPPABLE_MAGIC = 0x184d2a50;
+
+/**
+ * Compute the exact byte length of one standard zstd frame starting at
+ * `start`, by walking its header and block headers. Returns -1 when the buffer
+ * is truncated or malformed.
+ *
+ * Unlike scanning compressed bytes for the 4-byte magic (whose random hit can
+ * split a frame and silently drop everything after it), this uses the frame
+ * format's own lengths.
+ */
+function zstdFrameEnd(input, start) {
+  if (start + 5 > input.length || input.readUInt32LE(start) !== ZSTD_MAGIC) return -1;
+  let cursor = start + 4;
+  const descriptor = input[cursor++];
+  const fcsFlag = descriptor >> 6;
+  const singleSegment = (descriptor >> 5) & 1;
+  const checksum = (descriptor >> 2) & 1;
+  const dictFlag = descriptor & 3;
+  if (!singleSegment) cursor += 1; // Window_Descriptor
+  const dictSizes = [0, 1, 2, 4];
+  cursor += dictSizes[dictFlag];
+  const fcsSize = fcsFlag === 0 ? (singleSegment ? 1 : 0) : [0, 2, 4, 8][fcsFlag];
+  cursor += fcsSize;
+  if (cursor + 3 > input.length) return -1;
+  for (;;) {
+    if (cursor + 3 > input.length) return -1;
+    const header = input[cursor] | (input[cursor + 1] << 8) | (input[cursor + 2] << 16);
+    cursor += 3;
+    const lastBlock = header & 1;
+    const blockType = (header >> 1) & 3;
+    const blockSize = header >>> 3;
+    if (blockType === 3) return -1;
+    // RLE blocks store one repeated byte regardless of the regenerated size.
+    cursor += blockType === 1 ? 1 : blockSize;
+    if (cursor > input.length) return -1;
+    if (lastBlock) break;
+  }
+  if (checksum) cursor += 4;
+  return cursor <= input.length ? cursor : -1;
+}
 
 /**
  * Decompress every zstd frame in one buffer.
@@ -514,25 +597,26 @@ const ZSTD_MAGIC = 0xfd2fb528;
 function decompressAllFrames(input) {
   const parts = [];
   let offset = 0;
-  while (offset + 4 <= input.length && input.readUInt32LE(offset) === ZSTD_MAGIC) {
-    let decoded;
-    try {
-      decoded = zstdDecompressSync(input.subarray(offset));
-    } catch {
-      break;
+  while (offset + 4 <= input.length) {
+    const magic = input.readUInt32LE(offset);
+    if (magic === ZSTD_MAGIC) {
+      const end = zstdFrameEnd(input, offset);
+      if (end === -1) throw new Error('malformed zstd frame');
+      const decoded = zstdDecompressSync(input.subarray(offset, end));
+      if (decoded !== undefined && decoded.length > 0) parts.push(decoded.toString('utf8'));
+      offset = end;
+      continue;
     }
-    if (decoded === undefined || decoded.length === 0) break;
-    parts.push(decoded.toString('utf8'));
-    let next = -1;
-    for (let index = offset + 4; index + 4 <= input.length; index += 1) {
-      if (input.readUInt32LE(index) === ZSTD_MAGIC) {
-        next = index;
-        break;
-      }
+    if ((magic & 0xfffffff0) === ZSTD_SKIPPABLE_MAGIC) {
+      if (offset + 8 > input.length) throw new Error('truncated zstd skippable frame');
+      const skipSize = input.readUInt32LE(offset + 4);
+      offset += 8 + skipSize;
+      if (offset > input.length) throw new Error('truncated zstd skippable frame');
+      continue;
     }
-    if (next === -1) break;
-    offset = next;
+    throw new Error('unexpected bytes between zstd frames');
   }
+  if (offset !== input.length) throw new Error('trailing bytes after zstd frames');
   return parts.join('');
 }
 
@@ -571,8 +655,11 @@ function legacyLogPath(sessionId) {
   return null;
 }
 
-/** Resolve `~/.dsh/sessions` without importing an unguarded Node global. */
+/** Resolve `<DSH_HOME>/sessions` (default `~/.dsh/sessions`). */
 function sessionsRoot() {
+  if (typeof process.env.DSH_HOME === 'string' && process.env.DSH_HOME.length > 0) {
+    return join(process.env.DSH_HOME, 'sessions');
+  }
   const home = process.env.USERPROFILE ?? process.env.HOME;
   if (typeof home !== 'string' || home.length === 0) return null;
   return join(home, '.dsh', 'sessions');
@@ -683,8 +770,8 @@ function rememberFingerprint(id) {
 
 /**
  * One pass over the stored corpus. Concurrent callers share the in-flight pass,
- * and the pass itself runs ONCE per process: after it settles nothing lists or
- * re-reads unreadable sessions again.
+ * and the pass itself runs once per activation: after it settles nothing lists
+ * or re-reads unreadable sessions again until the plugin is reactivated.
  *
  * A session whose log has not been touched since the checkpoint folded it is
  * accounted for WITHOUT being read — see {@link planPass}. Reading is the whole
@@ -697,10 +784,13 @@ function rememberFingerprint(id) {
 async function backfill(sessionQuery) {
   if (ledger.seeded) return undefined;
   if (ledger.backfill !== null) return ledger.backfill;
-  ledger.backfill = (async () => {
+  const generation = ledger.generation;
+  let run;
+  run = (async () => {
     ledger.seeding = true;
     try {
       const records = await sessionQuery.listSessions();
+      if (ledger.generation !== generation) return;
       const pending = planPass(records);
       for (let offset = 0; offset < pending.length; offset += BACKFILL_BATCH_SIZE) {
         const batch = pending.slice(offset, offset + BACKFILL_BATCH_SIZE);
@@ -709,6 +799,7 @@ async function backfill(sessionQuery) {
           const id = String(record.header.id);
           try {
             const snapshot = await sessionQuery.readSession(record.header.id);
+            if (ledger.generation !== generation) return;
             foldSession(
               {
                 id,
@@ -724,6 +815,7 @@ async function backfill(sessionQuery) {
             // start re-read one session, which is the harmless direction.
             rememberFingerprint(id);
           } catch (error) {
+            if (ledger.generation !== generation) return;
             // The service cannot migrate this log; recover its usage directly
             // rather than letting real tokens disappear from the totals.
             const legacy = readLegacySession(id);
@@ -747,9 +839,20 @@ async function backfill(sessionQuery) {
           }
         }));
         /* eslint-enable no-await-in-loop */
+        if (ledger.generation !== generation) return;
         ledger.revision += 1;
       }
       ledger.seeded = true;
+      // The pass has established a cursor per listed session. Replay live events
+      // buffered since activation; events already covered by a read snapshot are
+      // skipped by the cursor, while newer ones are folded in order.
+      const buffered = [...ledger.liveBuffer.entries()];
+      ledger.liveBuffer.clear();
+      for (const [id, bucket] of buffered) {
+        for (const bufferedEvent of bucket.events) {
+          foldLiveEvent(id, bufferedEvent, bucket.cwd);
+        }
+      }
       // First capture of a corpus the pass just folded, or the refresh after an
       // incremental one. Written only here and on the live debounce, so a failed
       // enumeration (which throws before this line) never stores a corpus that
@@ -757,11 +860,14 @@ async function backfill(sessionQuery) {
       ledger.dirty = true;
       flushCheckpoint();
     } finally {
-      ledger.seeding = false;
-      ledger.backfill = null;
+      if (ledger.generation === generation) {
+        ledger.seeding = false;
+        if (ledger.backfill === run) ledger.backfill = null;
+      }
     }
   })();
-  return ledger.backfill;
+  ledger.backfill = run;
+  return run;
 }
 
 /**
@@ -783,23 +889,34 @@ async function backfill(sessionQuery) {
  * resumed ahead of the pass — and the pass will fold both in full, so nothing is
  * claimed yet.
  */
-function onSessionEvent(session, event) {
-  const id = String(session.id);
+const LIVE_BUFFER_MAX_SESSIONS = 2000;
+const LIVE_BUFFER_MAX_EVENTS_PER_SESSION = 5000;
 
-  // A route event names the model for the settlements that follow it, including
-  // the very first one of a session this feed is about to adopt, so it is cached
-  // whether or not the session is already known. It carries no tokens.
-  if (event.type === 'request/header' || event.type === 'request/context') {
-    ledger.sessionRoute.set(id, event);
-    return;
+/** Cache one live route event with the same precedence the cold fold uses. */
+function cacheLiveRoute(id, event) {
+  if (event.type === 'request/header') {
+    if (routeOf(event.data) !== null) ledger.sessionRoute.set(id, event);
+    return true;
   }
+  if (event.type === 'request/context') {
+    // A valid header is authoritative; a context is only the first fallback.
+    if (!ledger.sessionRoute.has(id) && routeOf(event.data) !== null) {
+      ledger.sessionRoute.set(id, event);
+    }
+    return true;
+  }
+  return false;
+}
+
+function foldLiveEvent(id, event, headerCwd) {
+  if (cacheLiveRoute(id, event)) return;
   if (event.type !== 'assistant/message') return;
 
   const seq = typeof event.seq === 'number' ? event.seq : 0;
   let lastIndexed = ledger.sessionCursor.get(id);
   if (lastIndexed === undefined) {
     // Listed by the pass: its history is the pass's to fold.
-    if (ledger.corpus.has(id)) return;
+    if (!ledger.seeded && ledger.corpus.has(id)) return;
     // Nothing has enumerated the corpus yet, so this id may be an older session
     // the pass is about to fold in full — claiming it here would strand its
     // history behind a cursor the pass then declines to fill.
@@ -810,7 +927,7 @@ function onSessionEvent(session, event) {
   if (seq <= lastIndexed) return;
 
   const route = ledger.sessionRoute.get(id);
-  const cwd = session.header !== undefined && typeof session.header.cwd === 'string' ? session.header.cwd : null;
+  const cwd = typeof headerCwd === 'string' && headerCwd.length > 0 ? headerCwd : null;
   foldSessionIntoAggregate(
     ledger.aggregate,
     {
@@ -823,9 +940,39 @@ function onSessionEvent(session, event) {
   );
   ledger.sessionCursor.set(id, seq);
   ledger.revision += 1;
-  // The cursor moved, so the checkpoint on disk now describes a shorter log than the
-  // aggregate holds. Written on a debounce rather than per settlement.
   scheduleCheckpoint();
+}
+
+function bufferLiveEvent(session, event) {
+  const id = String(session?.id ?? session?.header?.id ?? '');
+  if (!id || !event || typeof event !== 'object') return;
+  if (event.type !== 'request/header' && event.type !== 'request/context' && event.type !== 'assistant/message') return;
+  let bucket = ledger.liveBuffer.get(id);
+  if (bucket === undefined) {
+    if (ledger.liveBuffer.size >= LIVE_BUFFER_MAX_SESSIONS) return;
+    bucket = {
+      cwd: session?.header !== undefined && typeof session.header.cwd === 'string' ? session.header.cwd : null,
+      events: [],
+    };
+    ledger.liveBuffer.set(id, bucket);
+  }
+  if (bucket.events.length >= LIVE_BUFFER_MAX_EVENTS_PER_SESSION) bucket.events.shift();
+  bucket.events.push(event);
+}
+
+function onSessionEvent(session, event) {
+  const id = String(session?.id ?? session?.header?.id ?? '');
+  if (!id) return;
+  if (!ledger.seeded && ledger.sessionCursor.has(id)) {
+    // A checkpoint cursor means this session may have unread backlog between
+    // the restored cursor and the live seq. Buffering prevents the live event
+    // from advancing the cursor past that backlog; the initial pass folds the
+    // log first and this buffer is replayed afterwards.
+    bufferLiveEvent(session, event);
+    return;
+  }
+  const cwd = session?.header !== undefined && typeof session.header.cwd === 'string' ? session.header.cwd : null;
+  foldLiveEvent(id, event, cwd);
 }
 
 /** JSON response helper. */
@@ -920,6 +1067,8 @@ function createHandler(ctx) {
  * @param {object} ctx - the Host plugin context.
  */
 export function apply(ctx) {
+  resetLedger();
+  ledger.generation += 1;
   ledger.tzOffsetMinutes = localOffsetMinutes();
   // Adopted before anything can fold, because the live feed consults the cursors and
   // routes it restores: a settlement that arrives before the first request would
@@ -946,8 +1095,12 @@ export function apply(ctx) {
   ctx.effect(
     () => () => {
       // Folded settlements must not be lost to a deactivation that outlives the
-      // debounce; the pass also writes on its own way out.
+      // debounce; the pass also writes on its own way out. Retire any in-flight
+      // pass so a later re-activation starts cleanly.
       flushCheckpoint();
+      ledger.generation += 1;
+      ledger.backfill = null;
+      ledger.seeding = false;
     },
     'usage-stats: checkpoint writer',
   );

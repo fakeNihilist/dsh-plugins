@@ -174,3 +174,17 @@ test('a stored route rebuilds into an event the fold reads identically', () => {
   assert.equal(routeEventOf(undefined), null);
   assert.equal(routeEventOf({}), null, 'a route naming neither field is not a route');
 });
+
+test('checkpointDir honors DSH_HOME when no explicit state override is set', (t) => {
+  const previousState = process.env.DSH_USAGE_STATS_STATE;
+  const previousHome = process.env.DSH_HOME;
+  delete process.env.DSH_USAGE_STATS_STATE;
+  process.env.DSH_HOME = join(SCRATCH, 'custom-dsh-home');
+  t.after(() => {
+    if (previousState === undefined) delete process.env.DSH_USAGE_STATS_STATE;
+    else process.env.DSH_USAGE_STATS_STATE = previousState;
+    if (previousHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previousHome;
+  });
+  assert.equal(checkpointDir(), join(SCRATCH, 'custom-dsh-home', 'storages', 'usage-stats'));
+});
