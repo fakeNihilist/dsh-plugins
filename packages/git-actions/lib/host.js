@@ -159,7 +159,7 @@ export function validateExecuteRequest(raw) {
     }
     batches.push({ id, files, message: validateCommitMessage(item.message) });
   }
-  const fingerprints = {};
+  const fingerprints = Object.create(null);
   for (const file of seenFiles) {
     const value = raw.fingerprints[file];
     if (typeof value !== 'string' || value.length === 0 || value.length > 1_024) {

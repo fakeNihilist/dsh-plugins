@@ -370,6 +370,16 @@ test('pushCurrentBranch pushes only the current branch even when remote push con
   assert.equal(git(remote, ['rev-parse', 'refs/heads/main']).stdout.trim(), git(repo, ['rev-parse', 'HEAD']).stdout.trim());
 });
 
+test('pushCurrentBranch ignores push.followTags and never publishes tags', async (t) => {
+  const { repo, remote } = await makeTempRepo(t, { remote: true });
+  git(repo, ['tag', 'v-local-only']);
+  git(repo, ['config', 'push.followTags', 'true']);
+  const result = await pushCurrentBranch(repo);
+  assert.equal(result.pushed, true);
+  assert.equal(git(remote, ['tag', '--list', 'v-local-only']).stdout.trim(), '');
+  assert.equal(git(remote, ['rev-parse', 'refs/heads/main']).stdout.trim(), git(repo, ['rev-parse', 'HEAD']).stdout.trim());
+});
+
 test('pushCurrentBranch trusts porcelain output when the remote already has HEAD but the tracking ref is stale', async (t) => {
   const { repo } = await makeTempRepo(t, { remote: true });
   await pushCurrentBranch(repo);
@@ -387,6 +397,15 @@ test('pushCurrentBranch trusts porcelain output when the remote already has HEAD
   assert.equal(second.pushed, false, 'porcelain up-to-date output decides the result');
   assert.equal(second.commits, 0);
   assert.equal(second.newUpstream, false);
+});
+
+test('readChangeFingerprints handles a file literally named __proto__', async (t) => {
+  const { repo } = await makeTempRepo(t);
+  await writeFile(path.join(repo, '__proto__'), 'prototype-looking filename\n');
+  const entries = await readStatus(repo);
+  const { fingerprints } = await readChangeFingerprints(repo, entries);
+  assert.equal(Object.getPrototypeOf(fingerprints), null);
+  assert.match(fingerprints['__proto__'], /^untracked:file:[-x]:[0-9a-f]{64}$/u);
 });
 
 test('readChangeFingerprints treats dotdot-prefixed repository filenames as normal paths', async (t) => {

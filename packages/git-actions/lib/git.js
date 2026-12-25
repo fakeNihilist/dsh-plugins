@@ -114,6 +114,9 @@ export function runGit(args, options = {}) {
           ...env,
         },
         windowsHide: true,
+        // A separate session lets a timeout kill the whole Git process group on
+        // POSIX, including hooks/ssh/credential helpers that inherit pipes.
+        detached: process.platform !== 'win32',
         stdio: ['pipe', 'pipe', 'pipe'],
       });
     } catch (error) {
@@ -132,6 +135,32 @@ export function runGit(args, options = {}) {
     let stderr = '';
     let truncated = false;
 
+    const killTree = () => {
+      if (!child?.pid) return;
+      if (process.platform === 'win32') {
+        try {
+          const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+            windowsHide: true,
+            stdio: 'ignore',
+          });
+          killer.on('error', () => {
+            try { child.kill(); } catch { /* already gone */ }
+          });
+          killer.unref?.();
+        } catch {
+          try { child.kill(); } catch { /* already gone */ }
+        }
+      } else {
+        try {
+          process.kill(-child.pid, 'SIGKILL');
+        } catch {
+          try { child.kill('SIGKILL'); } catch { /* already gone */ }
+        }
+      }
+      try { child.stdout?.destroy(); } catch { /* already closed */ }
+      try { child.stderr?.destroy(); } catch { /* already closed */ }
+      try { child.stdin?.destroy(); } catch { /* already closed */ }
+    };
     const cleanup = () => {
       if (timer !== undefined) clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
@@ -144,12 +173,20 @@ export function runGit(args, options = {}) {
     };
     const onAbort = () => {
       aborted = true;
-      child.kill();
+      killTree();
+      settle(reject, new GitRunError('aborted', 'Git operation aborted'));
     };
     const timer = timeoutMs > 0
       ? setTimeout(() => {
           timedOut = true;
-          child.kill();
+          killTree();
+          // Settle without waiting for 'close': a surviving grandchild that
+          // inherited a pipe must not extend the operation past its deadline.
+          settle(reject, new GitRunError('timeout', `Git timed out after ${timeoutMs} ms`, {
+            stdout,
+            stderr,
+            truncated,
+          }));
         }, timeoutMs)
       : undefined;
     signal?.addEventListener('abort', onAbort, { once: true });
@@ -539,7 +576,7 @@ async function hashUntrackedPath(repoPath, relativePath, signal) {
  * @returns {Promise<{ fingerprints: Record<string, string>, stagedOnlyPaths: string[] }>} fingerprints plus paths whose only changes live in the index while the worktree matches HEAD.
  */
 export async function readChangeFingerprints(repoPath, entries, signal) {
-  const fingerprints = {};
+  const fingerprints = Object.create(null);
   const stagedOnlyPaths = [];
   if (!Array.isArray(entries) || entries.length === 0) return { fingerprints, stagedOnlyPaths };
   let rawText;
@@ -1006,7 +1043,7 @@ export async function pushCurrentBranch(repoPath, options = {}) {
     if (remote === null) throw new GitActionsError('no_upstream', '');
     let commits = 0;
     try {
-      const result = await runGit(['rev-list', '--count', 'HEAD'], {
+      const result = await runGit(['rev-list', '--count', 'HEAD', '--not', '--remotes'], {
         cwd: repoPath,
         readOnly: true,
         timeoutMs: 15_000,
@@ -1020,7 +1057,7 @@ export async function pushCurrentBranch(repoPath, options = {}) {
     let output = '';
     try {
       const result = await runGit(
-        ['push', '--porcelain', '--set-upstream', remote, `HEAD:refs/heads/${branch}`],
+        ['push', '--porcelain', '--no-follow-tags', '--set-upstream', '--', remote, `HEAD:refs/heads/${branch}`],
         { cwd: repoPath, timeoutMs, signal },
       );
       output = result.stdout;
@@ -1088,7 +1125,7 @@ export async function pushCurrentBranch(repoPath, options = {}) {
   let output = '';
   try {
     const result = await runGit(
-      ['push', '--porcelain', remote, `HEAD:${mergeRef}`],
+      ['push', '--porcelain', '--no-follow-tags', '--', remote, `HEAD:${mergeRef}`],
       { cwd: repoPath, timeoutMs, signal },
     );
     output = result.stdout;
