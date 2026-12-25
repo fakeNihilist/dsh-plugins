@@ -9,9 +9,9 @@
  */
 export function resolveParent(row, byId, state) {
   const native = row.parentSessionId;
-  if (native && byId.has(native)) return native;
+  if (native && native !== row.sessionId && byId.has(native)) return native;
   const sidecar = state?.lineage?.[row.sessionId];
-  if (sidecar && byId.has(sidecar)) return sidecar;
+  if (sidecar && sidecar !== row.sessionId && byId.has(sidecar)) return sidecar;
   const title = row.title ?? '';
   const match = /^Fork of\s+(.+)$/i.exec(title.trim());
   if (match) {
@@ -35,6 +35,21 @@ export function buildForest(rows, state) {
   const byId = new Map(rows.map((row) => [row.sessionId, row]));
   const parentOf = new Map();
   for (const row of rows) parentOf.set(row.sessionId, resolveParent(row, byId, state));
+  // A corrupted or externally edited lineage map can contain cycles. Break any
+  // cycle at a deterministic root so every node stays addressable in the tree
+  // and recursive layout/subtree walks terminate.
+  for (const row of rows) {
+    const seen = new Set();
+    let cursor = row.sessionId;
+    while (cursor && byId.has(cursor)) {
+      if (seen.has(cursor)) {
+        parentOf.set(row.sessionId, null);
+        break;
+      }
+      seen.add(cursor);
+      cursor = parentOf.get(cursor);
+    }
+  }
   const children = new Map();
   for (const row of rows) {
     const parent = parentOf.get(row.sessionId);
@@ -49,9 +64,13 @@ export function buildForest(rows, state) {
 
 /** Depth-first collection of one subtree (excluding the root when asked). */
 export function subtree(forest, rootId, includeRoot = false) {
-  const out = includeRoot ? [forest.byId.get(rootId)].filter(Boolean) : [];
+  const root = forest.byId.get(rootId);
+  const out = includeRoot && root ? [root] : [];
+  const visited = new Set([rootId]);
   const walk = (id) => {
     for (const child of forest.children.get(id) ?? []) {
+      if (visited.has(child.sessionId)) continue;
+      visited.add(child.sessionId);
       out.push(child);
       walk(child.sessionId);
     }

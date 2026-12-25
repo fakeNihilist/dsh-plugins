@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { join, basename, resolve } from 'node:path';
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { readJson, readJsonLines, readJsonLinesTail, writeBuffer, writeJson, writeJsonLines, appendJsonLine } from './util/json.js';
@@ -96,6 +98,9 @@ export class ProjectStore {
     this.project = resolve(cwd);
     this.root = join(this.project, SIDECAR);
     this.statePath = join(this.root, 'state.json');
+    this.envelopeSecretPath = join(this.root, '.envelope-key');
+    this.envelopeSecretValue = null;
+    this.envelopeSecretPromise = null;
     this.sessionsDir = join(this.root, 'sessions');
     this.proposalsDir = join(this.root, 'proposals');
     this.uploadsDir = join(this.root, 'uploads');
@@ -306,6 +311,63 @@ export class ProjectStore {
     await this.ensure();
     await this.refreshIfChanged();
     return this.state;
+  }
+
+  /**
+   * Per-project HMAC key for Host-generated task envelopes. Persisted beside the
+   * sidecar so a queued prompt still verifies after a Host restart, but never
+   * shown to the model or included in session logs.
+   */
+  async envelopeSecret() {
+    if (this.envelopeSecretValue !== null) return this.envelopeSecretValue;
+    if (this.envelopeSecretPromise !== null) return this.envelopeSecretPromise;
+    const pending = (async () => {
+      await this.ensure();
+      try {
+        const stored = (await readFile(this.envelopeSecretPath, 'utf8')).trim();
+        if (/^[0-9a-f]{64}$/.test(stored)) {
+          this.envelopeSecretValue = stored;
+          return stored;
+        }
+      } catch {
+        // Missing/invalid key is replaced below.
+      }
+      const secret = randomBytes(32).toString('hex');
+      try {
+        await writeFile(this.envelopeSecretPath, `${secret}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+        this.envelopeSecretValue = secret;
+        return secret;
+      } catch (error) {
+        if (error?.code === 'EEXIST') {
+          const existing = (await readFile(this.envelopeSecretPath, 'utf8')).trim();
+          if (/^[0-9a-f]{64}$/.test(existing)) {
+            this.envelopeSecretValue = existing;
+            return existing;
+          }
+        }
+        throw error;
+      }
+    })();
+    this.envelopeSecretPromise = pending;
+    try {
+      return await pending;
+    } finally {
+      if (this.envelopeSecretPromise === pending) this.envelopeSecretPromise = null;
+    }
+  }
+
+  /**
+   * Synchronous settings peek for callbacks that cannot await (notably the
+   * Router Agent system-prompt provider during model assembly). Never creates
+   * directories or mutates the sidecar; returns null when no readable state
+   * exists yet.
+   */
+  peekSettingsSync() {
+    try {
+      return this.normalize(JSON.parse(readFileSync(this.statePath, 'utf8'))).settings;
+    } catch {
+      return null;
+    }
   }
 
   async update(mutator) {
@@ -550,6 +612,18 @@ export class ProjectStore {
   /** Remove stale composer uploads. Referenced pending proposals keep their files until executed or expired. */
   async pruneUploads(maxAgeMs = 7 * DAY) {
     await this.ensure();
+    const now = Date.now();
+    const protectedIds = new Set();
+    const proposals = await readdir(this.proposalsDir).catch(() => []);
+    for (const file of proposals) {
+      if (!file.endsWith('.json')) continue;
+      const proposal = await readJson(join(this.proposalsDir, file), null).catch(() => null);
+      if (!proposal || (proposal.status !== 'pending' && proposal.status !== 'executing')) continue;
+      if (proposal.status === 'pending' && Number(proposal.expiresAt) <= now) continue;
+      for (const attachment of proposal.attachments ?? []) {
+        if (typeof attachment?.id === 'string' && attachment.id) protectedIds.add(attachment.id);
+      }
+    }
     const files = await readdir(this.uploadsDir).catch(() => []);
     const ids = new Set();
     for (const file of files) {
@@ -557,9 +631,10 @@ export class ProjectStore {
     }
     let removed = 0;
     for (const id of ids) {
+      if (protectedIds.has(id)) continue;
       const meta = await this.getUploadMeta(id).catch(() => null);
       const at = Number(meta?.createdAt ?? 0);
-      if (!at || Date.now() - at <= maxAgeMs) continue;
+      if (!at || now - at <= maxAgeMs) continue;
       await this.removeUploads([id]).catch(() => {});
       removed += 1;
     }

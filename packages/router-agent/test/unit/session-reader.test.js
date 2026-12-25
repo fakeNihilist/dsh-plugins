@@ -4,6 +4,7 @@ import {
   SessionReader,
   analyzeEvents,
   extractiveBrief,
+  projectKey,
   sameProject,
 } from '../../src/host/session-reader.js';
 
@@ -132,6 +133,13 @@ test('sameProject normalizes separators and cwd spelling', () => {
   assert.equal(sameProject('D:/tmp/dsh-ra-test', 'D:\\tmp\\dsh-ra-test'), true);
   assert.equal(sameProject('D:/tmp/a', 'D:/tmp/b'), false);
   assert.equal(sameProject(null, 'D:/tmp/a'), false);
+});
+
+test('projectKey only folds path case on case-insensitive Windows', () => {
+  const upper = projectKey('/tmp/Project');
+  const lower = projectKey('/tmp/project');
+  if (process.platform === 'win32') assert.equal(upper, lower);
+  else assert.notEqual(upper, lower);
 });
 
 test('SessionReader.label distinguishes today, yesterday and older', () => {

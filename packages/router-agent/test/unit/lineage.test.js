@@ -59,3 +59,18 @@ test('stopped parent is absent, so tracked children become roots', () => {
   assert.equal(withoutParent.roots[0].sessionId, 'c');
   assert.ok(subtree(withoutParent, 'c', false).some((item) => item.sessionId === 'g'));
 });
+
+test('lineage cycles and self-parents are broken into an addressable forest', () => {
+  const rows = [
+    row('a', 'A', 1, { parentSessionId: 'b' }),
+    row('b', 'B', 2, { parentSessionId: 'a' }),
+    row('self', 'Self', 3, { parentSessionId: 'self' }),
+  ];
+  const forest = buildForest(rows, {});
+  assert.equal(forest.parentOf.get('self'), null);
+  assert.equal(forest.roots.length, 2, 'one deterministic root per broken cycle/self-parent');
+  assert.equal(forest.parentOf.get('b'), 'a');
+  assert.equal(forest.parentOf.get('a'), null);
+  const collected = subtree(forest, 'a', true);
+  assert.deepEqual(collected.map((item) => item.sessionId).sort(), ['a', 'b']);
+});

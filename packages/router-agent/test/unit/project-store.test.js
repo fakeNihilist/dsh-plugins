@@ -292,6 +292,28 @@ test('proposal mutation is compare-and-set and pruning keeps fresh proposals', a
     assert.ok(await store.getProposal('new'));
   });
 });
+test('pruneUploads keeps an old upload referenced by a live pending proposal', async () => {
+  await withStore(async (store) => {
+    await store.saveUpload({ id: 'kept-old', name: 'kept.bin', data: Buffer.from('keep') });
+    const metaPath = store.uploadMetaPath('kept-old');
+    const meta = JSON.parse(await readFile(metaPath, 'utf8'));
+    meta.createdAt = Date.now() - 8 * 24 * 3600 * 1000;
+    await writeFile(metaPath, JSON.stringify(meta));
+    await store.saveProposal({
+      token: 'pending-old-upload',
+      project: store.project,
+      action: 'new',
+      task: 'kept task',
+      attachments: [{ id: 'kept-old', name: 'kept.bin', size: 4 }],
+      status: 'pending',
+      createdAt: Date.now(),
+      expiresAt: Date.now() + 60_000,
+    });
+    assert.equal(await store.pruneUploads(7 * 24 * 3600 * 1000), 0);
+    assert.notEqual(await store.readUpload('kept-old'), null);
+  });
+});
+
 test('uploads round-trip as binary metadata and prune by age', async () => {
   await withStore(async (store, dir) => {
     const saved = await store.saveUpload({

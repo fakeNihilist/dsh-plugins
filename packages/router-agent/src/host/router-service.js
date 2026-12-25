@@ -1,10 +1,10 @@
 import { basename, join, resolve } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { HttpError } from './http.js';
 import { probeBlockers, probeHost } from './probe.js';
 import { ProjectStore } from './project-store.js';
-import { SessionReader, sameProject } from './session-reader.js';
+import { SessionReader, projectKey, sameProject } from './session-reader.js';
 import {
   parseCompactionBlockCount,
   parseCompactionBlockPercent,
@@ -13,6 +13,7 @@ import {
 import { BriefPipeline } from './brief/summarize.js';
 import { buildForest } from './lineage.js';
 import {
+  fallbackHandoff,
   formatNewSessionTask,
   resolveNewSessionHandoff,
 } from './handoff.js';
@@ -134,7 +135,7 @@ export class RouterService {
   }
 
   taskKey(project) {
-    return resolve(project).toLowerCase();
+    return projectKey(project);
   }
 
   activeTask(project) {
@@ -286,9 +287,9 @@ export class RouterService {
         if (found) return found;
       }
       if (typeof registry.list === 'function') {
-        const key = resolve(project).toLowerCase();
+        const key = projectKey(project);
         return (
-          registry.list().find((workspace) => resolve(workspace.path).toLowerCase() === key) ?? null
+          registry.list().find((workspace) => projectKey(workspace.path) === key) ?? null
         );
       }
     } catch (error) {
@@ -429,7 +430,7 @@ export class RouterService {
       // Cold and warm summaries can spell the same directory with `/` or `\`;
       // grouping by the raw string would produce two project rows with
       // different counts and split one project across two selector entries.
-      const key = resolve(summary.cwd).toLowerCase();
+      const key = projectKey(summary.cwd);
       const project = resolve(summary.cwd);
       const meta = metas.get(key);
       const row = byCwd.get(key) ?? {
@@ -467,7 +468,7 @@ export class RouterService {
     const groups = [];
     for (const projectRow of projects) {
       const project = projectRow.project;
-      const meta = metas.get(resolve(project).toLowerCase()) ?? {
+      const meta = metas.get(projectKey(project)) ?? {
         raSessionId: null,
         trackingDays: this.config.firstRunDays,
         stopped: {},
@@ -533,7 +534,7 @@ export class RouterService {
     const out = new Map();
     const cwds = [...new Set(summaries.map((summary) => summary.cwd).filter(Boolean))];
     for (const cwd of cwds) {
-      const key = resolve(cwd).toLowerCase();
+      const key = projectKey(cwd);
       const cached = this.raIdCache.get(key);
       if (!fresh && cached && Date.now() - cached.at < 5000) {
         out.set(key, cached.meta);
@@ -836,7 +837,7 @@ export class RouterService {
    * active slot) from "a user message without a Host envelope" (a manual chat;
    * its tool-argument task is more authoritative than a stale active slot).
    */
-  async latestTaskContext(agent) {
+  async latestTaskContext(agent, store) {
     const sessionId = agent?.id ?? agent?.session?.header?.id;
     if (!sessionId) return { found: false, envelope: null };
     let live = null;
@@ -854,7 +855,13 @@ export class RouterService {
     for (let index = record.events.length - 1; index >= 0; index -= 1) {
       const event = record.events[index];
       if (event.type !== 'user/message' || event.data?.source?.kind !== 'user') continue;
-      return { found: true, envelope: parseTaskEnvelope(messageText(event.data)) };
+      const secret = await store?.envelopeSecret?.().catch(() => null) ?? null;
+      return {
+        found: true,
+        envelope: secret
+          ? parseTaskEnvelope(messageText(event.data), { secret, requireSignature: true })
+          : null,
+      };
     }
     return { found: false, envelope: null };
   }
@@ -1075,7 +1082,7 @@ export class RouterService {
     });
     const sessionId = created.sessionId;
     await store.setRASession(sessionId);
-    for (const key of [project, resolve(project), resolve(project).toLowerCase()]) this.raIdCache.delete(key);
+    for (const key of [project, resolve(project), projectKey(project)]) this.raIdCache.delete(key);
     const found = await this.ctx.sessionController.resolveAgent(sessionId);
     if ('error' in found) throw new Error(`Router session was created but no Agent is available: ${sessionId}`);
     await this.applyRAModel(found.agent, state);
@@ -1114,8 +1121,25 @@ export class RouterService {
   raSystemPromptForSession(session) {
     const project = session?.header?.cwd;
     if (typeof project !== 'string' || !project) return DEFAULT_RA_SYSTEM_PROMPT;
-    const store = this.stores.get(resolve(project));
-    const settings = store?.state?.settings ?? null;
+    let store = this.stores.get(resolve(project));
+    if (!store) {
+      for (const candidate of this.stores.values()) {
+        if (sameProject(candidate.project, project)) {
+          store = candidate;
+          break;
+        }
+      }
+    }
+    // The prompt provider runs synchronously during model assembly and may be
+    // reached after a Host restart, before any panel/API call loaded the store.
+    // Peek the small sidecar file so saved custom prompts work immediately and
+    // cross-process setting changes are visible without waiting for a poll.
+    let settings = store?.peekSettingsSync?.() ?? null;
+    if (!settings) settings = store?.state?.settings ?? null;
+    if (!settings) {
+      const ephemeral = new ProjectStore(resolve(project), { maxHistory: this.config.maxHistory });
+      settings = ephemeral.peekSettingsSync();
+    }
     const template = raSystemPromptTemplate(settings);
     const text = fillRouterPrompt(template, {
       project,
@@ -1185,6 +1209,7 @@ export class RouterService {
           : nextComposer.auto
             ? ['自动执行已开启：可以追问（ask），但追问仍需要用户回答；其余动作会直接执行。']
             : [];
+    const envelopeSecret = await store.envelopeSecret();
     const wrapper = [
       `项目：${store.project}`,
       `用户任务：${text}`,
@@ -1195,6 +1220,7 @@ export class RouterService {
       ...autoLines,
       '',
       '请先用 ra_tree 查看会话；需要时用 ra_brief 看候选会话的分叉边界；然后用 ra_propose 提交恰好一个提议。不要直接回答任务内容。',
+      formatTaskEnvelope({ task: text, composer: nextComposer, attachments, secret: envelopeSecret }),
     ].filter((line) => line !== null).join('\n');
     this.activeTasks.set(this.taskKey(store.project), {
       task: text,
@@ -1291,7 +1317,7 @@ export class RouterService {
     const state = await store.read();
     const policy = autoAskPolicy(state.settings);
     const active = this.activeTask(project);
-    const latest = await this.latestTaskContext(agent);
+    const latest = await this.latestTaskContext(agent, store);
     const envelope = latest.envelope;
     const action = args?.action;
     if (!['route', 'fork', 'new', 'ask'].includes(action)) {
@@ -1519,7 +1545,7 @@ export class RouterService {
           name: redactSecrets(attachment.name),
           bytes: Number(attachment.size) || 0,
         })),
-        error: error ? String(error?.message ?? error) : null,
+        error: error ? redactSecrets(String(error?.message ?? error)).slice(0, 2000) : null,
       });
     } catch (historyError) {
       // Dispatch already happened (or has its own error); a history write
@@ -1529,7 +1555,9 @@ export class RouterService {
   }
 
   async api(op, body = {}) {
-    if (body.token !== undefined && !/^[A-Za-z0-9_-]{1,80}$/.test(String(body.token))) {
+    const tokenOp = ['confirm', 'choose', 'abandon', 'answer', 'retry', 'retarget'].includes(op);
+    const tokenValue = String(body.token ?? '');
+    if ((tokenOp || body.token !== undefined) && !/^[A-Za-z0-9_-]{1,80}$/.test(tokenValue)) {
       throw new HttpError(400, 'bad-token', '提议 token 格式不正确。');
     }
     if (PROJECT_OPS.has(op)) {
@@ -1675,7 +1703,7 @@ export class RouterService {
     try {
       result = await this.executeProposal(claimed, progress);
     } catch (error) {
-      const sideEffects = !!(progress.createdSessionId || progress.sent);
+      const sideEffects = !!(progress.createdSessionId || progress.sent || progress.rollbackFailed);
       await store
         .mutateProposal(token, (entry) =>
           entry.status === 'executing'
@@ -1787,6 +1815,7 @@ export class RouterService {
     const effectiveTask = String(task ?? current?.task ?? '').trim() || '（沿用当前任务）';
     const effectiveComposer = composer ?? current?.composer ?? state.settings.composer;
     const effectiveAttachments = Array.isArray(attachments) ? attachments : current?.attachments ?? [];
+    const envelopeSecret = await store.envelopeSecret();
     const prompt = [
       `项目：${store.project}`,
       `用户任务：${effectiveTask}`,
@@ -1796,6 +1825,7 @@ export class RouterService {
       line,
       '',
       '请据此继续判断，并用 ra_propose 提交恰好一个提议。',
+      formatTaskEnvelope({ task: effectiveTask, composer: effectiveComposer, attachments: effectiveAttachments, secret: envelopeSecret }),
     ].filter((entry) => entry !== null).join('\n');
     await this.ctx.sessionController.prompt(
       {
@@ -1837,6 +1867,7 @@ export class RouterService {
     // Keep the task the user is answering in the envelope. The RA's latest
     // user message is the durable source `ra_propose` uses, so answering an
     // older question cannot silently pick up a newer queued task.
+    const envelopeSecret = await store.envelopeSecret();
     const prompt = [
       `项目：${store.project}`,
       `用户任务：${claimed.task}`,
@@ -1846,6 +1877,7 @@ export class RouterService {
       `用户回答：${value}`,
       '',
       '请据此继续判断，并用 ra_propose 提交恰好一个提议。',
+      formatTaskEnvelope({ task: claimed.task, composer, attachments: claimed.attachments ?? [], secret: envelopeSecret }),
     ].filter((entry) => entry !== null).join('\n');
     try {
       await this.ctx.sessionController.prompt(
@@ -1878,7 +1910,7 @@ export class RouterService {
     await store
       .mutateProposal(token, (current) =>
         current.status === 'executing'
-          ? { ...current, status: 'answered', answer: value, answeredAt: Date.now() }
+          ? { ...current, status: 'answered', answer: redactSecrets(value), answeredAt: Date.now() }
           : null,
       )
       .catch(() => {});
@@ -1894,7 +1926,7 @@ export class RouterService {
         result: 'asked',
         mode: 'manual',
         composer,
-        answer: value,
+        answer: redactSecrets(value),
       })
       .catch(() => {});
     return { ok: true, raSessionId: ra.sessionId };
@@ -2210,6 +2242,58 @@ export class RouterService {
     };
   }
 
+  /** Best-effort restoration of the observed plan/permission state after a failed dispatch. */
+  async rollbackDispatchSettings(sessionId, dispatch) {
+    if (!dispatch) return true;
+    const agent = await this.resolveAgent(sessionId).catch(() => null);
+    if (!agent) return false;
+    let ok = true;
+    const permissions = this.ctx.get?.('permissionPresets');
+    if (dispatch.permissions?.after !== dispatch.permissions?.before) {
+      const before = dispatch.permissions?.before;
+      if (permissions?.set && before) {
+        try {
+          permissions.set(agent.session, before);
+        } catch {
+          ok = false;
+        }
+      } else {
+        ok = false;
+      }
+    }
+    const commands = this.ctx.get?.('commands');
+    if (dispatch.plan?.after !== dispatch.plan?.before) {
+      if (!commands?.execute) {
+        ok = false;
+      } else {
+        try {
+          const execution = await commands.execute(
+            agent,
+            dispatch.plan?.before ? '/plan' : '/plan off',
+            [],
+            new AbortController().signal,
+          );
+          if (!execution || execution.result?.kind === 'error') ok = false;
+        } catch {
+          ok = false;
+        }
+      }
+    }
+    return ok;
+  }
+
+  /** Deliver the prompt after settings were applied, rolling those settings back on failure. */
+  async sendAfterDispatch(store, sessionId, task, attachments, dispatch, progress) {
+    try {
+      await this.promptWithAttachments(store, sessionId, task, attachments);
+      progress.sent = true;
+    } catch (error) {
+      const rolledBack = await this.rollbackDispatchSettings(sessionId, dispatch).catch(() => false);
+      progress.rollbackFailed = !rolledBack;
+      throw error;
+    }
+  }
+
   /** Deliver one task plus its sidecar attachments to a live target Agent. */
   async promptWithAttachments(store, sessionId, task, attachments = []) {
     const agent = await this.resolveAgent(sessionId);
@@ -2244,8 +2328,14 @@ export class RouterService {
       }
       const dispatch = await this.applyDispatchSettings(proposal.targetSessionId, proposal.composer);
       progress.settingsApplied = true;
-      await this.promptWithAttachments(store, proposal.targetSessionId, proposal.task, proposal.attachments ?? []);
-      progress.sent = true;
+      await this.sendAfterDispatch(
+        store,
+        proposal.targetSessionId,
+        proposal.task,
+        proposal.attachments ?? [],
+        dispatch,
+        progress,
+      );
       return { result: 'sent', targetSessionId: proposal.targetSessionId, dispatch };
     }
     if (proposal.action === 'fork') {
@@ -2267,8 +2357,14 @@ export class RouterService {
       if (settings.settings.defaultSessionModel) await this.selectSessionModel(forked.sessionId, settings.settings.defaultSessionModel);
       const dispatch = await this.applyDispatchSettings(forked.sessionId, proposal.composer);
       progress.settingsApplied = true;
-      await this.promptWithAttachments(store, forked.sessionId, proposal.task, proposal.attachments ?? []);
-      progress.sent = true;
+      await this.sendAfterDispatch(
+        store,
+        forked.sessionId,
+        proposal.task,
+        proposal.attachments ?? [],
+        dispatch,
+        progress,
+      );
       return {
         result: 'forked',
         targetSessionId: proposal.targetSessionId,
@@ -2285,14 +2381,27 @@ export class RouterService {
       if (settings.settings.defaultSessionModel) await this.selectSessionModel(created.sessionId, settings.settings.defaultSessionModel);
       const dispatch = await this.applyDispatchSettings(created.sessionId, proposal.composer);
       progress.settingsApplied = true;
-      const handoff = proposal.handoff ? formatNewSessionTask(proposal.task, proposal.handoff) : proposal.task;
-      await this.promptWithAttachments(store, created.sessionId, handoff, proposal.attachments ?? []);
-      progress.sent = true;
+      // A pre-upgrade pending proposal may have no stored handoff. When the
+      // project setting is still on, give it the same concise fallback as a
+      // fresh RA proposal; manual new dispatches never attach one.
+      const handoffPack = proposal.handoff
+        || (!proposal.manual && settings.settings.newSessionHandoff !== false
+          ? fallbackHandoff({ task: proposal.task, reason: proposal.reason })
+          : '');
+      const handoff = handoffPack ? formatNewSessionTask(proposal.task, handoffPack) : proposal.task;
+      await this.sendAfterDispatch(
+        store,
+        created.sessionId,
+        handoff,
+        proposal.attachments ?? [],
+        dispatch,
+        progress,
+      );
       return {
         result: 'created',
         sessionId: created.sessionId,
         dispatch,
-        handoff: !!proposal.handoff,
+        handoff: !!handoffPack,
       };
     }
     throw new HttpError(400, 'bad-action', `Unknown proposal action "${proposal.action}".`);
@@ -2555,7 +2664,7 @@ export class RouterService {
       await store.update((state) => {
         state.tracking.days = saved.settings.trackingDays;
       });
-      this.raIdCache.delete(resolve(project).toLowerCase());
+      this.raIdCache.delete(projectKey(project));
     }
     if (has('raModel') && state.raSessionId) {
       const agent = this.ctx.agents.get(state.raSessionId);
@@ -2601,7 +2710,7 @@ export class RouterService {
    * `running` state that is being resumed after a Host restart).
    */
   startIndexing(project, rows) {
-    const indexKey = resolve(project).toLowerCase();
+    const indexKey = projectKey(project);
     if (this.indexing.has(indexKey) || rows.length === 0) return false;
     this.indexing.add(indexKey);
     const store = this.storeFor(project);
@@ -2807,53 +2916,108 @@ function messageText(message) {
     .join('\n');
 }
 
-const TASK_LINE = /用户任务：([\s\S]*?)(?:\n派发设置：|$)/;
-const ATTACHMENTS_LINE = /^附件：(.+)$/m;
-const SETTINGS_LINE =
-  /派发设置：模式=(计划模式|标准)；工作区权限=(read-only|workspace-write|danger-full-access)；自动执行=(开启|关闭)。/;
+const ENVELOPE_PREFIX = '__DSH_RA_ENVELOPE_V1__:';
+const ENVELOPE_MODES = new Set(['plan', 'standard']);
+const ENVELOPE_PERMISSIONS = new Set(['read-only', 'workspace-write', 'danger-full-access']);
 
 /**
- * Parse the Host-owned task envelope out of one RA user message.
+ * Encode one Host-owned task envelope as a single final-looking line.
  *
- * The envelope is the durable task source: it is written both when a task is
- * queued and when a question is answered, so a queued answer keeps the task it
- * belongs to even if a newer task is waiting behind it.
+ * JSON.stringify escapes newlines, so untrusted task text placed elsewhere in
+ * the message cannot create or split this line. Parsing scans from the bottom,
+ * which guarantees the Host-appended line wins over lookalike text pasted in
+ * the user task.
+ *
+ * @param {{ task?: string, composer?: object | null, attachments?: unknown[] }} input
+ * @returns {string}
+ */
+export function formatTaskEnvelope({ task, composer, attachments, secret } = {}) {
+  const payload = {
+    task: String(task ?? ''),
+    composer: {
+      mode: composer?.mode === 'plan' ? 'plan' : 'standard',
+      permissions: ENVELOPE_PERMISSIONS.has(composer?.permissions)
+        ? composer.permissions
+        : 'workspace-write',
+      auto: composer?.auto === true,
+    },
+    attachmentIds: Array.isArray(attachments)
+      ? attachments
+          .map((entry) => (typeof entry === 'string' ? entry : entry?.id))
+          .filter((id) => typeof id === 'string' && id)
+          .slice(0, 32)
+      : [],
+  };
+  const payloadJson = JSON.stringify(payload);
+  if (typeof secret === 'string' && secret.length > 0) {
+    const encoded = Buffer.from(payloadJson, 'utf8').toString('base64url');
+    const signature = createHmac('sha256', secret).update(payloadJson).digest('hex');
+    return `${ENVELOPE_PREFIX}${encoded}.${signature}`;
+  }
+  return `${ENVELOPE_PREFIX}${payloadJson}`;
+}
+
+/**
+ * Parse and optionally authenticate the last Host-owned task envelope in one
+ * RA user message. Production callers pass the project's HMAC secret and
+ * `requireSignature`, so pasted text or a manual RA chat message cannot forge
+ * auto-execution or permission settings.
  *
  * @param {string} text Full user message text.
- * @returns {{ task: string, composer: object | null } | null}
+ * @param {{ secret?: string | null, requireSignature?: boolean }} [options]
+ * @returns {{ task: string, composer: object | null, attachmentIds: string[] } | null}
  */
-export function parseTaskEnvelope(text) {
-  const raw = String(text ?? '');
-  const taskMatch = TASK_LINE.exec(raw);
-  if (!taskMatch) return null;
-  const task = taskMatch[1].trim();
-  if (!task) return null;
-  const settings = SETTINGS_LINE.exec(raw);
-  let attachmentIds = [];
-  const files = ATTACHMENTS_LINE.exec(raw);
-  if (files) {
-    try {
-      const parsed = JSON.parse(files[1]);
-      if (Array.isArray(parsed)) {
-        attachmentIds = parsed
-          .map((entry) => (typeof entry === 'string' ? entry : entry?.id))
-          .filter((id) => typeof id === 'string' && id);
+export function parseTaskEnvelope(text, options = {}) {
+  const secret = typeof options.secret === 'string' && options.secret.length > 0 ? options.secret : null;
+  const requireSignature = options.requireSignature === true || secret !== null;
+  const lines = String(text ?? '').split('\n');
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index];
+    if (!line.startsWith(ENVELOPE_PREFIX)) continue;
+    const body = line.slice(ENVELOPE_PREFIX.length);
+    let payloadJson = body;
+    let signature = null;
+    const dot = body.lastIndexOf('.');
+    if (dot > 0 && /^[0-9a-f]{64}$/i.test(body.slice(dot + 1))) {
+      try {
+        payloadJson = Buffer.from(body.slice(0, dot), 'base64url').toString('utf8');
+        signature = body.slice(dot + 1).toLowerCase();
+      } catch {
+        continue;
       }
+    } else if (requireSignature) {
+      continue;
+    }
+    if (secret !== null) {
+      if (signature === null) continue;
+      const expected = createHmac('sha256', secret).update(payloadJson).digest();
+      const actual = Buffer.from(signature, 'hex');
+      if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) continue;
+    }
+    try {
+      const data = JSON.parse(payloadJson);
+      if (!data || typeof data !== 'object' || Array.isArray(data)) continue;
+      const task = typeof data.task === 'string' ? data.task.trim() : '';
+      if (!task) continue;
+      const rawComposer = data.composer && typeof data.composer === 'object' ? data.composer : null;
+      const composer = rawComposer
+        ? {
+            mode: ENVELOPE_MODES.has(rawComposer.mode) ? rawComposer.mode : 'standard',
+            permissions: ENVELOPE_PERMISSIONS.has(rawComposer.permissions)
+              ? rawComposer.permissions
+              : 'workspace-write',
+            auto: rawComposer.auto === true,
+          }
+        : null;
+      const attachmentIds = Array.isArray(data.attachmentIds)
+        ? data.attachmentIds.filter((id) => typeof id === 'string' && id).slice(0, 32)
+        : [];
+      return { task, composer, attachmentIds };
     } catch {
-      // A malformed attachment line only drops optional metadata.
+      // Torn payload: continue looking for an earlier valid envelope.
     }
   }
-  return {
-    task,
-    composer: settings
-      ? {
-          mode: settings[1] === '计划模式' ? 'plan' : 'standard',
-          permissions: settings[2],
-          auto: settings[3] === '开启',
-        }
-      : null,
-    attachmentIds,
-  };
+  return null;
 }
 
 /** One envelope line carrying attachment ids through RA follow-up turns. */

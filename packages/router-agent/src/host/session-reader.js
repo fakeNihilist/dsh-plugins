@@ -4,7 +4,14 @@ const DAY = 24 * 3600 * 1000;
 const cache = new Map();
 const CACHE_LIMIT = 64;
 
-const norm = (value) => (typeof value === 'string' ? resolve(value).toLowerCase() : '');
+/** Case-fold project paths only on platforms whose filesystem is case-insensitive. */
+export function projectKey(value) {
+  if (typeof value !== 'string' || value.length === 0) return '';
+  const resolved = resolve(value);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+const norm = projectKey;
 
 function truncate(text, max = 28) {
   const flat = String(text ?? '').replace(/\s+/g, ' ').trim();
