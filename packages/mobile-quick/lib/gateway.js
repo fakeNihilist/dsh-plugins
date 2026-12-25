@@ -1,11 +1,10 @@
 /**
- * Independent LAN HTTPS gateway for DSH.
+ * Independent LAN HTTP gateway for DSH.
  *
- * The listener binds one selected private IPv4 address, terminates TLS with a
- * certificate for that address, authenticates the phone with a gateway-owned
- * session cookie, and reverse-proxies HTTP and WebSocket traffic to DSH's
- * loopback web server. Only the loopback request carries the upstream cookie
- * obtained from DSH's launch-token exchange.
+ * The listener binds one selected private IPv4 address, authenticates the
+ * phone with a gateway-owned session cookie, and reverse-proxies HTTP and
+ * WebSocket traffic to DSH's loopback web server. Only the loopback request
+ * carries the upstream cookie obtained from DSH's launch-token exchange.
  */
 
 import http, { STATUS_CODES } from "node:http";
@@ -230,15 +229,13 @@ async function readJsonBody(req, limit) {
   }
 }
 
-/** One HTTPS listener bound to a selected LAN address. */
+/** One HTTP listener bound to a selected LAN address. */
 export class QuickGateway {
   /**
    * @param {object} options
    * @param {string} options.address - private IPv4 literal to bind.
    * @param {string} options.cidr - selected interface subnet.
    * @param {number} [options.port]
-   * @param {string} options.cert
-   * @param {string} options.key
    * @param {string|URL} options.upstreamOrigin
    * @param {import("./upstream.js").UpstreamAuth} options.upstreamAuth
    * @param {ReturnType<import("./auth.js").createAuth>} options.auth
@@ -247,8 +244,6 @@ export class QuickGateway {
     this.address = options.address;
     this.cidr = options.cidr;
     this.requestedPort = options.port ?? 3443;
-    this.cert = options.cert;
-    this.key = options.key;
     this.upstreamOrigin =
       options.upstreamOrigin instanceof URL ? options.upstreamOrigin : new URL(options.upstreamOrigin);
     this.upstreamAuth = options.upstreamAuth;
@@ -271,7 +266,7 @@ export class QuickGateway {
 
   origin() {
     if (this.port === undefined) throw new Error("gateway is not listening");
-    return `https://${this.address}:${String(this.port)}`;
+    return `http://${this.address}:${String(this.port)}`;
   }
 
   expectedHost() {
@@ -286,13 +281,7 @@ export class QuickGateway {
 
   async start() {
     if (this.server !== undefined) throw new Error("gateway is already started");
-    const server = https.createServer(
-      {
-        cert: this.cert,
-        key: this.key,
-        minVersion: "TLSv1.2",
-        requestCert: false,
-      },
+    const server = http.createServer(
       (req, res) => {
         this.handleRequest(req, res).catch((error) => {
           const mapped =
@@ -314,10 +303,6 @@ export class QuickGateway {
       this.sockets.add(socket);
       socket.once("close", () => this.sockets.delete(socket));
     });
-    server.on("secureConnection", (socket) => {
-      socket.on("error", () => socket.destroy());
-    });
-    server.on("tlsClientError", (_error, socket) => socket.destroy());
     server.on("clientError", (_error, socket) => {
       if (socket.writable) socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
       else socket.destroy();
@@ -405,7 +390,7 @@ export class QuickGateway {
     ) {
       throw new QuickHttpError(400, "bad_request");
     }
-    const url = new URL(req.url, "https://gateway.invalid");
+    const url = new URL(req.url, "http://gateway.invalid");
     const path = url.pathname;
 
     if (path === "/mobile-access/health" && (method === "GET" || method === "HEAD")) {

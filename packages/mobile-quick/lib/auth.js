@@ -11,7 +11,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
 import { QuickHttpError } from "./errors.js";
 
-export const SESSION_COOKIE = "__Host-dsh_quick_session";
+export const SESSION_COOKIE = "dsh_quick_session";
 export const PAIRING_TTL_MS = 120_000;
 export const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 export const MAX_PAIRING_ATTEMPTS = 10;
@@ -56,10 +56,10 @@ export function sessionFromCookieHeader(header) {
   return values[0];
 }
 
-/** Cookie for the phone's gateway session (HTTPS only, host-locked name). */
+/** Host-only cookie for the phone's gateway session over the HTTP LAN gateway. */
 export function sessionCookie(token, maxAgeSeconds) {
   const maxAge = Math.max(0, Math.floor(maxAgeSeconds));
-  return `${SESSION_COOKIE}=${token}; Path=/; Max-Age=${String(maxAge)}; HttpOnly; Secure; SameSite=Strict`;
+  return `${SESSION_COOKIE}=${token}; Path=/; Max-Age=${String(maxAge)}; HttpOnly; SameSite=Strict`;
 }
 
 /**

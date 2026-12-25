@@ -4,6 +4,9 @@
  * Only RFC1918 IPv4 interfaces are eligible. A route probe (UDP connect, which
  * sends no packet) prefers the interface the host uses for its default route;
  * physical Wi-Fi/Ethernet names break ties ahead of common virtual adapters.
+ * Incoming peers may be on another private subnet routed through the local
+ * network; public, link-local, CGNAT and loopback-only ranges stay excluded
+ * (loopback itself is always allowed for the local health check).
  */
 
 import { createSocket } from "node:dgram";
@@ -65,11 +68,15 @@ export function ipv4InCidr(address, cidr) {
   return ((addressInt & mask) >>> 0) === ((networkInt & mask) >>> 0);
 }
 
-/** Loopback and direct peers inside the selected interface's subnet only. */
+/**
+ * Loopback, direct peers in the selected interface's subnet, and peers on
+ * other RFC1918 subnets. The latter are supported when the local router routes
+ * between the phone's LAN segment and this computer's segment.
+ */
 export function isAllowedPeer(address, cidr) {
   const peer = normalizePeerAddress(address);
   if (isLoopbackAddress(peer)) return true;
-  return ipv4InCidr(peer, cidr);
+  return ipv4InCidr(peer, cidr) || isPrivateIpv4(peer);
 }
 
 function isVirtualInterface(name) {

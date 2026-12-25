@@ -9,7 +9,7 @@ const I = bundle.exports.__internals;
 
 const BASE_NOW = 1_800_000_000_000;
 const PAIR_URL =
-  "https://192.168.1.50:3443/mobile-access/pair#token=one-time-secret-token-value";
+  "http://192.168.1.50:3443/mobile-access/pair#token=one-time-secret-token-value";
 const QR_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>';
 
@@ -163,7 +163,6 @@ test("Host errors map to actionable categories without exposing a partial code",
     [jsonResponse(403, { error: "forbidden" }), "forbidden"],
     [jsonResponse(429, { error: "rate_limited" }), "rate_limited"],
     [jsonResponse(409, { error: "no_lan_network" }), "no_lan_network"],
-    [jsonResponse(500, { error: "tls_failed" }), "tls_failed"],
     [jsonResponse(502, { error: "upstream_unavailable" }), "upstream_unavailable"],
     [jsonResponse(502, { error: "upstream_auth_unavailable" }), "upstream_unavailable"],
     [jsonResponse(500, { error: "gateway_failed" }), "gateway_failed"],
@@ -191,7 +190,7 @@ test("malformed pairing results never expose a link or QR image", async () => {
     pairingPayload({ pairUrl: "not a url" }),
     pairingPayload({ pairUrl: "javascript:alert(1)" }),
     pairingPayload({ pairUrl: "file:///tmp/pair" }),
-    pairingPayload({ pairUrl: PAIR_URL.replace("https:", "http:") }),
+    pairingPayload({ pairUrl: PAIR_URL.replace("http:", "ftp:") }),
     pairingPayload({ qrSvg: "" }),
     pairingPayload({ qrSvg: "<div>not svg</div>" }),
     pairingPayload({ expiresAt: BASE_NOW }),
@@ -277,7 +276,7 @@ test("regenerating aborts the previous run and replaces the result", async () =>
   const oldFirst = new Promise((resolve) => {
     releaseOld = resolve;
   });
-  const secondUrl = "https://192.168.1.50:3443/mobile-access/pair#token=second";
+  const secondUrl = "http://192.168.1.50:3443/mobile-access/pair#token=second";
   const { controller, calls } = createRig([
     () => oldFirst,
     jsonResponse(201, pairingPayload({ pairUrl: secondUrl, expiresAt: BASE_NOW + 60_000 })),
@@ -542,6 +541,7 @@ test("status announcements describe progress and completion without exposing the
   for (const status of ["loading", "ready", "expired"]) {
     const message = I.statusAnnouncement({ status, stage: "generating", link: PAIR_URL }, translate);
     assert.equal(message.includes("https://"), false);
+    assert.equal(message.includes("http://"), false);
     assert.equal(message.includes("one-time-secret"), false);
   }
 });
@@ -603,6 +603,7 @@ test("modal renders through a body portal with a persistent polite live region",
     assert.equal(live.props.role, "status");
     assert.equal(live.props["aria-live"], "polite");
     assert.equal(live.children[0], custom.zh.readyAnnouncement);
+    assert.equal(String(live.children[0]).includes("http://"), false);
     assert.equal(String(live.children[0]).includes("https://"), false);
     const linkField = find(layer, (node) => node.type === "textarea");
     assert.equal(linkField.props.value, PAIR_URL);

@@ -9,7 +9,7 @@
 | [browser](packages/browser) | 模型需要自己查看并操作真实网页，而不只是读取文本 | 在 Host 用 Playwright 驱动本机 Chromium：导航与标签管理、跨 iframe 的 ARIA 快照、点击输入、截图、对话框与下载、WebM 录制。纯 Host，无界面。 |
 | [chat-search](packages/chat-search) | 长会话里找一段内容要反复滚动 | 在当前会话已渲染的对话中即时查找、高亮和跳转；支持大小写与正则、折叠内容和流式追加；不修改对话 DOM，不进入模型上下文。 |
 | [git-actions](packages/git-actions) | 写提交文案、把大量改动拆成多次提交很费事 | 用当前会话模型生成可编辑提交文案，按文件或模块分批提交，并推送当前分支；不写入会话记录，不强制推送。 |
-| [mobile-quick](packages/mobile-quick) | 想用手机打开电脑上的 DSH，又不想把服务暴露到公网 | 插件自带仅限局域网的 HTTPS 网关：一次性配对链接与二维码、手机独立会话，转发页面、API 与 WebSocket；不依赖 `dsh-mobile`。 |
+| [mobile-quick](packages/mobile-quick) | 想用手机打开电脑上的 DSH，又不想把服务暴露到公网 | 插件自带仅限局域网的 HTTP 网关：一次性配对链接与二维码、手机独立会话，转发页面、API 与 WebSocket；不依赖 `dsh-mobile`。HTTP 明文，仅限可信局域网。 |
 | [notification](packages/notification) | 后台任务完成或等待确认、回答时容易错过 | Windows 系统通知，以不同提示音区分完成与待处理，点击通知回到对应会话。 |
 | [router-agent](packages/router-agent) | 项目上下文散落在多个会话，长会话继续接任务会变慢、易退化 | 项目级 Router：索引会话与上下文占用，把任务继续到已有会话、在轮次边界分叉或新建会话；压缩过多且占用仍高的会话自动停止派发新任务。 |
 | [theme](packages/theme) | 长时间看界面刺眼，明暗切换麻烦 | 明暗两套低蓝光护眼配色，加独立的深浅色快捷切换；护眼不改已保存的明暗偏好。 |

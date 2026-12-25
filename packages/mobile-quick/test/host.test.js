@@ -41,12 +41,11 @@ async function temporaryDirectory(t, prefix) {
   return directory;
 }
 
-function httpsRequest(options) {
+function gatewayRequest(options) {
   return new Promise((resolve, reject) => {
-    const request = https.request(
+    const request = http.request(
       {
         host: "127.0.0.1",
-        rejectUnauthorized: false,
         agent: false,
         method: "GET",
         ...options,
@@ -70,12 +69,11 @@ function httpsRequest(options) {
   });
 }
 
-function httpsUpgrade(options) {
+function gatewayUpgrade(options) {
   return new Promise((resolve, reject) => {
-    const request = https.request(
+    const request = http.request(
       {
         host: "127.0.0.1",
-        rejectUnauthorized: false,
         agent: false,
         method: "GET",
         ...options,
@@ -222,11 +220,6 @@ async function startUpstream(t, options = {}) {
 
 async function startGateway(t, options = {}) {
   const upstream = await startUpstream(t, { tls: options.upstreamTls === true });
-  const directory = await temporaryDirectory(t, "mq-gateway-");
-  const material = await ensureCertificate({
-    directory: join(directory, "tls"),
-    address: "127.0.0.1",
-  });
   const now = options.now;
   const auth = createAuth({
     now,
@@ -248,8 +241,6 @@ async function startGateway(t, options = {}) {
     address: "127.0.0.1",
     cidr: "127.0.0.0/8",
     port: 0,
-    cert: material.cert,
-    key: material.key,
     upstreamOrigin: upstream.origin,
     upstreamAuth,
     auth,
@@ -261,7 +252,7 @@ async function startGateway(t, options = {}) {
 
 async function pairPhone(origin, auth, overrides = {}) {
   const pairing = auth.createPairing();
-  const result = await httpsRequest({
+  const result = await gatewayRequest({
     port: Number(new URL(origin).port),
     path: "/mobile-access/auth/pair",
     method: "POST",
@@ -332,7 +323,7 @@ test("auth creates a single-use pairing token and an opaque session cookie", () 
   assert.equal(auth.authenticate(paired.sessionToken)?.expiresAt, 1_060_000);
 
   const header = sessionCookie(paired.sessionToken, 120);
-  assert.match(header, /^__Host-dsh_quick_session=[A-Za-z0-9_-]{43}; Path=\/; Max-Age=120; HttpOnly; Secure; SameSite=Strict$/u);
+  assert.match(header, /^dsh_quick_session=[A-Za-z0-9_-]{43}; Path=\/; Max-Age=120; HttpOnly; SameSite=Strict$/u);
   assert.equal(sessionFromCookieHeader(`other=1; ${SESSION_COOKIE}=${paired.sessionToken}`), paired.sessionToken);
   assert.equal(sessionFromCookieHeader(`${SESSION_COOKIE}=a; ${SESSION_COOKIE}=b`), undefined);
   assert.equal(sessionFromCookieHeader("malformed"), undefined);
@@ -423,8 +414,32 @@ test("LAN selection prefers the default-route physical interface and excludes vi
   assert.equal(ipv4InCidr("10.0.0.2", "10.0.0.0/0"), true);
   assert.equal(isAllowedPeer("127.0.0.1", "192.168.1.0/24"), true);
   assert.equal(isAllowedPeer("::ffff:192.168.1.77", "192.168.1.1/24"), true);
-  assert.equal(isAllowedPeer("192.168.2.77", "192.168.1.1/24"), false);
+  assert.equal(isAllowedPeer("192.168.2.77", "192.168.1.1/24"), true, "another private subnet routed by the LAN is allowed");
+  assert.equal(isAllowedPeer("::ffff:10.20.30.40", "192.168.1.1/24"), true);
+  assert.equal(isAllowedPeer("172.16.5.6", "192.168.1.1/24"), true);
+  assert.equal(isAllowedPeer("100.64.0.1", "192.168.1.1/24"), false, "CGNAT/Tailscale-style ranges stay excluded");
+  assert.equal(isAllowedPeer("169.254.10.20", "192.168.1.1/24"), false);
   assert.equal(isAllowedPeer("8.8.8.8", "192.168.1.1/24"), false);
+  assert.equal(isAllowedPeer("172.15.0.1", "192.168.1.1/24"), false);
+  assert.equal(isAllowedPeer("not-an-ip", "192.168.1.1/24"), false);
+});
+
+test("gateway peer validation accepts a private peer from a different subnet but still rejects public sources", () => {
+  const gateway = Object.create(QuickGateway.prototype);
+  gateway.address = "192.168.1.50";
+  gateway.cidr = "192.168.1.0/24";
+  gateway.port = 3443;
+  const reqFor = (address) => ({
+    socket: { remoteAddress: address },
+    headers: { host: "192.168.1.50:3443" },
+  });
+  assert.doesNotThrow(() => gateway.assertPeerAndHost(reqFor("192.168.2.77")));
+  assert.doesNotThrow(() => gateway.assertPeerAndHost(reqFor("10.0.4.8")));
+  assert.throws(() => gateway.assertPeerAndHost(reqFor("8.8.8.8")), /source_not_allowed|403/u);
+  assert.throws(
+    () => gateway.assertPeerAndHost({ socket: { remoteAddress: "192.168.2.77" }, headers: { host: "evil.example" } }),
+    /forbidden|403/u,
+  );
 });
 
 test("certificate is generated for the LAN IP, reused, and rotated when address or key changes", async (t) => {
@@ -604,32 +619,32 @@ test("gateway serves health and pairing pages, then authenticates and proxies HT
   const { gateway, auth, upstream, origin } = harness;
   const port = Number(new URL(origin).port);
 
-  const health = await httpsRequest({ port, path: "/mobile-access/health" });
+  const health = await gatewayRequest({ port, path: "/mobile-access/health" });
   assert.equal(health.status, 200);
   assert.deepEqual(JSON.parse(health.body), { ok: true });
   assert.equal(health.headers["cache-control"], "no-store");
-  const pairPage = await httpsRequest({ port, path: "/mobile-access/pair" });
+  const pairPage = await gatewayRequest({ port, path: "/mobile-access/pair" });
   assert.equal(pairPage.status, 200);
   assert.match(pairPage.headers["content-security-policy"], /default-src 'none'/u);
   assert.match(pairPage.body, /连接这台电脑/u);
   assert.match(pairPage.body, /\/mobile-access\/pair\.js/u);
-  const pairScript = await httpsRequest({ port, path: "/mobile-access/pair.js" });
+  const pairScript = await gatewayRequest({ port, path: "/mobile-access/pair.js" });
   assert.equal(pairScript.status, 200);
   assert.match(pairScript.headers["content-type"], /javascript/u);
   assert.match(pairScript.body, /location\.hash/u);
 
-  const htmlGate = await httpsRequest({ port, path: "/", headers: { Accept: "text/html" } });
+  const htmlGate = await gatewayRequest({ port, path: "/", headers: { Accept: "text/html" } });
   assert.equal(htmlGate.status, 302);
   assert.equal(htmlGate.headers.location, "/mobile-access/pair");
-  const apiGate = await httpsRequest({ port, path: "/api/ping" });
+  const apiGate = await gatewayRequest({ port, path: "/api/ping" });
   assert.equal(apiGate.status, 401);
   assert.deepEqual(JSON.parse(apiGate.body), { error: "authentication_required" });
-  const badHost = await httpsRequest({ port, path: "/mobile-access/health", headers: { Host: "evil.example" } });
+  const badHost = await gatewayRequest({ port, path: "/mobile-access/health", headers: { Host: "evil.example" } });
   assert.equal(badHost.status, 403);
   assert.equal(upstream.state.hits.length, 0);
 
   const { cookie, token } = await pairPhone(origin, auth);
-  const reused = await httpsRequest({
+  const reused = await gatewayRequest({
     port,
     path: "/mobile-access/auth/pair",
     method: "POST",
@@ -637,7 +652,7 @@ test("gateway serves health and pairing pages, then authenticates and proxies HT
     body: JSON.stringify({ token }),
   });
   assert.equal(reused.status, 401);
-  const wrongOrigin = await httpsRequest({
+  const wrongOrigin = await gatewayRequest({
     port,
     path: "/mobile-access/auth/pair",
     method: "POST",
@@ -645,7 +660,7 @@ test("gateway serves health and pairing pages, then authenticates and proxies HT
     body: JSON.stringify({ token }),
   });
   assert.equal(wrongOrigin.status, 403);
-  const wrongType = await httpsRequest({
+  const wrongType = await gatewayRequest({
     port,
     path: "/mobile-access/auth/pair",
     method: "POST",
@@ -654,7 +669,7 @@ test("gateway serves health and pairing pages, then authenticates and proxies HT
   });
   assert.equal(wrongType.status, 415);
 
-  const home = await httpsRequest({ port, path: "/", headers: { Cookie: cookie, "Accept-Encoding": "identity" } });
+  const home = await gatewayRequest({ port, path: "/", headers: { Cookie: cookie, "Accept-Encoding": "identity" } });
   assert.equal(home.status, 200);
   assert.match(home.body, /upstream dsh/u);
   assert.equal(home.headers["content-security-policy"], "default-src 'self'");
@@ -666,7 +681,7 @@ test("gateway serves health and pairing pages, then authenticates and proxies HT
   assert.equal(String(homeHit.headers.cookie).includes("dsh_quick_session"), false);
   assert.equal(harness.exchangeCount(), 1);
 
-  const ping = await httpsRequest({
+  const ping = await gatewayRequest({
     port,
     path: "/api/ping",
     method: "POST",
@@ -693,18 +708,18 @@ test("gateway serves health and pairing pages, then authenticates and proxies HT
     { Cookie: cookie, Origin: origin, "Sec-Fetch-Site": "cross-site" },
   ]) {
     const before = upstream.state.hits.length;
-    const rejected = await httpsRequest({ port, path: "/api/ping", method: "POST", headers, body: "{}" });
+    const rejected = await gatewayRequest({ port, path: "/api/ping", method: "POST", headers, body: "{}" });
     assert.equal(rejected.status, 403);
     assert.equal(upstream.state.hits.length, before);
   }
-  const evilGet = await httpsRequest({
+  const evilGet = await gatewayRequest({
     port,
     path: "/",
     headers: { Cookie: cookie, Origin: "https://evil.example" },
   });
   assert.equal(evilGet.status, 403);
 
-  const redirect = await httpsRequest({ port, path: "/redirect", headers: { Cookie: cookie } });
+  const redirect = await gatewayRequest({ port, path: "/redirect", headers: { Cookie: cookie } });
   assert.equal(redirect.status, 302);
   assert.equal(redirect.headers.location, "/after-redirect?ok=1");
   assert.equal(harness.exchangeCount(), 1);
@@ -719,21 +734,21 @@ test("gateway proxies authenticated WebSocket upgrades and closes them on revoke
   const port = Number(new URL(origin).port);
   const { cookie } = await pairPhone(origin, auth);
 
-  const unauthorized = await httpsUpgrade({
+  const unauthorized = await gatewayUpgrade({
     port,
     path: "/api/remote.mux",
     headers: { Origin: "https://evil.example" },
   });
   assert.equal(unauthorized.status, 401);
 
-  const wrongOrigin = await httpsUpgrade({
+  const wrongOrigin = await gatewayUpgrade({
     port,
     path: "/api/remote.mux",
     headers: { Origin: "https://evil.example", Cookie: cookie },
   });
   assert.equal(wrongOrigin.status, 403);
 
-  const upgraded = await httpsUpgrade({
+  const upgraded = await gatewayUpgrade({
     port,
     path: "/api/remote.mux",
     headers: {
@@ -764,11 +779,11 @@ test("gateway proxies an HTTPS upstream for both HTTP and WebSocket", async (t) 
   assert.equal(upstream.origin.startsWith("https://"), true);
   const port = Number(new URL(origin).port);
   const { cookie } = await pairPhone(origin, auth);
-  const home = await httpsRequest({ port, path: "/", headers: { Cookie: cookie } });
+  const home = await gatewayRequest({ port, path: "/", headers: { Cookie: cookie } });
   assert.equal(home.status, 200);
   assert.match(home.body, /upstream dsh/u);
   assert.equal(harness.exchangeCount(), 1);
-  const upgraded = await httpsUpgrade({
+  const upgraded = await gatewayUpgrade({
     port,
     path: "/api/remote.mux",
     headers: {
@@ -792,13 +807,12 @@ test("evicting a session closes its active WebSocket and HTTP stream immediately
   const port = Number(new URL(origin).port);
   const first = await pairPhone(origin, auth);
   const streamInfo = await new Promise((resolve, reject) => {
-    const request = https.request(
+    const request = http.request(
       {
         host: "127.0.0.1",
         port,
         path: "/stream",
         headers: { Cookie: first.cookie },
-        rejectUnauthorized: false,
         agent: false,
       },
       (response) => {
@@ -814,7 +828,7 @@ test("evicting a session closes its active WebSocket and HTTP stream immediately
     request.end();
   });
   assert.equal(streamInfo.status, 200);
-  const upgraded = await httpsUpgrade({
+  const upgraded = await gatewayUpgrade({
     port,
     path: "/api/remote.mux",
     headers: {
@@ -833,9 +847,9 @@ test("evicting a session closes its active WebSocket and HTTP stream immediately
   assert.equal(await within(streamInfo.closed), false);
   assert.equal(upgraded.socket.destroyed, true);
   assert.equal(auth.sessionCount, 1);
-  const home = await httpsRequest({ port, path: "/", headers: { Cookie: second.cookie } });
+  const home = await gatewayRequest({ port, path: "/", headers: { Cookie: second.cookie } });
   assert.equal(home.status, 200);
-  const old = await httpsRequest({ port, path: "/", headers: { Cookie: first.cookie } });
+  const old = await gatewayRequest({ port, path: "/", headers: { Cookie: first.cookie } });
   assert.equal(old.status, 401);
   await gateway.close();
 });
@@ -845,7 +859,7 @@ test("gateway session expiry terminates an active WebSocket tunnel", async (t) =
   const { auth, origin } = harness;
   const port = Number(new URL(origin).port);
   const { cookie } = await pairPhone(origin, auth);
-  const upgraded = await httpsUpgrade({
+  const upgraded = await gatewayUpgrade({
     port,
     path: "/api/remote.mux",
     headers: {
@@ -868,13 +882,12 @@ test("gateway session expiry aborts a long-lived HTTP streaming response", async
   const { cookie } = await pairPhone(origin, auth);
   const startedAt = Date.now();
   const result = await new Promise((resolve, reject) => {
-    const request = https.request(
+    const request = http.request(
       {
         host: "127.0.0.1",
         port,
         path: "/stream",
         headers: { Cookie: cookie },
-        rejectUnauthorized: false,
         agent: false,
       },
       (response) => {
@@ -920,7 +933,7 @@ test("QuickManager issues a QR link, survives a busy port, and revokes sessions 
   t.after(() => manager.dispose());
 
   const result = await manager.openPairing();
-  assert.match(result.pairUrl, /^https:\/\/127\.0\.0\.1:\d+\/mobile-access\/pair#token=[A-Za-z0-9_-]{43}$/u);
+  assert.match(result.pairUrl, /^http:\/\/127\.0\.0\.1:\d+\/mobile-access\/pair#token=[A-Za-z0-9_-]{43}$/u);
   assert.match(result.qrSvg, /^<svg[\s>]/u);
   assert.equal(result.expiresAt > Date.now(), true);
   const parsed = new URL(result.pairUrl);
@@ -928,16 +941,16 @@ test("QuickManager issues a QR link, survives a busy port, and revokes sessions 
   const token = new URLSearchParams(parsed.hash.slice(1)).get("token");
   const port = Number(parsed.port);
 
-  const pairResponse = await httpsRequest({
+  const pairResponse = await gatewayRequest({
     port,
     path: "/mobile-access/auth/pair",
     method: "POST",
-    headers: { Origin: `https://127.0.0.1:${String(port)}`, "Content-Type": "application/json" },
+    headers: { Origin: `http://127.0.0.1:${String(port)}`, "Content-Type": "application/json" },
     body: JSON.stringify({ token }),
   });
   assert.equal(pairResponse.status, 201);
   const cookie = pairResponse.headers["set-cookie"][0].split(";", 1)[0];
-  const protectedPage = await httpsRequest({ port, path: "/", headers: { Cookie: cookie } });
+  const protectedPage = await gatewayRequest({ port, path: "/", headers: { Cookie: cookie } });
   assert.equal(protectedPage.status, 200);
   assert.match(protectedPage.body, /upstream dsh/u);
 
@@ -947,7 +960,7 @@ test("QuickManager issues a QR link, survives a busy port, and revokes sessions 
   assert.equal(second.status, 201);
   assert.equal(second.headers.get("cache-control"), "no-store");
   const secondBody = await second.json();
-  assert.equal(secondBody.pairUrl.startsWith(`https://127.0.0.1:${String(port)}/mobile-access/pair#token=`), true);
+  assert.equal(secondBody.pairUrl.startsWith(`http://127.0.0.1:${String(port)}/mobile-access/pair#token=`), true);
   assert.notEqual(secondBody.pairUrl, result.pairUrl);
   assert.equal(manager.runtime.auth.pairingActive, true);
   const cancelled = await manager.handleCancel(
@@ -964,7 +977,7 @@ test("QuickManager issues a QR link, survives a busy port, and revokes sessions 
 
   await manager.dispose();
   await assert.rejects(
-    () => httpsRequest({ port, path: "/", headers: { Cookie: cookie } }),
+    () => gatewayRequest({ port, path: "/", headers: { Cookie: cookie } }),
     (error) => error.code === "ECONNREFUSED" || error.code === "ECONNRESET",
   );
   const afterDispose = await manager.handleOpen(

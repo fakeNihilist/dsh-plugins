@@ -1,7 +1,7 @@
 /**
  * Host half of the one-click LAN mobile pairing plugin.
  *
- * The plugin owns its own HTTPS listener on a private LAN IPv4 address. It
+ * The plugin owns its own HTTP listener on a private LAN IPv4 address. It
  * creates one-time pairing links and QR codes for the logged-in Desktop owner,
  * exchanges each link for an independent gateway session on the phone, and
  * reverse-proxies HTTP and WebSocket traffic to DSH using a loopback-only
@@ -10,13 +10,11 @@
  * @module dsh-plugin-mobile-quick
  */
 
-import { homedir, networkInterfaces as osNetworkInterfaces } from "node:os";
-import { join } from "node:path";
+import { networkInterfaces as osNetworkInterfaces } from "node:os";
 
 import QRCode from "qrcode";
 
 import { createAuth } from "./lib/auth.js";
-import { ensureCertificate } from "./lib/certificate.js";
 import { QuickHttpError } from "./lib/errors.js";
 import { QuickGateway } from "./lib/gateway.js";
 import { pickLanAddress, probeDefaultAddress } from "./lib/lan.js";
@@ -31,15 +29,6 @@ export const inject = ["webServer", "connection"];
 const DEFAULT_PORTS = [3443, 3444, 3445, 3446, 3447, 3448, 0];
 const NO_STORE = { "Cache-Control": "no-store" };
 
-/** Private state directory under DSH_HOME. */
-export function mobileQuickDirectory() {
-  const home =
-    process.env.DSH_HOME !== undefined && process.env.DSH_HOME !== ""
-      ? process.env.DSH_HOME
-      : join(homedir(), ".dsh");
-  return join(home, "mobile-quick");
-}
-
 /**
  * Owns the optional gateway runtime and the owner-only pairing route.
  *
@@ -53,14 +42,12 @@ export class QuickManager {
       networkInterfaces: options.networkInterfaces ?? (() => osNetworkInterfaces()),
       probeDefaultAddress: options.probeDefaultAddress ?? probeDefaultAddress,
       pickLanAddress: options.pickLanAddress ?? pickLanAddress,
-      ensureCertificate: options.ensureCertificate ?? ensureCertificate,
       createAuth: options.createAuth ?? createAuth,
       UpstreamAuth: options.UpstreamAuth ?? UpstreamAuth,
       resolveUpstreamAuthenticatedUrl:
         options.resolveUpstreamAuthenticatedUrl ?? resolveUpstreamAuthenticatedUrl,
       Gateway: options.Gateway ?? QuickGateway,
       qrToString: options.qrToString ?? ((text, qrOptions) => QRCode.toString(text, qrOptions)),
-      stateDirectory: options.stateDirectory ?? mobileQuickDirectory(),
       ports: options.ports ?? DEFAULT_PORTS,
     };
     this.runtime = undefined;
@@ -153,16 +140,6 @@ export class QuickManager {
 
   async startRuntime(selected, upstreamOrigin) {
     await this.closeRuntime();
-    let material;
-    try {
-      material = await this.deps.ensureCertificate({
-        directory: join(this.deps.stateDirectory, "tls"),
-        address: selected.address,
-      });
-    } catch {
-      throw new QuickHttpError(500, "tls_failed");
-    }
-
     for (const port of this.deps.ports) {
       if (this.disposed) throw new QuickHttpError(503, "unavailable");
       const auth = this.deps.createAuth();
@@ -175,8 +152,6 @@ export class QuickManager {
         address: selected.address,
         cidr: selected.cidr,
         port,
-        cert: material.cert,
-        key: material.key,
         upstreamOrigin,
         upstreamAuth,
         auth,

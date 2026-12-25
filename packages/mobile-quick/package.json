@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "独立局域网网关与一键手机访问：点击侧栏「手机扫码」即生成一次性配对链接和二维码，手机通过插件自带的 HTTPS 网关安全访问 DSH，不依赖 dsh-mobile。",
+  "description": "独立局域网网关与一键手机访问：点击侧栏「手机扫码」即生成一次性配对链接和二维码，手机通过插件自带的 HTTP 网关访问 DSH，不依赖 dsh-mobile。仅限可信局域网使用。",
   "license": "MIT",
   "keywords": [
     "dsh",
@@ -16,7 +16,7 @@
     "pairing",
     "one-click",
     "self-hosted",
-    "https-gateway"
+    "http-gateway"
   ],
   "repository": {
     "type": "git",

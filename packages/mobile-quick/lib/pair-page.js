@@ -1,5 +1,5 @@
 /**
- * Static browser pairing page served over the gateway's HTTPS listener.
+ * Static browser pairing page served over the gateway's HTTP listener.
  *
  * The pairing token arrives only in the URL fragment, is removed from the
  * address bar before the request, and is sent once as JSON. The page has no

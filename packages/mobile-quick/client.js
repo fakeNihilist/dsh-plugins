@@ -5,7 +5,7 @@
  * half only asks that Host to open a pairing window and renders the result:
  *
  * 1. The sidebar action opens a modal immediately and POSTs to the owner-only
- *    `/api/mobile-quick.open` Fetch route. The Host starts its own HTTPS
+ *    `/api/mobile-quick.open` Fetch route. The Host starts its own HTTP
  *    gateway on demand and returns the complete link, QR SVG, and expiry.
  * 2. The modal renders them as-is and never constructs, decodes, logs, or
  *    persists a token.
@@ -59,13 +59,12 @@ window.__ModuleLoader__.load({
       remainingLabel: "剩余",
       validUntilLabel: "有效期至",
       validityNote: "重新生成会立即替换上一个配对码；过期后链接和二维码会自动清除。",
-      networkNote: "手机需与电脑连接同一可信局域网；首次打开 HTTPS 地址时需信任本机证书。",
+      networkNote: "手机需能访问电脑的局域网地址（同局域网不同私有网段也可，需路由器互通）。连接使用 HTTP，不加密，请仅在可信局域网中使用。",
       expiredTitle: "二维码已过期",
       expiredBody: "为安全起见，旧链接和二维码已清除。需要时请重新生成。",
       errorDependency: "插件的 Host 半边尚未加载。请确认 dsh-plugin-mobile-quick 已启用，然后重试。",
       errorForbidden: "当前页面没有生成配对码的权限。请在已登录的 DSH 桌面界面中操作。",
       errorNoNetwork: "未找到可用的局域网 IPv4 地址。请先把电脑连接到 Wi-Fi 或以太网，再重试。",
-      errorTls: "无法创建本机 HTTPS 证书。请检查 DSH 数据目录的写入权限后重试。",
       errorUpstream: "无法连接本机 DSH 服务。请确认 DSH 运行正常后重试。",
       errorGateway: "局域网网关启动失败。请检查端口占用或防火墙设置后重试。",
       errorQr: "二维码生成失败，请重试。",
@@ -97,13 +96,12 @@ window.__ModuleLoader__.load({
       remainingLabel: "Remaining",
       validUntilLabel: "Valid until",
       validityNote: "Regenerating immediately replaces the previous pairing code. The link and QR code are cleared on expiry.",
-      networkNote: "The phone must be on the same trusted local network. Trust this computer's certificate the first time the HTTPS address opens.",
+      networkNote: "The phone must be able to reach this computer's LAN address, including another private subnet on the same LAN when routed. This connection uses unencrypted HTTP; use it only on a trusted local network.",
       expiredTitle: "QR code expired",
       expiredBody: "The old link and QR code were cleared for safety. Regenerate when you are ready.",
       errorDependency: "The plugin's Host half is not loaded. Make sure dsh-plugin-mobile-quick is enabled, then retry.",
       errorForbidden: "This page is not allowed to generate a pairing code. Use the signed-in DSH Desktop window.",
       errorNoNetwork: "No private LAN IPv4 address was found. Connect this computer to Wi-Fi or Ethernet, then retry.",
-      errorTls: "A local HTTPS certificate could not be created. Check write access to the DSH data directory, then retry.",
       errorUpstream: "The local DSH service could not be reached. Make sure DSH is running, then retry.",
       errorGateway: "The LAN gateway could not start. Check port conflicts or firewall settings, then retry.",
       errorQr: "The QR code could not be generated. Try again.",
@@ -119,7 +117,6 @@ window.__ModuleLoader__.load({
       dependency_missing: "errorDependency",
       forbidden: "errorForbidden",
       no_lan_network: "errorNoNetwork",
-      tls_failed: "errorTls",
       upstream_unavailable: "errorUpstream",
       upstream_auth_unavailable: "errorUpstream",
       gateway_failed: "errorGateway",
@@ -161,7 +158,6 @@ window.__ModuleLoader__.load({
       if (status === 401 || status === 403) return new QuickError("forbidden");
       if (status === 429) return new QuickError("rate_limited");
       if (detail === "no_lan_network") return new QuickError("no_lan_network");
-      if (detail === "tls_failed") return new QuickError("tls_failed");
       if (detail === "upstream_unavailable" || detail === "upstream_auth_unavailable") {
         return new QuickError("upstream_unavailable");
       }
@@ -253,7 +249,7 @@ window.__ModuleLoader__.load({
       } catch {
         throw new QuickError("invalid_response");
       }
-      if (parsed.protocol !== "https:") {
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
         throw new QuickError("invalid_response");
       }
       return { pairUrl, qrSvg, expiresAt };
