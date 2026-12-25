@@ -5,15 +5,18 @@
  * equal-width icon groups for commit/upload, batch/single, and Chinese/English.
  * The second row pairs the branch strip (name and changed count only) with the
  * primary action at equal widths while idle. Preview and result actions are
- * icon buttons with accessible names and tooltips. Generation uses the
- * clicking Session's current model through the Host and never appends Session
- * events.
+ * icon buttons with accessible names and tooltips. Errors stay out of the
+ * layout: a compact alert icon reveals the complete localized message in a
+ * theme-aware tooltip (and the branch retry control retries on activation).
+ * Generation uses the clicking Session's current model through the Host and
+ * never appends Session events.
  */
 
 window.__ModuleLoader__.load({
   id: "dsh-plugin-git-actions",
   factory(require) {
     const React = require("react");
+    const { createPortal } = require("react-dom");
     const h = React.createElement;
 
     const NS = "git-actions";
@@ -95,9 +98,13 @@ window.__ModuleLoader__.load({
       pushOnlyRetryHint: "可重试上传。",
       resultFiles: "{count} 个文件",
       doneButton: "完成",
+      errorDetails: "查看错误详情",
+      statusRetryLabel: "重试读取分支信息",
+      statusRetryHint: "点击重试",
       withDetail: "{base}：{detail}",
       errorInvalidRequest: "请求无效",
       errorSessionNotFound: "找不到当前会话，请切换到该会话后重试",
+      errorSessionBusy: "当前会话正忙，请稍后重试",
       errorRemoteUnsupported: "暂不支持上传到远程执行主机上的会话目录",
       errorNotRepo: "当前会话目录不在 Git 仓库中",
       errorGitMissing: "未找到 Git，请先安装 Git 并加入 PATH",
@@ -185,9 +192,13 @@ window.__ModuleLoader__.load({
       pushOnlyRetryHint: "Reopen to retry upload.",
       resultFiles: "{count} files",
       doneButton: "Done",
+      errorDetails: "Show error details",
+      statusRetryLabel: "Retry loading branch information",
+      statusRetryHint: "Click to retry",
       withDetail: "{base}: {detail}",
       errorInvalidRequest: "Invalid request",
       errorSessionNotFound: "The current session could not be found; switch back to it and try again",
+      errorSessionBusy: "The current session is busy; try again shortly",
       errorRemoteUnsupported: "Sessions on remote execution hosts are not supported",
       errorNotRepo: "The current session directory is not inside a Git repository",
       errorGitMissing: "Git was not found; install Git and make sure it is on PATH",
@@ -220,6 +231,7 @@ window.__ModuleLoader__.load({
     const ERROR_KEYS = Object.freeze({
       invalid_request: "errorInvalidRequest",
       session_not_found: "errorSessionNotFound",
+      session_busy: "errorSessionBusy",
       remote_session_unsupported: "errorRemoteUnsupported",
       not_git_repo: "errorNotRepo",
       git_missing: "errorGitMissing",
@@ -1048,41 +1060,228 @@ window.__ModuleLoader__.load({
 
     function BranchStrip({ sessionId, state, controller, translate }) {
       const status = state.status;
+      const retry = () => void controller.refreshStatus(sessionId);
       let content;
       if (status.data !== null) {
         const data = status.data;
         const branch = BranchLabel(translate, data.branch);
-        content = [
-          h(
-            "div",
-            { className: "dga-branch-main", key: "main" },
-            h("span", { className: "dga-branch-glyph" }, h(GitBranchIcon, { size: 14 })),
-            h("span", { className: "dga-branch-name", title: data.branch ?? translate("statusDetached") }, branch),
-            h("span", { className: "dga-branch-files" }, translate("statusFiles", { count: data.fileCount })),
-          ),
+        content = h(
+          "div",
+          { className: "dga-branch-main" },
           status.error !== null
-            ? h(
-              "div",
-              { className: "dga-branch-error", key: "err" },
-              h("span", null, errorMessage(translate, status.error)),
-              h("button", { type: "button", className: "dga-link", onClick: () => void controller.refreshStatus(sessionId) }, translate("statusRetry")),
-            )
-            : null,
-        ];
+            ? h(ErrorTip, {
+              message: errorMessage(translate, status.error),
+              translate,
+              className: "dga-branch-retry",
+              action: retry,
+              hint: translate("statusRetryHint"),
+              label: translate("statusRetryLabel"),
+            })
+            : h("span", { className: "dga-branch-glyph" }, h(GitBranchIcon, { size: 14 })),
+          h("span", { className: "dga-branch-name", title: data.branch ?? translate("statusDetached") }, branch),
+          h("span", { className: "dga-branch-files" }, translate("statusFiles", { count: data.fileCount })),
+        );
       } else if (status.loading) {
         content = h("div", { className: "dga-branch-loading" }, h(SpinnerIcon, { size: 13 }), h("span", null, translate("statusLoading")));
       } else if (status.error !== null) {
         content = h(
           "div",
-          { className: "dga-branch-error is-block" },
-          h(AlertIcon),
-          h("span", null, errorMessage(translate, status.error)),
-          h("button", { type: "button", className: "dga-link", onClick: () => void controller.refreshStatus(sessionId) }, translate("statusRetry")),
+          { className: "dga-branch-error" },
+          h(
+            ErrorTip,
+            {
+              message: errorMessage(translate, status.error),
+              translate,
+              className: "dga-branch-retry",
+              action: retry,
+              hint: translate("statusRetryHint"),
+              label: translate("statusRetryLabel"),
+            },
+            h(AlertIcon),
+            h("span", null, translate("statusRetry")),
+          ),
         );
       } else {
         content = h("div", { className: "dga-branch-loading" }, h(SpinnerIcon, { size: 13 }), h("span", null, translate("statusLoading")));
       }
       return h("div", { className: "dga-branchbar", "aria-busy": status.loading ? "true" : undefined, "data-loading": status.loading ? "true" : undefined }, content);
+    }
+
+    /**
+     * Theme-aware error tooltip. The icon is a focusable trigger (click to
+     * open for touch/pointer users); an optional action turns the icon into
+     * the retry control while still exposing the full message on hover/focus.
+     * The bubble is portalled to the body and positioned in viewport
+     * coordinates so narrow or scrolling host panels cannot clip it.
+     */
+    function ErrorTip({ message, translate, className, children, action, hint, label }) {
+      const [open, setOpen] = React.useState(false);
+      const [placement, setPlacement] = React.useState(null);
+      const triggerRef = React.useRef(null);
+      const tipRef = React.useRef(null);
+      const hoverRef = React.useRef(false);
+      const focusRef = React.useRef(false);
+      const touchRef = React.useRef(false);
+      const touchShownRef = React.useRef(false);
+      const tipId = `dga-tip-${React.useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+      const text = typeof message === "string" ? message : String(message ?? "");
+      const show = React.useCallback(() => {
+        if (text.length > 0) setOpen(true);
+      }, [text]);
+      const hide = React.useCallback(() => {
+        setOpen(false);
+        setPlacement(null);
+      }, []);
+
+      React.useEffect(() => {
+        if (!open) return undefined;
+        const closeOutside = (event) => {
+          const trigger = triggerRef.current;
+          if (trigger !== null && event.target !== null && typeof event.target === "object" && trigger.contains(event.target)) return;
+          touchShownRef.current = false;
+          hide();
+        };
+        document.addEventListener("pointerdown", closeOutside, true);
+        const view = globalThis.window;
+        view?.addEventListener("resize", hide);
+        view?.addEventListener("scroll", hide, true);
+        return () => {
+          document.removeEventListener("pointerdown", closeOutside, true);
+          view?.removeEventListener("resize", hide);
+          view?.removeEventListener("scroll", hide, true);
+        };
+      }, [open, hide]);
+
+      React.useLayoutEffect(() => {
+        if (!open) return;
+        const trigger = triggerRef.current;
+        const tip = tipRef.current;
+        if (trigger === null || tip === null) return;
+        const rect = trigger.getBoundingClientRect();
+        const tipRect = tip.getBoundingClientRect();
+        const view = globalThis.window;
+        const viewportWidth = view?.innerWidth || document.documentElement?.clientWidth || 0;
+        const viewportHeight = view?.innerHeight || document.documentElement?.clientHeight || 0;
+        const tipWidth = tipRect.width || tip.offsetWidth || 0;
+        const tipHeight = tipRect.height || tip.offsetHeight || 0;
+        const margin = 8;
+        const gap = 6;
+        const center = rect.left + rect.width / 2;
+        const maxLeft = Math.max(margin, viewportWidth - margin - tipWidth);
+        const left = Math.max(margin, Math.min(center - tipWidth / 2, maxLeft));
+        const spaceAbove = rect.top - gap - margin;
+        const spaceBelow = viewportHeight - rect.bottom - gap - margin;
+        const side = spaceAbove >= tipHeight || spaceAbove >= spaceBelow ? "top" : "bottom";
+        const preferredTop = side === "top" ? rect.top - gap - tipHeight : rect.bottom + gap;
+        const top = Math.max(margin, Math.min(preferredTop, Math.max(margin, viewportHeight - margin - tipHeight)));
+        const arrow = Math.max(10, Math.min(center - left, Math.max(10, tipWidth - 10)));
+        setPlacement({
+          left: Math.round(left),
+          top: Math.round(top),
+          side,
+          arrow: `${Math.round(arrow)}px`,
+        });
+      }, [open, text, hint]);
+
+      if (text.length === 0) return null;
+      const classes = ["dga-err", className].filter(Boolean).join(" ");
+      return h(
+        React.Fragment,
+        null,
+        h("span", { className: "dga-sr", role: "alert" }, text),
+        h(
+          "button",
+          {
+            ref: triggerRef,
+            type: "button",
+            className: classes,
+            "aria-label": label ?? translate("errorDetails"),
+            "aria-describedby": open ? tipId : undefined,
+            "data-open": open ? "true" : undefined,
+            onMouseEnter: () => {
+              hoverRef.current = true;
+              show();
+            },
+            onMouseLeave: () => {
+              hoverRef.current = false;
+              if (!focusRef.current) hide();
+            },
+            onFocus: () => {
+              focusRef.current = true;
+              show();
+            },
+            onBlur: () => {
+              focusRef.current = false;
+              touchShownRef.current = false;
+              if (!hoverRef.current) hide();
+            },
+            onPointerDown: (event) => {
+              touchRef.current = event.pointerType === "touch";
+            },
+            onClick: () => {
+              if (action === undefined) {
+                setOpen(true);
+                return;
+              }
+              if (touchRef.current) {
+                touchRef.current = false;
+                if (!touchShownRef.current) {
+                  touchShownRef.current = true;
+                  setOpen(true);
+                  return;
+                }
+                touchShownRef.current = false;
+              }
+              action();
+            },
+            onKeyDown: (event) => {
+              if (event.key === "Escape") {
+                event.stopPropagation();
+                hide();
+              }
+            },
+          },
+          children === undefined ? h(AlertIcon) : children,
+        ),
+        open && typeof document !== "undefined" && document.body !== null
+          ? createPortal(
+            h(
+              "div",
+              {
+                ref: tipRef,
+                id: tipId,
+                role: "tooltip",
+                className: "dga-tip",
+                "data-side": placement?.side ?? "top",
+                style: placement === null
+                  ? { left: 0, top: 0, visibility: "hidden" }
+                  : { left: placement.left, top: placement.top, "--dga-tip-arrow": placement.arrow },
+              },
+              h("span", { className: "dga-tip-message" }, text),
+              hint ? h("span", { className: "dga-tip-hint" }, hint) : null,
+            ),
+            document.body,
+          )
+          : null,
+      );
+    }
+
+    function ErrorRow({ messages, translate }) {
+      if (!Array.isArray(messages) || messages.length === 0) return null;
+      return h(
+        "div",
+        { className: "dga-errors" },
+        messages.map((item) => h(ErrorTip, { key: item.key, message: item.message, translate })),
+      );
+    }
+
+    function Banner({ tone, children }) {
+      return h(
+        "div",
+        { className: `dga-banner is-${tone}`, role: "status" },
+        h("span", { className: "dga-banner-icon" }, h(AlertIcon)),
+        h("span", { className: "dga-banner-text" }, children),
+      );
     }
 
     function Params({ sessionId, state, controller, translate }) {
@@ -1124,15 +1323,6 @@ window.__ModuleLoader__.load({
             );
           }),
         )),
-      );
-    }
-
-    function Banner({ tone, children }) {
-      return h(
-        "div",
-        { className: `dga-banner is-${tone}`, role: tone === "error" ? "alert" : "status" },
-        h("span", { className: "dga-banner-icon" }, tone === "success" ? h(CheckIcon) : h(AlertIcon)),
-        h("span", { className: "dga-banner-text" }, children),
       );
     }
 
@@ -1190,7 +1380,11 @@ window.__ModuleLoader__.load({
     }
 
     function IdleBody({ state, translate }) {
-      return state.error !== null ? h(Banner, { tone: "error" }, errorMessage(translate, state.error)) : null;
+      if (state.error === null) return null;
+      return h(ErrorRow, {
+        messages: [{ key: "request", message: errorMessage(translate, state.error) }],
+        translate,
+      });
     }
 
     function actionButton(sessionId, state, controller, translate) {
@@ -1265,10 +1459,10 @@ window.__ModuleLoader__.load({
       }
 
       const content = [];
-      if (state.error !== null) content.push(h(Banner, { tone: "error", key: "request-error" }, errorMessage(translate, state.error)));
-      if (execution?.error) {
-        content.push(h(Banner, { tone: "error", key: "execute-error" }, outcomeErrorText(translate, execution.error)));
-      }
+      const errors = [];
+      if (state.error !== null) errors.push({ key: "request", message: errorMessage(translate, state.error) });
+      if (execution?.error) errors.push({ key: "execute", message: outcomeErrorText(translate, execution.error) });
+      if (errors.length > 0) content.push(h(ErrorRow, { key: "errors", messages: errors, translate }));
       if (hasPartialCommits) {
         content.push(
           h(
@@ -1372,16 +1566,20 @@ window.__ModuleLoader__.load({
         else description = translate("resultOnlyUploadedExisting", { commits: push.commits, upstream: push.upstream ?? "" });
       }
 
-      const content = [];
-      if (failed) content.push(h(Banner, { tone: "error", key: "error" }, outcomeErrorText(translate, error)));
-      content.push(
+      const content = [
         h(
           "div",
           { className: "dga-result", key: "result" },
           h(
             "div",
             { className: "dga-result-head" },
-            h("span", { className: "dga-result-glyph" }, failed ? h(AlertIcon) : h(CheckIcon)),
+            failed
+              ? h(ErrorTip, {
+                message: outcomeErrorText(translate, error),
+                translate,
+                className: "dga-result-glyph",
+              })
+              : h("span", { className: "dga-result-glyph" }, h(CheckIcon)),
             h(
               "div",
               { className: "dga-result-titles" },
@@ -1390,7 +1588,7 @@ window.__ModuleLoader__.load({
             ),
           ),
         ),
-      );
+      ];
       if (commits.length > 0) {
         content.push(h(CommitCards, { commits, plan, translate, compact: false, key: "commits" }));
       } else if (!failed && outcome.mode === "upload" && push?.pushed === false) {
@@ -1499,13 +1697,15 @@ window.__ModuleLoader__.load({
 .dga-branch-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:650;color:var(--dsw-alias-label-primary,#15171b)}
 .dga-branch-files{flex:none;margin-left:auto;color:var(--dsw-alias-label-secondary,#61666d);font-size:11px;white-space:nowrap}
 .dga-branch-loading{display:flex;align-items:center;gap:6px;min-height:20px;color:var(--dsw-alias-label-secondary,#61666d);font-size:11.5px}
-.dga-branch-error{display:flex;flex-wrap:wrap;align-items:center;gap:3px 6px;margin-top:3px;color:var(--dsw-alias-label-primary,#15171b);font-size:11px;line-height:16px}
-.dga-branch-error.is-block{margin-top:0;color:var(--dsw-alias-label-secondary,#61666d)}
-.dga-branch-error.is-block>svg{flex:none;color:var(--dsw-alias-state-error-primary,#d92d20)}
-.dga-branch-error>span{min-width:0;overflow-wrap:anywhere}
-.dga-link{display:inline-flex;align-items:center;flex:none;min-height:22px;padding:0 4px;border:0;border-radius:5px;outline:none;background:transparent;color:var(--dsw-alias-label-primary,#15171b);font:inherit;font-weight:600;text-decoration:underline;text-underline-offset:2px;cursor:pointer}
-@media(hover:hover){.dga-link:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,131,140,.12))}}
-.dga-link:focus-visible,.dga-seg:focus-visible,.dga-btn:focus-visible,.dga-files-toggle:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary,#15171b));outline-offset:1px}
+.dga-branch-error{display:flex;align-items:center;min-width:0}
+.dga-err{display:inline-flex;align-items:center;justify-content:center;flex:none;box-sizing:border-box;width:22px;height:22px;padding:0;border:0;border-radius:6px;outline:none;background:transparent;color:var(--dsw-alias-state-error-primary,#d92d20);font:inherit;cursor:help;touch-action:manipulation;transition:background-color .12s ease}
+.dga-err>svg{display:block;flex:none}
+@media(hover:hover){.dga-err:hover{background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#d92d20) 12%,transparent)}}
+.dga-err[data-open="true"]{background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#d92d20) 12%,transparent)}
+.dga-err.dga-branch-retry{width:auto;height:22px;min-width:22px;margin:-2.5px 0;padding:0 3px;gap:4px;border-radius:5px;color:var(--dsw-alias-label-primary,#15171b);font-size:11px;font-weight:600;line-height:17px;cursor:pointer}
+.dga-err.dga-branch-retry>svg{color:var(--dsw-alias-state-error-primary,#d92d20)}
+.dga-err.dga-branch-retry>span{white-space:nowrap}
+.dga-err:focus-visible,.dga-seg:focus-visible,.dga-btn:focus-visible,.dga-files-toggle:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary,#15171b));outline-offset:1px}
 .dga-params{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:center;gap:6px;min-width:0;padding:0}
 .dga-segmented{display:flex;box-sizing:border-box;min-width:0;width:100%;gap:1px;padding:2px;border-radius:8px;background:var(--dsw-alias-interactive-bg-hover,rgba(127,131,140,.12))}
 .dga-seg{flex:1 1 0;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;min-width:0;width:auto;height:24px;padding:0;border:0;border-radius:6px;outline:none;background:transparent;color:var(--dsw-alias-label-secondary,#61666d);cursor:pointer;touch-action:manipulation;transition:background-color .12s ease,color .12s ease,opacity .12s ease}
@@ -1516,15 +1716,12 @@ window.__ModuleLoader__.load({
 .dga-primary-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;gap:6px;min-width:0}
 .dga-primary-row.is-solo{grid-template-columns:minmax(0,1fr)}
 .dga-body{display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0;padding:0}
+.dga-errors{display:flex;align-items:center;flex-wrap:wrap;gap:2px;min-width:0}
 .dga-action{align-self:stretch;width:100%;min-width:0}
 .dga-banner{display:flex;align-items:flex-start;gap:6px;box-sizing:border-box;padding:7px 8px;border:1px solid var(--dsw-alias-border-l2,rgba(128,131,140,.22));border-radius:8px;background:var(--dsw-alias-bg-overlay,#f4f5f7);font-size:11.5px;font-weight:500;line-height:1.55}
-.dga-banner.is-error{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#d92d20) 42%,var(--dsw-alias-border-l2,rgba(128,131,140,.22)));background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#d92d20) 8%,var(--dsw-alias-bg-layer-2,#fff));color:var(--dsw-alias-label-primary,#15171b)}
-.dga-banner.is-error .dga-banner-icon{color:var(--dsw-alias-state-error-primary,#d92d20)}
 .dga-banner.is-info .dga-banner-icon{color:var(--dsw-alias-label-secondary,#61666d)}
 .dga-banner.is-warn{border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#f59e0b) 45%,var(--dsw-alias-border-l2,rgba(128,131,140,.22)));background:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#f59e0b) 10%,var(--dsw-alias-bg-layer-2,#fff));color:var(--dsw-alias-label-primary,#15171b)}
 .dga-banner.is-warn .dga-banner-icon{color:var(--dsw-alias-state-warn-primary,#b45309)}
-.dga-banner.is-success{border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary,#16a34a) 36%,var(--dsw-alias-border-l2,rgba(128,131,140,.22)));background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#16a34a) 8%,var(--dsw-alias-bg-layer-2,#fff));color:var(--dsw-alias-label-primary,#15171b)}
-.dga-banner.is-success .dga-banner-icon{color:var(--dsw-alias-state-success-primary,#16a34a)}
 .dga-banner-icon{display:inline-flex;align-items:center;justify-content:center;flex:none;margin-top:1px}
 .dga-banner-icon>svg{display:block}
 .dga-banner-text{min-width:0;overflow-wrap:anywhere}
@@ -1560,10 +1757,11 @@ window.__ModuleLoader__.load({
 .dga-result{display:flex;flex-direction:column;gap:4px}
 .dga-result-head{display:flex;align-items:flex-start;gap:6px;min-width:0}
 .dga-result-glyph{display:inline-flex;align-items:center;justify-content:center;flex:none;margin-top:2px;color:var(--dsw-alias-state-success-primary,#16a34a)}
+.dga-result-glyph.dga-err{width:22px;height:22px;margin-top:0;color:var(--dsw-alias-state-error-primary,#d92d20)}
 .dga-result-titles{min-width:0}
 .dga-result-title{margin:0;color:var(--dsw-alias-label-primary,#15171b);font-size:12.5px;font-weight:650;line-height:1.5;overflow-wrap:anywhere;border-radius:4px}
 .dga-result-title:focus{outline:none}
-.dga-result-title[data-tone="error"]{color:var(--dsw-alias-label-primary,#15171b)}
+.dga-result-title[data-tone="error"]{color:var(--dsw-alias-state-error-primary,#d92d20)}
 .dga-result-desc{margin:2px 0 0;color:var(--dsw-alias-label-secondary,#61666d);font-size:11.5px;line-height:1.55;overflow-wrap:anywhere}
 .dga-foot{display:flex;flex:none;align-items:center;justify-content:flex-end;gap:6px;padding:8px 0 0;border-top:1px solid var(--dsw-alias-border-l2,rgba(128,131,140,.16))}
 .dga-btn{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:28px;padding:0 12px;border:1px solid transparent;border-radius:8px;font-family:inherit;font-size:12px;font-weight:600;line-height:1.2;white-space:nowrap;cursor:pointer;touch-action:manipulation;transition:background-color .12s ease,border-color .12s ease,opacity .12s ease}
@@ -1578,15 +1776,26 @@ window.__ModuleLoader__.load({
 .dga-btn-regenerate{margin-right:auto}
 .dga-spinner{display:block;flex:none;animation:dga-spin .8s linear infinite}
 @keyframes dga-spin{to{transform:rotate(360deg)}}
+.dga-tip{position:fixed;z-index:2147483000;box-sizing:border-box;width:max-content;max-width:min(280px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow-y:auto;padding:7px 9px;border:0;border-radius:8px;background:var(--dsw-alias-tooltip-bg,#2f3135);color:var(--dsw-alias-tooltip-label,var(--dsw-alias-toast-label,#fff));font-family:var(--dsw-font-family,system-ui,-apple-system,"Segoe UI",sans-serif);font-size:11.5px;font-weight:500;line-height:1.55;text-align:left;white-space:pre-line;overflow-wrap:anywhere;pointer-events:none;box-shadow:0 4px 14px rgba(0,0,0,.22);animation:dga-tip-in .1s ease-out}
+.dga-tip::after{content:"";position:absolute;left:var(--dga-tip-arrow,50%);bottom:-3px;width:7px;height:7px;background:inherit;transform:translateX(-50%) rotate(45deg)}
+.dga-tip[data-side="bottom"]::after{bottom:auto;top:-3px}
+.dga-tip-message{display:block}
+.dga-tip-hint{display:block;margin-top:3px;opacity:.7;font-size:10.5px;line-height:1.45}
+.dga-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+@keyframes dga-tip-in{from{opacity:0}to{opacity:1}}
 @media(pointer:coarse){
   .dga-btn{min-height:40px;padding:0 12px}
   .dga-btn--icon{width:40px;min-width:40px;min-height:40px;padding:0}
   .dga-seg{height:32px}
-  .dga-link{min-height:32px;padding:0 7px}
+  .dga-err{width:32px;height:32px;border-radius:8px}
+  .dga-branch-main .dga-err{width:32px;height:32px;margin:-7px 0;border-radius:7px}
+  .dga-err.dga-branch-retry{width:auto;height:32px;min-width:32px;margin:-7px 0;padding:0 6px}
+  .dga-result-glyph.dga-err{width:32px;height:32px;margin-top:-4px}
   .dga-files-toggle{min-height:32px;padding:2px 4px}
 }
 @media(prefers-reduced-motion:reduce){
-  .dga-seg,.dga-btn,.dga-caret{transition:none}
+  .dga-seg,.dga-btn,.dga-err,.dga-caret{transition:none}
+  .dga-tip{animation:none}
   .dga-spinner{animation-duration:2.4s}
 }`;
 

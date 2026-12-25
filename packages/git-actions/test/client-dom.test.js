@@ -203,6 +203,32 @@ async function setup(t) {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
   };
+  const focus = async (element) => {
+    assert.ok(element, 'expected element to focus');
+    await React.act(async () => {
+      element.focus();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  };
+  const hover = async (element) => {
+    assert.ok(element, 'expected element to hover');
+    await React.act(async () => {
+      element.dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true, cancelable: true, relatedTarget: null }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  };
+  const unhover = async (element) => {
+    assert.ok(element, 'expected element to unhover');
+    await React.act(async () => {
+      element.dispatchEvent(new dom.window.MouseEvent('mouseout', { bubbles: true, cancelable: true, relatedTarget: doc.body }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  };
+  const tipFor = (element) => {
+    assert.ok(element, 'expected an error trigger');
+    const id = element.getAttribute('aria-describedby');
+    return id ? doc.getElementById(id) : null;
+  };
   const resolve = async (call, payload, status = 200) => {
     assert.ok(call, 'expected a pending fetch call');
     await React.act(async () => {
@@ -217,7 +243,7 @@ async function setup(t) {
       textarea.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
   };
-  return { ...harness, ...deferred, controller, root, doc, panel, buttons, namedButton, ariaButton, segButton, footerLabels, click, resolve, edit };
+  return { ...harness, ...deferred, controller, root, doc, panel, buttons, namedButton, ariaButton, segButton, footerLabels, click, focus, hover, unhover, tipFor, resolve, edit };
 }
 
 test('DOM flow: embedded Session-panel section → compact params → loading → batch preview → regenerate guard → result and focus', async (t) => {
@@ -233,11 +259,18 @@ test('DOM flow: embedded Session-panel section → compact params → loading �
 
   const css = ui.api.STYLES;
   assert.match(css, /\.dga-embed\{[^}]*display:flex/u);
-  assert.doesNotMatch(css, /position:fixed/u);
+  assert.doesNotMatch(/\.dga-embed\{([^}]*)\}/u.exec(css)?.[1] ?? '', /position:(?:fixed|absolute)/u, 'the embedded section stays in normal panel flow');
   assert.doesNotMatch(css, /\.dga-float\{/u);
   assert.doesNotMatch(css, /\.dga-entry\{/u);
   assert.match(css, /@media\(pointer:coarse\)/u);
   assert.match(css, /@media\(prefers-reduced-motion:reduce\)/u);
+  assert.match(css, /\.dga-tip\{[^}]*position:fixed;[^}]*z-index:2147483000/u, 'error tooltips use viewport-fixed bubbles above the host panel');
+  assert.match(css, /\.dga-tip\[data-side="bottom"\]::after\{[^}]*top:-3px/u, 'the tooltip arrow flips with its bubble');
+  assert.match(css, /\.dga-err\{[^}]*width:22px;height:22px/u, 'error triggers are compact icons');
+  assert.match(css, /\.dga-err\.dga-branch-retry\{[^}]*height:22px;[^}]*margin:-2\.5px 0/u, 'branch retry controls keep the second row compact');
+  assert.match(css, /\.dga-err:focus-visible[^}]*outline:2px/u, 'error triggers keep a keyboard focus ring');
+  assert.doesNotMatch(css, /\.dga-banner\.is-error\{/u, 'errors no longer render as full-width banners');
+  assert.doesNotMatch(css, /\.dga-link\{/u, 'the old underlined retry link style is gone');
   assert.match(css, /\.dga-params\{[^}]*display:grid;grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/u, 'the three parameter groups share the first row equally');
   assert.match(css, /\.dga-segmented\{[^}]*width:100%/u, 'each parameter group fills its third');
   assert.match(css, /\.dga-seg\{[^}]*flex:1 1 0;[^}]*width:auto;height:24px/u, 'options split each group equally while staying compact');
@@ -399,9 +432,9 @@ test('DOM flow: embedded Session-panel section → compact params → loading �
   assert.equal(idleAgainRow.children[1], namedButton('上传', currentPanel), 'finishing returns the primary action beside branch info');
 });
 
-test('DOM flow: clean upload shows compact direct-push notice without textareas or regenerate; upload failure stays visible', async (t) => {
+test('DOM flow: clean upload shows compact direct-push notice without textareas or regenerate; upload failure is available through its tooltip', async (t) => {
   const ui = await setup(t);
-  const { panel, buttons, namedButton, ariaButton, segButton, footerLabels, click, resolve, calls, controller } = ui;
+  const { panel, buttons, namedButton, ariaButton, segButton, footerLabels, click, tipFor, resolve, calls, controller, doc } = ui;
   await resolve(calls[0], STATUS_BODY({ fileCount: 0, upstream: null, ahead: null, head: 'abc1234' }));
   let currentPanel = panel();
   assert.equal(currentPanel.querySelector('.dga-branchbar').textContent.trim(), 'main0 个改动');
@@ -430,16 +463,28 @@ test('DOM flow: clean upload shows compact direct-push notice without textareas 
   await resolve(calls.at(-1), STATUS_BODY({ fileCount: 0, upstream: null, ahead: null }));
   currentPanel = panel();
   assert.equal(currentPanel.querySelector('.dga-result-title').textContent, '上传失败');
-  assert.match(currentPanel.querySelector('.dga-banner.is-error').textContent, /当前仓库没有配置远程仓库/u);
+  assert.equal(currentPanel.querySelector('.dga-banner.is-error'), null, 'upload failures do not render an inline error banner');
   assert.match(currentPanel.querySelector('.dga-result-desc').textContent, /可重试上传/u);
   assert.equal(currentPanel.querySelectorAll('.dga-commit-card').length, 0);
   assert.deepEqual(footerLabels(currentPanel), ['完成']);
+  const failedGlyph = currentPanel.querySelector('.dga-result-glyph.dga-err');
+  assert.ok(failedGlyph, 'the failed result glyph is the error tooltip trigger');
+  assert.equal(failedGlyph.getAttribute('aria-label'), '查看错误详情');
+  assert.equal(tipFor(failedGlyph), null, 'the error bubble is closed until hover or focus');
+  await click(failedGlyph);
+  const failureTip = tipFor(failedGlyph);
+  assert.ok(failureTip, 'activating the error icon opens its tooltip');
+  assert.equal(failureTip.getAttribute('role'), 'tooltip');
+  assert.equal(failureTip.parentElement, doc.body, 'the tooltip portals to the body instead of stretching the panel');
+  assert.match(failureTip.querySelector('.dga-tip-message').textContent, /当前仓库没有配置远程仓库/u);
+  assert.equal(failureTip.querySelector('.dga-tip-hint'), null);
+  assert.equal(currentPanel.querySelector('.dga-banner.is-error'), null);
   assert.ok(controller.getSnapshot().states.s1);
 });
 
-test('DOM flow: commit failure is reported inline with the batch number and retry succeeds with the edited message', async (t) => {
+test('DOM flow: partial commit failure exposes its batch number in a tooltip and retry succeeds with the edited message', async (t) => {
   const ui = await setup(t);
-  const { panel, buttons, namedButton, ariaButton, footerLabels, click, resolve, calls, edit, controller } = ui;
+  const { panel, buttons, namedButton, ariaButton, footerLabels, click, hover, unhover, tipFor, resolve, calls, edit, controller } = ui;
   await resolve(calls[0], STATUS_BODY());
   let currentPanel = panel();
   await click(namedButton('提交', currentPanel));
@@ -457,7 +502,21 @@ test('DOM flow: commit failure is reported inline with the batch number and retr
   await resolve(calls.at(-1), { ok: true, outcome: failed });
   await resolve(calls.at(-1), STATUS_BODY());
   currentPanel = panel();
-  assert.equal(currentPanel.querySelector('.dga-banner.is-error').textContent, '第 1 批提交失败：提交失败：pre-commit rejected fail.txt');
+  assert.equal(currentPanel.querySelector('.dga-banner.is-error'), null, 'partial commit failures move off the inline layout');
+  const partialErrors = currentPanel.querySelector('.dga-errors');
+  assert.ok(partialErrors);
+  assert.equal(partialErrors.querySelectorAll('.dga-err').length, 1);
+  const partialError = partialErrors.querySelector('.dga-err');
+  assert.equal(partialError.getAttribute('aria-label'), '查看错误详情');
+  assert.equal(partialError.getAttribute('aria-describedby'), null);
+  await hover(partialError);
+  const partialTip = tipFor(partialError);
+  assert.ok(partialTip, 'hovering the error icon reveals the failure reason');
+  assert.equal(partialTip.querySelector('.dga-tip-message').textContent, '第 1 批提交失败：提交失败：pre-commit rejected fail.txt');
+  assert.equal(partialError.getAttribute('data-open'), 'true');
+  await unhover(partialError);
+  assert.equal(tipFor(partialError), null, 'leaving the icon dismisses the tooltip');
+  assert.equal(partialError.getAttribute('data-open'), null);
   assert.equal(currentPanel.querySelector('textarea').value, 'fix: keep this edited message\n\n- after hook rejection');
   assert.deepEqual(footerLabels(currentPanel), ['重新生成', '取消', '确认']);
   assert.deepEqual(buttons(currentPanel.querySelector('footer')).map((button) => button.disabled), [false, false, false]);
@@ -480,6 +539,7 @@ test('DOM flow: commit failure is reported inline with the batch number and retr
   assert.match(currentPanel.querySelector('.dga-result-desc').textContent, /共 1 个提交仅在本地，尚未上传/u);
   assert.match(currentPanel.querySelector('.dga-commit-list').textContent, /ccc3333/u);
   assert.equal(currentPanel.querySelector('.dga-banner.is-error'), null);
+  assert.equal(currentPanel.querySelector('.dga-err'), null, 'a successful result removes the error trigger');
   assert.equal(controller.getSnapshot().states.s1.phase, 'result');
   await click(ariaButton('完成', currentPanel));
   await resolve(calls.at(-1), STATUS_BODY({ fileCount: 0 }));
@@ -487,7 +547,7 @@ test('DOM flow: commit failure is reported inline with the batch number and retr
 
 test('DOM flow: upload push failure after local commits still shows every commit info; Escape is left to the host panel', async (t) => {
   const ui = await setup(t);
-  const { panel, namedButton, ariaButton, segButton, click, resolve, calls, controller, dom, React, doc } = ui;
+  const { panel, namedButton, ariaButton, segButton, click, focus, tipFor, resolve, calls, controller, dom, React, doc } = ui;
   await resolve(calls[0], STATUS_BODY());
   let currentPanel = panel();
   await click(segButton('上传', currentPanel));
@@ -517,10 +577,175 @@ test('DOM flow: upload push failure after local commits still shows every commit
   await resolve(calls.at(-1), STATUS_BODY({ fileCount: 0, upstream: null, ahead: null }));
   currentPanel = panel();
   assert.equal(currentPanel.querySelector('.dga-result-title').textContent, '提交完成，上传失败');
-  assert.match(currentPanel.querySelector('.dga-banner.is-error').textContent, /当前仓库没有配置远程仓库/u);
+  assert.equal(currentPanel.querySelector('.dga-banner.is-error'), null);
+  const pushGlyph = currentPanel.querySelector('.dga-result-glyph.dga-err');
+  assert.ok(pushGlyph, 'push failure is attached to the result glyph');
+  assert.equal(pushGlyph.getAttribute('aria-describedby'), null);
+  await focus(pushGlyph);
+  assert.match(tipFor(pushGlyph).querySelector('.dga-tip-message').textContent, /当前仓库没有配置远程仓库/u);
+  assert.match(tipFor(pushGlyph).textContent, /当前仓库没有配置远程仓库/u);
   assert.equal(currentPanel.querySelectorAll('.dga-commit-card').length, 2);
   assert.match(currentPanel.querySelector('.dga-commit-list').textContent, /ddd4444/u);
   assert.match(currentPanel.querySelector('.dga-commit-list').textContent, /eee5555/u);
   assert.match(currentPanel.querySelector('.dga-result-desc').textContent, /本地提交已完成；关闭后重试上传/u);
   assert.equal(controller.getSnapshot().states.s1.phase, 'result');
+});
+
+test('DOM errors: status failures stay compact, expose the full message in a hover/focus tooltip, and retry in place', async (t) => {
+  const ui = await setup(t);
+  const { panel, namedButton, calls, resolve, controller, doc, focus, hover, unhover, click, tipFor, React, dom } = ui;
+  let currentPanel = panel();
+
+  await resolve(calls[0], { ok: false, error: { code: 'session_not_found', message: '' } });
+  currentPanel = panel();
+  let branchbar = currentPanel.querySelector('.dga-branchbar');
+  let retryButton = branchbar.querySelector('.dga-err.dga-branch-retry');
+  assert.ok(retryButton, 'the initial status failure uses the compact alert/retry control');
+  assert.equal(retryButton.textContent.trim(), '重试');
+  assert.equal(retryButton.querySelector('svg') !== null, true);
+  assert.equal(retryButton.getAttribute('aria-label'), '重试读取分支信息');
+  assert.equal(retryButton.getAttribute('aria-describedby'), null, 'the tooltip starts closed');
+  assert.equal(branchbar.querySelector('.dga-link'), null, 'no underlined inline error link remains');
+  assert.equal(currentPanel.querySelector('.dga-banner'), null, 'no inline error banner is rendered');
+  assert.equal(currentPanel.querySelector('[role="tooltip"]'), null);
+  assert.equal(currentPanel.querySelector('.dga-sr[role="alert"]').textContent, '找不到当前会话，请切换到该会话后重试', 'screen readers still receive the failure');
+  assert.equal(branchbar.querySelector('.dga-branch-name'), null);
+  assert.equal(namedButton('提交', currentPanel).disabled, false, 'a status read failure does not block retrying or starting an action');
+
+  await hover(retryButton);
+  let tip = tipFor(retryButton);
+  assert.ok(tip, 'hover opens the error tooltip');
+  assert.equal(tip.getAttribute('role'), 'tooltip');
+  assert.equal(tip.parentElement, doc.body, 'the bubble is portalled outside the narrow branch strip');
+  assert.equal(tip.querySelector('.dga-tip-message').textContent, '找不到当前会话，请切换到该会话后重试');
+  assert.equal(tip.querySelector('.dga-tip-hint').textContent, '点击重试');
+  assert.match(tip.style.left, /^\d+px$/u);
+  assert.match(tip.style.top, /^\d+px$/u);
+  assert.equal(retryButton.getAttribute('data-open'), 'true');
+  assert.equal(calls.length, 1, 'merely revealing the error does not retry');
+
+  await unhover(retryButton);
+  assert.equal(tipFor(retryButton), null, 'leaving the control dismisses the bubble');
+  await focus(retryButton);
+  assert.ok(tipFor(retryButton), 'keyboard focus also opens the error tooltip');
+  assert.equal(calls.length, 1);
+  await React.act(async () => {
+    retryButton.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  assert.equal(tipFor(retryButton), null, 'Escape closes only the tooltip');
+  assert.equal(calls.length, 1);
+
+  await click(retryButton);
+  assert.equal(calls.length, 2, 'activating the alert/retry control retries the status read');
+  assert.deepEqual(calls[1].body, { action: 'status', sessionId: 's1' });
+  currentPanel = panel();
+  assert.match(currentPanel.querySelector('.dga-branch-loading').textContent, /正在读取分支信息…/u);
+  assert.equal(currentPanel.querySelector('.dga-err'), null);
+  await resolve(calls[1], STATUS_BODY({ branch: 'feature/relayout', fileCount: 5 }));
+  currentPanel = panel();
+  branchbar = currentPanel.querySelector('.dga-branchbar');
+  assert.equal(branchbar.querySelector('.dga-branch-name').textContent, 'feature/relayout');
+  assert.equal(branchbar.querySelector('.dga-branch-files').textContent, '5 个改动');
+  assert.equal(branchbar.querySelector('.dga-err'), null);
+
+  await React.act(async () => {
+    void controller.refreshStatus('s1');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  assert.deepEqual(calls.at(-1).body, { action: 'status', sessionId: 's1' });
+  await resolve(calls.at(-1), { ok: false, error: { code: 'network', message: '' } });
+  currentPanel = panel();
+  branchbar = currentPanel.querySelector('.dga-branchbar');
+  assert.equal(branchbar.querySelector('.dga-branch-name').textContent, 'feature/relayout', 'cached branch information stays visible');
+  assert.equal(branchbar.querySelector('.dga-branch-files').textContent, '5 个改动', 'the changed count stays visible beside the refresh error');
+  assert.equal(branchbar.querySelector('.dga-branch-glyph'), null, 'the error icon takes the glyph slot instead of adding another line');
+  retryButton = branchbar.querySelector('.dga-err.dga-branch-retry');
+  assert.ok(retryButton);
+  assert.equal(retryButton.textContent.trim(), '', 'with cached information the retry control is icon-only');
+  assert.equal(currentPanel.querySelector('.dga-banner'), null);
+  assert.equal(currentPanel.querySelector('.dga-sr[role="alert"]').textContent, '无法连接插件服务，请确认插件已启用并刷新页面后重试');
+  await focus(retryButton);
+  tip = tipFor(retryButton);
+  assert.equal(tip.querySelector('.dga-tip-message').textContent, '无法连接插件服务，请确认插件已启用并刷新页面后重试');
+  assert.equal(tip.querySelector('.dga-tip-hint').textContent, '点击重试');
+  assert.equal(calls.length, 3);
+  await click(retryButton);
+  assert.equal(calls.length, 4);
+  assert.deepEqual(calls[3].body, { action: 'status', sessionId: 's1' });
+  await resolve(calls[3], STATUS_BODY({ branch: 'feature/relayout', fileCount: 5 }));
+  currentPanel = panel();
+  branchbar = currentPanel.querySelector('.dga-branchbar');
+  assert.equal(branchbar.querySelector('.dga-err'), null);
+  assert.ok(branchbar.querySelector('.dga-branch-glyph'), 'retrying restores the branch glyph');
+});
+
+test('DOM errors: generation and preview failures render icon-only tooltips without hiding drafts or later actions', async (t) => {
+  const ui = await setup(t);
+  const { panel, namedButton, ariaButton, calls, resolve, controller, doc, hover, unhover, click, tipFor } = ui;
+  await resolve(calls[0], STATUS_BODY());
+  let currentPanel = panel();
+
+  await click(namedButton('提交', currentPanel));
+  await resolve(calls.at(-1), { ok: false, error: { code: 'llm_failed', message: 'HTTP 502 Bad Gateway from provider gateway' } });
+  currentPanel = panel();
+  assert.equal(controller.getSnapshot().states.s1.phase, 'idle');
+  assert.equal(currentPanel.querySelector('.dga-banner.is-error'), null);
+  let errorRow = currentPanel.querySelector('.dga-body > .dga-errors');
+  assert.ok(errorRow, 'idle generation failures keep only a compact error row');
+  let errorButton = errorRow.querySelector('.dga-err');
+  assert.equal(errorRow.querySelectorAll('.dga-err').length, 1);
+  assert.equal(errorButton.textContent.trim(), '', 'the retryable primary action stays the only large button');
+  assert.equal(errorButton.querySelector('svg') !== null, true);
+  assert.equal(errorButton.getAttribute('aria-label'), '查看错误详情');
+  assert.equal(errorButton.getAttribute('aria-describedby'), null);
+  assert.equal(tipFor(errorButton), null);
+  assert.equal(doc.querySelectorAll('[role="tooltip"]').length, 0);
+  assert.equal(namedButton('提交', currentPanel).disabled, false, 'the primary action can immediately try again');
+
+  await hover(errorButton);
+  let tip = tipFor(errorButton);
+  assert.ok(tip);
+  assert.equal(tip.querySelector('.dga-tip-message').textContent, '生成提交文案失败：HTTP 502 Bad Gateway from provider gateway');
+  assert.equal(tip.querySelector('.dga-tip-hint'), null);
+  assert.equal(tip.parentElement, doc.body);
+  assert.equal(doc.querySelectorAll('[role="tooltip"]').length, 1);
+  await unhover(errorButton);
+  assert.equal(tipFor(errorButton), null);
+  assert.equal(doc.querySelectorAll('[role="tooltip"]').length, 0);
+
+  await click(namedButton('提交', currentPanel));
+  const generated = calls.at(-1);
+  assert.equal(generated.body.action, 'generate');
+  await resolve(generated, makeBatchPlan({ mode: 'commit', grouping: 'batch', language: 'zh' }));
+  await resolve(calls.at(-1), STATUS_BODY({ fileCount: 3 }));
+  currentPanel = panel();
+  assert.equal(currentPanel.querySelector('.dga-err'), null, 'a successful preview clears the old error trigger');
+  const textareas = [...currentPanel.querySelectorAll('textarea')];
+  assert.deepEqual(textareas.map((textarea) => textarea.value), ['feat: first batch', 'feat: second batch']);
+
+  await click(ariaButton('重新生成', currentPanel));
+  const regenerate = calls.at(-1);
+  assert.equal(regenerate.body.action, 'generate');
+  await resolve(regenerate, { ok: false, error: { code: 'empty_generation', message: '' } });
+  currentPanel = panel();
+  assert.equal(currentPanel.querySelector('.dga-banner.is-error'), null);
+  errorRow = currentPanel.querySelector('.dga-errors');
+  assert.ok(errorRow, 'a regenerate failure keeps the previous draft and attaches only a tooltip trigger');
+  errorButton = errorRow.querySelector('.dga-err');
+  assert.equal(errorButton.getAttribute('aria-label'), '查看错误详情');
+  assert.deepEqual([...currentPanel.querySelectorAll('textarea')].map((textarea) => textarea.value), ['feat: first batch', 'feat: second batch']);
+  assert.deepEqual([...currentPanel.querySelector('footer').querySelectorAll('button')].map((button) => button.getAttribute('aria-label')), ['重新生成', '取消', '确认']);
+  assert.equal(doc.activeElement, currentPanel.querySelector('textarea'), 'the first editable draft remains focused after an error');
+  assert.equal(tipFor(errorButton), null, 'the failure does not obscure the draft with an open bubble');
+  await hover(errorButton);
+  tip = tipFor(errorButton);
+  assert.equal(tip.querySelector('.dga-tip-message').textContent, '模型没有返回可用的提交文案，请重试');
+  assert.equal(tip.querySelector('.dga-tip-hint'), null);
+  await unhover(errorButton);
+  await click(ariaButton('取消', currentPanel));
+  currentPanel = panel();
+  assert.equal(controller.getSnapshot().states.s1.phase, 'idle');
+  assert.equal(currentPanel.querySelector('.dga-err'), null);
+  assert.equal(currentPanel.querySelector('.dga-sr[role="alert"]'), null);
 });

@@ -155,10 +155,12 @@ test('errorMessage localizes new planning/upload errors and keeps technical deta
   assert.equal(api.errorMessage(zhT, { code: 'plan_invalid', detail: 'missing file id' }), '模型没有返回有效的分批方案，请重新生成');
   assert.equal(api.errorMessage(zhT, { code: 'plan_stale', detail: 'ignored' }), '仓库的更改或分支已发生变化，请重新生成提交信息');
   assert.equal(api.errorMessage(zhT, { code: 'too_many_files', detail: 'ignored' }), '变更文件过多，无法分批生成，请改用「一批」');
+  assert.equal(api.errorMessage(zhT, { code: 'session_busy', detail: 'ignored' }), '当前会话正忙，请稍后重试');
   assert.equal(api.errorMessage(zhT, { code: 'upload_timeout' }), '操作超时，请稍后重试');
   assert.equal(api.errorMessage(zhT, { code: 'something_new', detail: 'x' }), '操作失败，请稍后重试');
   const enT = api.translatorFor((key, params) => api.fill(api.en[key] ?? key, params));
   assert.equal(api.errorMessage(enT, { code: 'llm_failed', detail: 'rate limited' }), 'Could not generate commit information: rate limited');
+  assert.equal(api.errorMessage(enT, { code: 'session_busy', detail: 'ignored' }), 'The current session is busy; try again shortly');
   assert.equal(api.errorMessage(enT, { code: 'timeout' }), 'The operation timed out; try again shortly');
 });
 
