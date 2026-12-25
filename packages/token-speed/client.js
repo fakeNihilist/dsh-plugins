@@ -897,12 +897,11 @@ window.__ModuleLoader__.load({
         if (samples.length === 0) return
         const frame = frameRef.current
         if (frame === null) return
-        let rect = rectRef.current
-        if (rect === null) {
-          rect = frame.getBoundingClientRect()
-          if (rect.width <= 0) return
-          rectRef.current = rect
-        }
+        // Re-measure on every pointer move: the chart can scroll or reflow
+        // without a pointerleave, and a cached viewport rect would shift hits/readout.
+        const rect = frame.getBoundingClientRect()
+        if (rect.width <= 0) return
+        rectRef.current = rect
         const planX = clamp(event.clientX - rect.left, 0, rect.width)
         const planY = clamp(event.clientY - rect.top, 0, rect.height)
         const svgX = (planX / rect.width) * geometry.width
