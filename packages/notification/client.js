@@ -364,6 +364,17 @@ window.__ModuleLoader__.load({
           play("completion");
           win.setTimeout(() => play("confirm"), 900);
         },
+        /** Release the browser audio context when the plugin unloads/HMRs. */
+        dispose() {
+          const current = context;
+          context = undefined;
+          try {
+            const closed = current?.close?.();
+            if (closed !== undefined && typeof closed.catch === "function") closed.catch(() => {});
+          } catch {
+            /* already closed */
+          }
+        },
       };
     }
 
@@ -689,7 +700,7 @@ window.__ModuleLoader__.load({
      * @param records - debug record ring.
      * @param event - attention event from {@link collectAttentionEvents}.
      */
-    function deliver(ctx, t, audio, records, event) {
+    function deliver(ctx, t, audio, records, event, onHostToast) {
       const win = window;
       const doc = win.document;
       const sessionId = event.sessionId;
@@ -754,6 +765,7 @@ window.__ModuleLoader__.load({
 
       return requestHostToast(win, { kind: event.kind, sessionId, title, body }).then((toastShown) => {
         if (toastShown) {
+          onHostToast?.();
           finish({ ...base, sound: "host", channel: "host-toast", shown: true });
           return;
         }
@@ -779,10 +791,14 @@ window.__ModuleLoader__.load({
       const audio = createAudioKit(win);
       const records = [];
       const status = ctx.uiSession.sessionStatus;
-      const revealState = { revealBusy: false, revealed: 0 };
+      const revealState = { revealBusy: false, revealed: 0, active: false, pollUntil: 0, ensurePoll: undefined };
       let previous = new Map(status.getSnapshot());
       const dispatcher = createDispatcher(
-        (event) => deliver(ctx, t, audio, records, event),
+        (event) => deliver(ctx, t, audio, records, event, () => {
+          revealState.active = true;
+          revealState.pollUntil = Date.now() + 10 * 60_000;
+          revealState.ensurePoll?.();
+        }),
         {
           now: () => Date.now(),
           setTimeout: (callback, ms) => win.setTimeout(callback, ms),
@@ -802,10 +818,23 @@ window.__ModuleLoader__.load({
       // A click in a Host toast restores the window through the desktop app's
       // single-instance handler and writes a reveal file; pick it up as soon as
       // the page is visible again and on a slow idle poll.
+      let poll;
       const pollReveal = () => {
+        if (!revealState.active) return;
+        if (Date.now() > revealState.pollUntil) {
+          revealState.active = false;
+          if (poll !== undefined && typeof win.clearInterval === "function") win.clearInterval(poll);
+          poll = undefined;
+          return;
+        }
         checkReveal(ctx, win, revealState);
       };
-      const poll = typeof win.setInterval === "function" ? win.setInterval(pollReveal, REVEAL_POLL_MS) : undefined;
+      // Only poll after this page has actually shown a Host toast: platforms
+      // without Windows toasts otherwise issue an idle request every 1.5s forever.
+      revealState.ensurePoll = () => {
+        if (poll !== undefined || typeof win.setInterval !== "function") return;
+        poll = win.setInterval(pollReveal, REVEAL_POLL_MS);
+      };
       win.addEventListener("focus", pollReveal);
       win.addEventListener("visibilitychange", pollReveal);
 
@@ -851,6 +880,7 @@ window.__ModuleLoader__.load({
       return () => {
         unsubscribe();
         dispatcher.dispose();
+        audio.dispose?.();
         if (poll !== undefined && typeof win.clearInterval === "function") win.clearInterval(poll);
         win.removeEventListener("focus", pollReveal);
         win.removeEventListener("visibilitychange", pollReveal);

@@ -485,6 +485,7 @@ export function showToast(assets, event, spawnProcess = spawn) {
   }
   return new Promise((resolve) => {
     let settled = false;
+    let timedOut = false;
     let timer;
     const removePayload = () => {
       try {
@@ -526,16 +527,21 @@ export function showToast(assets, event, spawnProcess = spawn) {
       finish(false);
     });
     child.on('close', (code) => {
-      if (code === 0) {
+      if (code === 0 && !timedOut) {
         finish(true);
         return;
       }
-      console.warn('[dsh-notification] the toast script failed', code, stderr.trim());
+      if (!timedOut) console.warn('[dsh-notification] the toast script failed', code, stderr.trim());
       removePayload();
       finish(false);
     });
     timer = setTimeout(() => {
       console.warn('[dsh-notification] the toast helper did not finish in time');
+      timedOut = true;
+      // Stop the helper and remove its payload so it cannot display a second
+      // toast after the renderer has already fallen back to a notification.
+      try { child.kill(); } catch { /* process already gone */ }
+      removePayload();
       finish(false);
     }, TOAST_CLOSE_TIMEOUT_MS);
     timer.unref?.();

@@ -246,6 +246,32 @@ test("showToast resolves false and removes the payload when the helper fails", a
   }
 });
 
+test("showToast kills a hung helper and removes its payload on timeout", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const directory = mkdtempSync(join(tmpdir(), "dsh-notification-timeout-"));
+  try {
+    let killed = 0;
+    const child = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.kill = () => {
+      killed += 1;
+      process.nextTick(() => child.emit("close", 1));
+    };
+    const shownPromise = showToast(
+      createToastAssets(directory),
+      { kind: "completed", sessionId: "s1", title: "t", body: "b" },
+      () => child,
+    );
+    assert.equal(readdirSync(directory).filter((entry) => entry.startsWith("payload-")).length, 1);
+    t.mock.timers.tick(5000);
+    assert.equal(await shownPromise, false);
+    assert.equal(killed, 1, "the helper process is killed instead of being allowed to paint a late toast");
+    assert.deepEqual(readdirSync(directory).filter((entry) => entry.startsWith("payload-")), []);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("showToast resolves false when the helper cannot start", async () => {
   const directory = mkdtempSync(join(tmpdir(), "dsh-notification-show-"));
   try {
