@@ -11,7 +11,8 @@ test("package manifest declares an independent local Web bundle", () => {
   assert.equal(packageJson.name, "dsh-plugin-mobile-quick");
   assert.equal(packageJson.private, true);
   assert.equal(packageJson.type, "module");
-  assert.deepEqual(Object.keys(packageJson.dependencies).sort(), ["qrcode", "selfsigned"]);
+  assert.deepEqual(Object.keys(packageJson.dependencies).sort(), ["qrcode"]);
+  assert.deepEqual(Object.keys(packageJson.devDependencies ?? {}).sort(), ["selfsigned"]);
   assert.equal("dsh-mobile" in packageJson.dependencies, false);
   assert.equal(packageJson.peerDependencies, undefined);
   assert.equal(packageJson.scripts.test, 'node --test "test/*.test.js"');
@@ -41,7 +42,7 @@ test("every exported runtime file exists and the patch inserts this package", ()
     assert.equal(packageJson.files.includes(file), true, file);
   }
   const libFiles = readdirSync(join(ROOT, "lib")).filter((name) => name.endsWith(".js"));
-  assert.equal(libFiles.length >= 7, true);
+  assert.equal(libFiles.length >= 6, true);
   assert.equal(packageJson.files.includes("locale/*.json"), true);
   const patch = readFileSync(join(ROOT, "cordis.patch.yml"), "utf8");
   assert.match(patch, /id:\s*mobile-quick\b/);

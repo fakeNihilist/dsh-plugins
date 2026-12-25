@@ -195,6 +195,10 @@ export class QuickManager {
         runtime.auth.clearPairing();
         throw new QuickHttpError(500, "qr_failed");
       }
+      if (this.disposed) {
+        runtime.auth.clearPairing();
+        throw new QuickHttpError(503, "unavailable");
+      }
       return { pairUrl, qrSvg, expiresAt: pairing.expiresAt };
     });
   }
@@ -247,6 +251,9 @@ export class QuickManager {
     if (this.starting !== undefined) {
       await this.starting.catch(() => {});
     }
+    // Let an in-flight openPairing finish (and observe disposed) before the
+    // gateway/runtime is revoked, so no caller receives a dead pairing link.
+    await this.enqueue(async () => {});
     await this.closeRuntime();
   }
 }

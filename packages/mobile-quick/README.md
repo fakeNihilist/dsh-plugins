@@ -21,4 +21,4 @@
 
 ## 安装
 
-这是标准的 DSH profile bundle，运行依赖为 `qrcode` 与 `selfsigned`；安装方式见[仓库 README](../../README.md)。重启 Host 并刷新页面后生效。
+这是标准的 DSH profile bundle，运行依赖为 `qrcode`；安装方式见[仓库 README](../../README.md)。重启 Host 并刷新页面后生效。

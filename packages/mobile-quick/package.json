@@ -43,7 +43,9 @@
     "README.md"
   ],
   "dependencies": {
-    "qrcode": "^1.5.4",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
     "selfsigned": "^5.5.0"
   },
   "scripts": {

@@ -578,12 +578,37 @@ export class QuickGateway {
         headers,
       }));
       let answered = false;
+      let handshakeTimer;
+      const cleanupHandshake = () => {
+        if (handshakeTimer !== undefined) {
+          clearTimeout(handshakeTimer);
+          handshakeTimer = undefined;
+        }
+        socket.removeListener("close", onClientClose);
+      };
+      const onClientClose = () => {
+        cleanupHandshake();
+        if (answered) return;
+        answered = true;
+        upstreamRequest.destroy();
+      };
+      socket.once("close", onClientClose);
+      handshakeTimer = setTimeout(() => {
+        if (answered) return;
+        answered = true;
+        cleanupHandshake();
+        upstreamRequest.destroy();
+        rejectRaw(socket, 504, "upstream_timeout");
+      }, 30_000);
+      handshakeTimer.unref?.();
       upstreamRequest.once("error", () => {
+        cleanupHandshake();
         if (answered) return;
         answered = true;
         rejectRaw(socket, 502, "upstream_unavailable");
       });
       upstreamRequest.once("response", (upstreamResponse) => {
+        cleanupHandshake();
         if (answered) {
           upstreamResponse.destroy();
           return;
@@ -599,6 +624,7 @@ export class QuickGateway {
         upstreamResponse.pipe(socket);
       });
       upstreamRequest.once("upgrade", (upstreamResponse, upstreamSocket, upstreamHead) => {
+        cleanupHandshake();
         if (answered) {
           upstreamSocket.destroy();
           return;

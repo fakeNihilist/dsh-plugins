@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { X509Certificate, createPrivateKey } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
 import https from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { generate as generateCertificate } from "selfsigned";
 
 import { apply, QuickManager } from "../index.js";
 import {
@@ -16,7 +16,6 @@ import {
   sessionCookie,
   sessionFromCookieHeader,
 } from "../lib/auth.js";
-import { ensureCertificate } from "../lib/certificate.js";
 import { QuickHttpError } from "../lib/errors.js";
 import {
   QuickGateway,
@@ -171,12 +170,16 @@ async function startUpstream(t, options = {}) {
   };
   let server;
   if (options.tls === true) {
-    const directory = await temporaryDirectory(t, "mq-upstream-cert-");
-    const material = await ensureCertificate({
-      directory: join(directory, "tls"),
-      address: "127.0.0.1",
-    });
-    server = https.createServer({ cert: material.cert, key: material.key }, handleRequest);
+    const material = await generateCertificate(
+      [{ name: "commonName", value: "127.0.0.1" }],
+      {
+        keyType: "ec",
+        curve: "P-256",
+        algorithm: "sha256",
+        extensions: [{ name: "subjectAltName", altNames: [{ type: 7, ip: "127.0.0.1" }] }],
+      },
+    );
+    server = https.createServer({ cert: material.cert, key: material.private }, handleRequest);
   } else {
     server = http.createServer(handleRequest);
   }
@@ -440,32 +443,6 @@ test("gateway peer validation accepts a private peer from a different subnet but
     () => gateway.assertPeerAndHost({ socket: { remoteAddress: "192.168.2.77" }, headers: { host: "evil.example" } }),
     /forbidden|403/u,
   );
-});
-
-test("certificate is generated for the LAN IP, reused, and rotated when address or key changes", async (t) => {
-  const directory = join(await temporaryDirectory(t, "mq-cert-"), "tls");
-  const now = Date.UTC(2026, 0, 1);
-  const first = await ensureCertificate({ directory, address: "192.168.1.50", now: () => now });
-  assert.equal(first.reused, false);
-  const cert = new X509Certificate(first.cert);
-  assert.notEqual(cert.checkIP("192.168.1.50"), undefined);
-  assert.equal(cert.checkPrivateKey(createPrivateKey(first.key)), true);
-  assert.equal(Date.parse(cert.validTo) > now + 300 * 24 * 60 * 60 * 1000, true);
-
-  const second = await ensureCertificate({ directory, address: "192.168.1.50", now: () => now + 1000 });
-  assert.equal(second.reused, true);
-  assert.equal(second.cert, first.cert);
-  assert.equal(await readFile(join(directory, "server-key.pem"), "utf8"), first.key);
-
-  const moved = await ensureCertificate({ directory, address: "10.0.0.8", now: () => now + 2000 });
-  assert.equal(moved.reused, false);
-  assert.notEqual(new X509Certificate(moved.cert).checkIP("10.0.0.8"), undefined);
-  assert.equal(new X509Certificate(moved.cert).checkIP("192.168.1.50"), undefined);
-
-  await writeFile(join(directory, "server-key.pem"), "not a key", "utf8");
-  const repaired = await ensureCertificate({ directory, address: "10.0.0.8", now: () => now + 3000 });
-  assert.equal(repaired.reused, false);
-  assert.equal(new X509Certificate(repaired.cert).checkPrivateKey(createPrivateKey(repaired.key)), true);
 });
 
 test("upstream auth URL resolution uses connection.authenticatedUrl and public entry-url fallback", () => {
