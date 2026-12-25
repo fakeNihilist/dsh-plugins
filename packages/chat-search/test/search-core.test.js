@@ -176,6 +176,16 @@ test('an unusable pattern is reported, not thrown', () => {
   assert.deepEqual(core.findInText('anything', '(', { regex: true }), []);
 });
 
+test('nested unbounded quantifiers are rejected before compiling', () => {
+  assert.equal(core.hasNestedQuantifier('(a+)+'), true);
+  assert.equal(core.hasNestedQuantifier('(?:\w*)*'), true);
+  assert.equal(core.hasNestedQuantifier('((a+))'), false);
+  assert.equal(core.hasNestedQuantifier('(\d{4})'), false);
+  assert.equal(core.hasNestedQuantifier('(a|b)+'), false);
+  assert.equal(core.compileQuery('(a+)+', { regex: true }).ok, false);
+  assert.deepEqual(core.findInText('a'.repeat(100), '(a+)+', { regex: true }), []);
+});
+
 test('escapeRegExp makes a literal safe to embed', () => {
   const literal = 'a.b*c(d)[e]{f}|g^h$i\\j';
   const pattern = new RegExp(core.escapeRegExp(literal));

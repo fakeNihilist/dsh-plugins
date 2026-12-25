@@ -78,6 +78,47 @@ window.__ModuleLoader__.load({
     /** Quiet period before a keystroke or a transcript mutation re-runs the search. */
     const DEBOUNCE_MS = 150;
 
+    /** Maximum wall time a user regular expression may spend in its Worker. */
+    const REGEX_WORKER_TIMEOUT_MS = 750;
+
+    /** Self-contained matcher executed off the UI thread so catastrophic regexes can be terminated. */
+    const REGEX_WORKER_SOURCE = `
+self.onmessage = function (event) {
+  var data = event.data || {};
+  var texts = Array.isArray(data.texts) ? data.texts : [];
+  try {
+    var pattern = new RegExp(data.query, data.flags);
+    var results = [];
+    var total = 0;
+    var truncated = false;
+    for (var index = 0; index < texts.length; index += 1) {
+      var text = texts[index];
+      var spans = [];
+      pattern.lastIndex = 0;
+      var found = pattern.exec(text);
+      while (found !== null) {
+        if (found[0].length === 0) {
+          pattern.lastIndex += 1;
+        } else {
+          if (total >= data.maxMatches) {
+            truncated = true;
+            break;
+          }
+          spans.push([found.index, found.index + found[0].length]);
+          total += 1;
+        }
+        found = pattern.exec(text);
+      }
+      results.push(spans);
+      if (truncated) break;
+    }
+    self.postMessage({ id: data.id, ok: true, results: results, truncated: truncated });
+  } catch (error) {
+    self.postMessage({ id: data.id, ok: false, error: String(error && error.message ? error.message : error) });
+  }
+};
+`;
+
     /** Registry names for the two highlight layers. One find bar exists at a time. */
     const HIGHLIGHT_ALL = "dsh-chat-search";
     const HIGHLIGHT_ACTIVE = "dsh-chat-search-active";
@@ -140,6 +181,85 @@ body[data-ds-dark-theme] .dcs-bar{background:var(--dsw-alias-bg-layer-2)}
       return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     }
 
+    /** Quantifier starting at `index`, or null; `unbounded` flags open-ended repetition. */
+    function quantifierAt(pattern, index) {
+      const ch = pattern[index];
+      if (ch === "*" || ch === "+" || ch === "?") return { length: 1, unbounded: true };
+      if (ch !== "{") return null;
+      const match = /^\{(\d+)(?:,(\d*))?\}/.exec(pattern.slice(index));
+      if (match === null) return null;
+      const min = Number(match[1]);
+      const max = match[2] === undefined ? min : (match[2] === "" ? Infinity : Number(match[2]));
+      return { length: match[0].length, unbounded: max === Infinity || max > 1000 || max < min };
+    }
+
+    /**
+     * Conservatively reject the common nested-quantifier ReDoS shape such as
+     * `(a+)+` or `(?:\w*)*`. Browser searches additionally run in a terminable
+     * Worker; this guard also protects non-Worker/test environments.
+     */
+    function hasNestedQuantifier(pattern) {
+      let inClass = false;
+      let escaped = false;
+      const stack = [];
+      for (let index = 0; index < pattern.length; index += 1) {
+        const ch = pattern[index];
+        if (escaped) {
+          escaped = false;
+          continue;
+        }
+        if (ch === "\\") {
+          escaped = true;
+          continue;
+        }
+        if (inClass) {
+          if (ch === "]") inClass = false;
+          continue;
+        }
+        if (ch === "[") {
+          inClass = true;
+          continue;
+        }
+        if (ch === "(") {
+          let cursor = index + 1;
+          if (pattern[cursor] === "?") {
+            cursor += 1;
+            if (pattern[cursor] === "<") {
+              if (pattern[cursor + 1] === "=" || pattern[cursor + 1] === "!") cursor += 2;
+              else {
+                const close = pattern.indexOf(">", cursor + 1);
+                cursor = close === -1 ? cursor : close + 1;
+              }
+            } else if (pattern[cursor] === ":" || pattern[cursor] === "=" || pattern[cursor] === "!") {
+              cursor += 1;
+            }
+          }
+          stack.push({ unboundedQuantifier: false });
+          index = cursor - 1;
+          continue;
+        }
+        if (ch === ")") {
+          const group = stack.pop();
+          const quantified = quantifierAt(pattern, index + 1);
+          if (group?.unboundedQuantifier && quantified !== null) return true;
+          if (quantified !== null) {
+            if (group?.unboundedQuantifier && stack.length > 0) stack[stack.length - 1].unboundedQuantifier = true;
+            index += quantified.length - 1;
+            if (quantified.unbounded && stack.length > 0) stack[stack.length - 1].unboundedQuantifier = true;
+          } else if (group?.unboundedQuantifier && stack.length > 0) {
+            stack[stack.length - 1].unboundedQuantifier = true;
+          }
+          continue;
+        }
+        const quantified = quantifierAt(pattern, index);
+        if (quantified !== null) {
+          if (stack.length > 0 && quantified.unbounded) stack[stack.length - 1].unboundedQuantifier = true;
+          index += quantified.length - 1;
+        }
+      }
+      return false;
+    }
+
     /**
      * Compile one query into a reusable matcher.
      *
@@ -187,6 +307,9 @@ body[data-ds-dark-theme] .dcs-bar{background:var(--dsw-alias-bg-layer-2)}
         };
       }
 
+      if (hasNestedQuantifier(query)) {
+        return { ok: false, match: () => [] };
+      }
       let pattern;
       try {
         pattern = new RegExp(query, caseSensitive ? "g" : "gi");
@@ -222,6 +345,117 @@ body[data-ds-dark-theme] .dcs-bar{background:var(--dsw-alias-bg-layer-2)}
     function findInText(text, query, options) {
       const compiled = compileQuery(query, options);
       return compiled.ok ? compiled.match(text) : [];
+    }
+
+    /** Whether this environment can run the regex matcher in a terminable Worker. */
+    function canUseRegexWorker() {
+      return (
+        typeof globalThis.Worker === "function" &&
+        typeof globalThis.Blob === "function" &&
+        globalThis.URL !== undefined &&
+        typeof globalThis.URL.createObjectURL === "function"
+      );
+    }
+
+    /** Match every text in a Worker with a hard wall-clock timeout and abort support. */
+    function runRegexInWorker(query, flags, texts, maxMatches, timeoutMs, signal) {
+      return new Promise((resolve) => {
+        if (signal?.aborted) {
+          resolve({ ok: false, aborted: true });
+          return;
+        }
+        let worker = null;
+        let objectUrl = null;
+        let timer = null;
+        let settled = false;
+        const finish = (value) => {
+          if (settled) return;
+          settled = true;
+          if (timer !== null) clearTimeout(timer);
+          signal?.removeEventListener("abort", onAbort);
+          try { worker?.terminate(); } catch { /* already gone */ }
+          if (objectUrl !== null) {
+            try { globalThis.URL.revokeObjectURL(objectUrl); } catch { /* already revoked */ }
+          }
+          resolve(value);
+        };
+        const onAbort = () => finish({ ok: false, aborted: true });
+        signal?.addEventListener("abort", onAbort, { once: true });
+        try {
+          const blob = new globalThis.Blob([REGEX_WORKER_SOURCE], { type: "application/javascript" });
+          objectUrl = globalThis.URL.createObjectURL(blob);
+          worker = new globalThis.Worker(objectUrl);
+        } catch {
+          finish({ ok: false, unavailable: true });
+          return;
+        }
+        worker.onmessage = (event) => {
+          const data = event.data;
+          if (!data || data.id !== 1) return;
+          finish(data);
+        };
+        worker.onerror = () => finish({ ok: false, unavailable: true });
+        timer = setTimeout(() => finish({ ok: false, timeout: true }), Math.max(50, Number(timeoutMs) || 750));
+        worker.postMessage({ id: 1, query, flags, texts, maxMatches });
+      });
+    }
+
+    /**
+     * Async regex search used by the browser UI. Text-node collection stays on
+     * the main thread (cheap and DOM-local); the user regex executes in a
+     * Worker that is terminated after REGEX_WORKER_TIMEOUT_MS.
+     */
+    async function collectMatchesAsync(root, query, options, config = {}) {
+      const asRegex = options?.regex === true;
+      if (!asRegex || !canUseRegexWorker()) return collectMatches(root, query, options);
+      const compiled = compileQuery(query, options);
+      if (!compiled.ok) return { ok: false, truncated: false, hits: [] };
+      if (query === "" || query.length > MAX_PATTERN_LENGTH) return { ok: true, truncated: false, hits: [] };
+
+      const nodes = [];
+      const texts = [];
+      const visit = (element) => {
+        for (let child = element.firstChild; child !== null; child = child.nextSibling) {
+          if (child.nodeType === TEXT_NODE) {
+            if (child.data.length > 0) {
+              nodes.push(child);
+              texts.push(child.data);
+            }
+          } else if (child.nodeType === ELEMENT_NODE) {
+            if (!isSkippedElement(child)) visit(child);
+          }
+        }
+      };
+      if (root !== null && root !== undefined) visit(root);
+      if (texts.length === 0) return { ok: true, truncated: false, hits: [] };
+
+      const outcome = await runRegexInWorker(
+        query,
+        options.caseSensitive === true ? "g" : "gi",
+        texts,
+        MAX_MATCHES,
+        config.timeoutMs ?? REGEX_WORKER_TIMEOUT_MS,
+        config.signal,
+      );
+      if (outcome.unavailable) return collectMatches(root, query, options);
+      if (!outcome.ok || !Array.isArray(outcome.results)) return { ok: false, truncated: false, hits: [] };
+
+      const hits = [];
+      const ordinals = new Map();
+      for (let index = 0; index < nodes.length; index += 1) {
+        const spans = outcome.results[index];
+        if (!Array.isArray(spans)) continue;
+        for (const span of spans) {
+          if (!Array.isArray(span) || span.length !== 2) continue;
+          if (hits.length >= MAX_MATCHES) return { ok: true, truncated: true, hits };
+          const node = nodes[index];
+          const key = ownerRowKey(node);
+          const ordinal = ordinals.get(key) ?? 0;
+          ordinals.set(key, ordinal + 1);
+          hits.push({ node, start: span[0], end: span[1], key, ordinal });
+        }
+      }
+      return { ok: true, truncated: outcome.truncated === true, hits };
     }
 
     //#endregion
@@ -802,6 +1036,8 @@ body[data-ds-dark-theme] .dcs-bar{background:var(--dsw-alias-bg-layer-2)}
       const handleRef = React.useRef(null);
       const openBarRef = React.useRef(null);
       const closeRef = React.useRef(null);
+      const searchAbortRef = React.useRef(null);
+      const searchSeqRef = React.useRef(0);
 
       openRef.current = open;
       queryRef.current = query;
@@ -809,6 +1045,11 @@ body[data-ds-dark-theme] .dcs-bar{background:var(--dsw-alias-bg-layer-2)}
 
       /** Run the search over the transcript and publish the resulting position. */
       const runSearch = React.useCallback((shouldScroll, reseed) => {
+        const seq = (searchSeqRef.current += 1);
+        if (searchAbortRef.current !== null) {
+          searchAbortRef.current.abort();
+          searchAbortRef.current = null;
+        }
         const previous = flowRef.current;
         const flow =
           previous !== null && previous.isConnected !== false
@@ -827,44 +1068,67 @@ body[data-ds-dark-theme] .dcs-bar{background:var(--dsw-alias-bg-layer-2)}
           return -1;
         }
 
-        const found = collectMatches(flow, current, optionsRef.current);
-        if (!found.ok) {
-          hitsRef.current = [];
-          rangesRef.current = [];
-          activeRef.current = -1;
-          identityRef.current = null;
-          clearHighlights();
-          setReport({ ...EMPTY_REPORT, invalid: true });
-          return -1;
-        }
+        const applyFound = (found) => {
+          if (seq !== searchSeqRef.current) return -1;
+          if (!found.ok) {
+            hitsRef.current = [];
+            rangesRef.current = [];
+            activeRef.current = -1;
+            identityRef.current = null;
+            clearHighlights();
+            setReport({ ...EMPTY_REPORT, invalid: true });
+            return -1;
+          }
 
-        hitsRef.current = found.hits;
-        rangesRef.current = toRanges(found.hits);
+          hitsRef.current = found.hits;
+          rangesRef.current = toRanges(found.hits);
 
-        // A re-index keeps the reader on the match they were already on. A fresh
-        // pattern has no such identity, so it resumes near the previous position
-        // rather than jumping back to the top of the conversation.
-        let active = -1;
-        if (!reseed && identityRef.current !== null) {
-          active = found.hits.findIndex((hit) => identityOf(hit) === identityRef.current);
+          // A re-index keeps the reader on the match they were already on. A fresh
+          // pattern has no such identity, so it resumes near the previous position
+          // rather than jumping back to the top of the conversation.
+          let active = -1;
+          if (!reseed && identityRef.current !== null) {
+            active = found.hits.findIndex((hit) => identityOf(hit) === identityRef.current);
+          }
+          if (active === -1) {
+            active =
+              found.hits.length === 0
+                ? -1
+                : Math.min(Math.max(activeRef.current, 0), found.hits.length - 1);
+          }
+          activeRef.current = active;
+          identityRef.current = active === -1 ? null : identityOf(found.hits[active]);
+          paintHighlights(rangesRef.current, active);
+          setReport({
+            total: found.hits.length,
+            active,
+            truncated: found.truncated,
+            invalid: false,
+          });
+          if (shouldScroll && active !== -1) scrollToHit(found.hits[active], flow);
+          return active;
+        };
+
+        const options = optionsRef.current;
+        if (!options.regex || !canUseRegexWorker()) {
+          return applyFound(collectMatches(flow, current, options));
         }
-        if (active === -1) {
-          active =
-            found.hits.length === 0
-              ? -1
-              : Math.min(Math.max(activeRef.current, 0), found.hits.length - 1);
-        }
-        activeRef.current = active;
-        identityRef.current = active === -1 ? null : identityOf(found.hits[active]);
-        paintHighlights(rangesRef.current, active);
-        setReport({
-          total: found.hits.length,
-          active,
-          truncated: found.truncated,
-          invalid: false,
-        });
-        if (shouldScroll && active !== -1) scrollToHit(found.hits[active], flow);
-        return active;
+        const controller = new AbortController();
+        searchAbortRef.current = controller;
+        collectMatchesAsync(flow, current, options, {
+          signal: controller.signal,
+          timeoutMs: REGEX_WORKER_TIMEOUT_MS,
+        })
+          .then((found) => {
+            if (!controller.signal.aborted) applyFound(found);
+          })
+          .catch(() => {
+            if (!controller.signal.aborted) applyFound({ ok: false, truncated: false, hits: [] });
+          })
+          .finally(() => {
+            if (searchAbortRef.current === controller) searchAbortRef.current = null;
+          });
+        return -1;
       }, []);
 
       /** Debounce a search so typing and streaming both stay smooth. */
@@ -898,6 +1162,11 @@ body[data-ds-dark-theme] .dcs-bar{background:var(--dsw-alias-bg-layer-2)}
         if (timerRef.current !== null) {
           clearTimeout(timerRef.current);
           timerRef.current = null;
+        }
+        searchSeqRef.current += 1;
+        if (searchAbortRef.current !== null) {
+          searchAbortRef.current.abort();
+          searchAbortRef.current = null;
         }
         openRef.current = false;
         setOpen(false);
@@ -971,10 +1240,16 @@ body[data-ds-dark-theme] .dcs-bar{background:var(--dsw-alias-bg-layer-2)}
         flowRef.current = open ? resolveFlow(buttonRef.current) : null;
       }, [open]);
 
-      // Stop a pending re-index when the control goes away.
+      // Stop pending work and remove document-level highlights on unmount/HMR.
       React.useEffect(
         () => () => {
           if (timerRef.current !== null) clearTimeout(timerRef.current);
+          searchSeqRef.current += 1;
+          if (searchAbortRef.current !== null) {
+            searchAbortRef.current.abort();
+            searchAbortRef.current = null;
+          }
+          clearHighlights();
         },
         [],
       );
@@ -1068,6 +1343,10 @@ body[data-ds-dark-theme] .dcs-bar{background:var(--dsw-alias-bg-layer-2)}
 
       const onBarKeyDown = (event) => {
         if (event.key === "Enter") {
+          // Let buttons/links/other controls receive Enter normally; only the
+          // search field and non-interactive bar areas step between matches.
+          const tag = String(event.target?.tagName ?? "").toUpperCase();
+          if (tag === "BUTTON" || tag === "A" || tag === "SELECT" || tag === "TEXTAREA") return;
           event.preventDefault();
           event.stopPropagation();
           step(event.shiftKey ? -1 : 1);
@@ -1344,6 +1623,8 @@ body[data-ds-dark-theme] .dcs-bar{background:var(--dsw-alias-bg-layer-2)}
       compileQuery,
       findInText,
       collectMatches,
+      collectMatchesAsync,
+      hasNestedQuantifier,
       isSkippedElement,
       ownerRowKey,
       identityOf,

@@ -144,6 +144,10 @@ function createStage() {
     open: () => click(mountPoint.querySelector('button')),
     activeText: () =>
       highlights.registry.get('dsh-chat-search-active')?.ranges?.[0]?.toString() ?? null,
+    /** Unmount only, so cleanup effects can be observed without clearing highlights first. */
+    unmount() {
+      act(() => root.unmount());
+    },
     /** Unmount and remove the stage so the next test starts from a clean document. */
     dispose() {
       act(() => root.unmount());
@@ -359,5 +363,35 @@ test('a streaming transcript re-indexes the search under the reader', async (t) 
 
     assert.equal(stage.count(), '1/3', 'the observer must pick up appended transcript rows');
     assert.equal(highlights.registry.get('dsh-chat-search').ranges.length, 3);
+  });
+});
+
+test('unmounting an open bar removes document-level highlights', async (t) => {
+  const stage = createStage();
+  t.after(() => stage.dispose());
+  stage.open();
+  await stage.type('fox');
+  assert.equal(highlights.registry.size, 2);
+  stage.unmount();
+  assert.equal(highlights.registry.size, 0, 'component cleanup must clear both highlight layers');
+});
+
+test('Enter on a bar button is left to the button instead of stepping matches', async (t) => {
+  await withStage(t, async (stage) => {
+    stage.open();
+    await stage.type('fox');
+    const button = stage.buttons().at(-1);
+    const event = new window.KeyboardEvent('keydown', {
+      key: 'Enter',
+      bubbles: true,
+      cancelable: true,
+    });
+    let notCanceled = false;
+    button.addEventListener('keydown', (entry) => {
+      notCanceled = !entry.defaultPrevented;
+    });
+    button.dispatchEvent(event);
+    assert.equal(event.defaultPrevented, false, 'the bar must not hijack Enter on buttons');
+    assert.equal(notCanceled, true);
   });
 });
