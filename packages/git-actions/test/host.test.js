@@ -172,6 +172,86 @@ test('status returns branch, head, change count, and upstream facts for the pane
   assert.equal(body.status.ahead, 0);
 });
 
+test('persisted Sessions resolve their lazy Agent through sessionController for status and generation', async (t) => {
+  const { repo } = await makeRepo(t);
+  const selectionRef = { value: { provider: 'deepseek', model: 'deepseek-v4.1-flash' } };
+  const harness = makeFakeHarness(repo, selectionRef);
+  let liveAgent;
+  let resolveCalls = 0;
+  harness.ctx.agents.get = () => liveAgent;
+  harness.ctx.get = (name) => name === 'sessionController'
+    ? {
+      async resolveAgent(sessionId) {
+        resolveCalls += 1;
+        assert.equal(sessionId, 's1');
+        // DSH lazily restores persisted Sessions when their Agent is needed.
+        liveAgent = harness.agent;
+        return { agent: harness.agent };
+      },
+    }
+    : undefined;
+  const host = new GitActionsHost(harness.ctx);
+
+  let response = await post(host, { action: 'status', sessionId: 's1' });
+  assert.equal(response.status, 200);
+  let body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.status.branch, 'main');
+  assert.equal(body.status.fileCount, 2);
+  assert.equal(resolveCalls, 1, 'a cold persisted Session is joined through the Session controller instead of failing as not live');
+  assert.equal(liveAgent, harness.agent);
+
+  response = await post(host, { action: 'status', sessionId: 's1' });
+  assert.equal(response.status, 200);
+  assert.equal(resolveCalls, 1, 'later panel refreshes use the now-live Agent directly');
+
+  const generated = await plan(host);
+  assert.equal(generated.response.status, 200);
+  assert.equal(generated.body.plan.model, 'deepseek-v4.1-flash');
+  assert.equal(resolveCalls, 1);
+  assert.equal(harness.session.appended, 0, 'lazy resolution and generation append no Session events');
+});
+
+test('lazy Agent resolution reports busy sessions and obeys the status deadline', async (t) => {
+  const { repo } = await makeRepo(t);
+  const selectionRef = { value: { provider: 'deepseek', model: 'deepseek-v4.1-flash' } };
+  const harness = makeFakeHarness(repo, selectionRef);
+  harness.ctx.agents.get = () => undefined;
+  let mode = 'missing';
+  harness.ctx.get = (name) => name === 'sessionController'
+    ? {
+      async resolveAgent() {
+        if (mode === 'missing') return { error: { code: 'session/not-found', message: 'session is gone' } };
+        if (mode === 'busy') return { error: { code: 'session/agent-busy', message: 'owned by subagent routing' } };
+        if (mode === 'broken') throw Object.assign(new Error('resume failed'), { code: 'gateway/internal' });
+        return new Promise(() => {});
+      },
+    }
+    : undefined;
+  const host = new GitActionsHost(harness.ctx, { timeouts: { status: 30 } });
+
+  let response = await post(host, { action: 'status', sessionId: 's1' });
+  assert.equal(response.status, 404);
+  assert.equal((await response.json()).error.code, 'session_not_found');
+
+  mode = 'busy';
+  response = await post(host, { action: 'status', sessionId: 's1' });
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error.code, 'session_busy');
+
+  mode = 'broken';
+  response = await post(host, { action: 'status', sessionId: 's1' });
+  assert.equal(response.status, 500);
+  assert.equal((await response.json()).error.code, 'internal');
+
+  mode = 'hang';
+  const started = Date.now();
+  response = await post(host, { action: 'status', sessionId: 's1' });
+  assert.equal(response.status, 504);
+  assert.equal((await response.json()).error.code, 'status_timeout');
+  assert.ok(Date.now() - started < 1000, 'a hanging lazy resume is bounded by the status budget');
+});
+
 test('single generation returns a reviewable plan using the current Session model and requested language', async (t) => {
   const { repo } = await makeRepo(t);
   const selectionRef = { value: { provider: 'deepseek', model: 'deepseek-v4.1-flash', reasoningEffort: 'max' } };

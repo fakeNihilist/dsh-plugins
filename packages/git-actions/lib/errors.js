@@ -10,6 +10,7 @@ const STATUS_BY_CODE = Object.freeze({
   method_not_allowed: 405,
   cancelled: 499,
   session_not_found: 404,
+  session_busy: 409,
   remote_session_unsupported: 409,
   not_git_repo: 409,
   git_missing: 503,

@@ -241,6 +241,91 @@ function translateRunFailure(error, map = {}) {
 }
 
 /**
+ * Wait for an asynchronous operation while observing a cancellation signal.
+ * The underlying promise keeps its own rejection handler when the caller
+ * cancels first, so an abandoned resume can never become an unhandled rejection.
+ * @template T
+ * @param {() => Promise<T> | T} start - operation to begin immediately.
+ * @param {AbortSignal} [signal] - operation cancellation/deadline.
+ * @returns {Promise<T>} operation result unless cancelled first.
+ */
+function waitAbortable(start, signal) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      reject(new GitActionsError('cancelled', ''));
+    };
+    const finish = (callback, value) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener('abort', onAbort);
+      callback(value);
+    };
+    if (signal?.aborted === true) {
+      finish(reject, new GitActionsError('cancelled', ''));
+      return;
+    }
+    signal?.addEventListener('abort', onAbort, { once: true });
+    try {
+      Promise.resolve(start()).then(
+        (value) => finish(resolve, value),
+        (error) => finish(reject, error),
+      );
+    } catch (error) {
+      finish(reject, error);
+    }
+  });
+}
+
+/**
+ * Map a Session-controller resolution failure onto the plugin's stable codes.
+ * @param {unknown} failure - RemoteError or thrown error from the resolver.
+ * @returns {GitActionsError} localized-client failure.
+ */
+function sessionResolutionError(failure) {
+  const code = typeof failure?.code === 'string' ? failure.code : '';
+  const detail = sanitizeDetail(failure instanceof Error ? failure.message : failure?.message ?? failure?.detail ?? '', 160);
+  if (code === 'session/not-found') return new GitActionsError('session_not_found', detail, { cause: failure });
+  if (code === 'session/agent-busy' || code === 'session/writer-held') {
+    return new GitActionsError('session_busy', detail, { cause: failure });
+  }
+  return new GitActionsError('internal', detail, { cause: failure });
+}
+
+/**
+ * Resolve the live Agent for a Session, joining or starting the same lazy
+ * resume the Host Session controller uses when a persisted conversation is
+ * opened. `agents.get` alone only covers Sessions whose Agent is already live,
+ * so restored Sessions would otherwise fail with `session_not_found` until
+ * another operation happened to resume them.
+ * @param {object} ctx - Host plugin context.
+ * @param {unknown} sessionId - Session id supplied by the owner-only Client.
+ * @param {AbortSignal} [signal] - operation cancellation/deadline.
+ * @returns {Promise<object | undefined>} live Agent, or undefined without a Session controller.
+ */
+async function resolveSessionAgent(ctx, sessionId, signal) {
+  const live = ctx.agents?.get?.(sessionId);
+  if (live !== undefined && live !== null) return live;
+  const controller = typeof ctx.get === 'function' ? ctx.get('sessionController') : undefined;
+  if (controller === undefined || controller === null || typeof controller.resolveAgent !== 'function') {
+    return undefined;
+  }
+  let result;
+  try {
+    result = await waitAbortable(() => controller.resolveAgent(sessionId), signal);
+  } catch (error) {
+    if (signal?.aborted === true) throw new GitActionsError('cancelled', '', { cause: error });
+    throw sessionResolutionError(error);
+  }
+  if (result === null || typeof result !== 'object') return undefined;
+  if (result.agent !== undefined && result.agent !== null) return result.agent;
+  if (result.error !== undefined && result.error !== null) throw sessionResolutionError(result.error);
+  return undefined;
+}
+
+/**
  * Resolve the live Agent and local Git top-level directory for one Session.
  * @param {object} ctx - Host plugin context.
  * @param {unknown} sessionId - Session id supplied by the owner-only Client.
@@ -251,9 +336,9 @@ export async function resolveRepository(ctx, sessionId, signal) {
   if (typeof sessionId !== 'string' || sessionId.length === 0 || sessionId.length > 512) {
     throw new GitActionsError('invalid_request', 'sessionId must be a non-empty string');
   }
-  const agent = ctx.agents?.get?.(sessionId);
+  const agent = await resolveSessionAgent(ctx, sessionId, signal);
   if (agent === undefined || agent === null) {
-    throw new GitActionsError('session_not_found', 'the Session is not live');
+    throw new GitActionsError('session_not_found', 'the Session is not live and could not be resolved');
   }
   const session = agent.session;
   if (ctx.workingDirectory?.host?.(session) !== undefined && ctx.workingDirectory.host(session) !== null) {
