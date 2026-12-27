@@ -1210,6 +1210,38 @@ test('the Router session is created inside and repaired into the project Workspa
   }
 });
 
+test('workspace lookup reads DSH 0.4 environment directories without Workspace.path', async () => {
+  const harness = await createHarness();
+  try {
+    const workspace = harness.workspaces[0];
+    const directory = workspace.path;
+    delete workspace.path;
+    workspace.defaultEnvironmentId = 'env-project';
+    harness.workspaceRegistry.environments = {
+      mainDirectory(id) {
+        if (id !== 'env-project') throw new Error(`unexpected environment ${id}`);
+        return directory;
+      },
+    };
+    harness.workspaceRegistry.resolveByPath = async path => (path === directory ? workspace : undefined);
+    await harness.waitComplete();
+
+    const resolved = await harness.service.workspaceFor(harness.project);
+    assert.equal(resolved, workspace, 'resolveByPath keeps working with environment-backed workspaces');
+    delete harness.workspaceRegistry.resolveByPath;
+    const fallback = await harness.service.workspaceFor(harness.project);
+    assert.equal(fallback, workspace, 'the list fallback resolves the environment main directory');
+    const ra = await harness.service.ensureRA(harness.project);
+    assert.equal(harness.created.at(-1).workspaceId, 'ws-project');
+    assert.ok(workspace.sessionIds.includes(ra.sessionId));
+    const debug = await harness.service.debug();
+    assert.equal(debug.workspaces[0].path, directory);
+    assert.equal(debug.workspaces[0].defaultEnvironmentId, 'env-project');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
 test('raMode reads the Router session plan state without creating one', async () => {
   const harness = await createHarness();
   try {

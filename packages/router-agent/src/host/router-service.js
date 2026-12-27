@@ -63,6 +63,26 @@ const PROJECT_OPS = new Set([
 
 const AUTO_ASK_VALUES = new Set(['keep', 'suggest', 'decide']);
 
+/**
+ * Read a Workspace's main directory across DSH releases.
+ *
+ * DSH 0.4 moved directories into an environment owned by the Workspace:
+ * `Workspace.path` is gone and the directory is read from the registry's
+ * environment store. Older releases still expose `path` directly.
+ * @param registry - the `workspaceRegistry` service.
+ * @param workspace - one Workspace entity from the registry.
+ * @returns the main directory, or undefined when the shape is not recognized.
+ */
+function workspaceDirectory(registry, workspace) {
+  if (typeof workspace?.path === 'string' && workspace.path !== '') return workspace.path;
+  const environmentId = workspace?.defaultEnvironmentId;
+  if (environmentId === undefined || environmentId === null) return undefined;
+  const environments = registry?.environments;
+  if (typeof environments?.mainDirectory !== 'function') return undefined;
+  const directory = environments.mainDirectory(environmentId);
+  return typeof directory === 'string' && directory !== '' ? directory : undefined;
+}
+
 /** This Host's auto-mode policy for an RA `ask` proposal. */
 function autoAskPolicy(settings) {
   const value = settings?.autoAsk;
@@ -289,7 +309,12 @@ export class RouterService {
       if (typeof registry.list === 'function') {
         const key = projectKey(project);
         return (
-          registry.list().find((workspace) => projectKey(workspace.path) === key) ?? null
+          registry
+            .list()
+            .find((workspace) => {
+              const directory = workspaceDirectory(registry, workspace);
+              return directory !== undefined && projectKey(directory) === key;
+            }) ?? null
         );
       }
     } catch (error) {
@@ -2803,7 +2828,8 @@ export class RouterService {
       const registry = this.ctx.get?.('workspaceRegistry');
       out.workspaces = registry?.list?.().map((workspace) => ({
         workspaceId: String(workspace.id),
-        path: workspace.path,
+        path: workspaceDirectory(registry, workspace) ?? null,
+        defaultEnvironmentId: workspace.defaultEnvironmentId ?? null,
         sessionIds: [...workspace.sessionIds],
       })) ?? null;
     } catch (error) {
