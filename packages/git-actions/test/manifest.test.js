@@ -15,7 +15,7 @@ test('bundle manifest exports runtime, client, locales, and icon with display me
   assert.equal(pkg.name, 'dsh-plugin-git-actions');
   assert.equal(pkg.private, true);
   assert.equal(pkg.type, 'module');
-  assert.equal(pkg.engines.dsh, '^0.3.0-rc.4');
+  assert.equal(pkg.engines.dsh, '^0.3.0-rc.4 || ^0.4.0-rc.1');
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml');
   assert.equal(pkg.dsh.client.platform, 'web');
   assert.equal(pkg.dsh.client.immediately, true);
