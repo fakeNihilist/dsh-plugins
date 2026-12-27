@@ -1,0 +1,63 @@
+{
+  "name": "dsh-plugin-sticky-notes",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "跨项目和会话的随手便签：页面右下角随时新建、隐藏或恢复多张彩色便签，支持拖拽、键盘移动、简易富文本编辑、主题色与自定义颜色；内容保存在本机用户目录，不进入会话上下文。",
+  "license": "MIT",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "cordis-plugin",
+    "sticky-notes",
+    "notes",
+    "memo",
+    "scratchpad",
+    "overlay"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/fakeNihilist/dsh-plugins.git",
+    "directory": "packages/sticky-notes"
+  },
+  "homepage": "https://github.com/fakeNihilist/dsh-plugins/tree/main/packages/sticky-notes#readme",
+  "author": "fakeNihilist",
+  "icon": "./icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.js",
+    "lib/*.js",
+    "client.js",
+    "cordis.patch.yml",
+    "icon.svg",
+    "locale/*.json",
+    "README.md"
+  ],
+  "devDependencies": {
+    "jsdom": "^26.0.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  }
+}
