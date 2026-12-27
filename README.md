@@ -14,6 +14,7 @@
 | [mobile-quick](packages/mobile-quick) | 想用手机打开电脑上的 DSH，又不想把服务暴露到公网 | 插件自带仅限局域网的 HTTP 网关：一次性配对链接与二维码、手机独立会话，转发页面、API 与 WebSocket；不依赖 `dsh-mobile`。HTTP 明文，仅限可信局域网。 |
 | [notification](packages/notification) | 后台任务完成或等待确认、回答时容易错过 | Windows 系统通知，以不同提示音区分完成与待处理，点击通知回到对应会话。 |
 | [router-agent](packages/router-agent) | 项目上下文散落在多个会话，长会话继续接任务会变慢、易退化 | 项目级 Router：索引会话与上下文占用，把任务继续到已有会话、在轮次边界分叉或新建会话；压缩过多且占用仍高的会话自动停止派发新任务。 |
+| [sticky-notes](packages/sticky-notes) | 临时想法和待办散落在对话里，切换会话或项目就找不到 | 全局随手便签：任意项目与会话上方显示多张彩色卡片，可拖拽或用方向键移动，支持主题色、自定义颜色与简易富文本；内容按用户保存在本机 DSH 数据目录，不进入模型上下文。 |
 | [theme](packages/theme) | 长时间看界面刺眼，明暗切换麻烦 | 明暗两套低蓝光护眼配色，加独立的深浅色快捷切换；护眼不改已保存的明暗偏好。 |
 | [token-speed](packages/token-speed) | 生成变慢时不知道是哪一轮、哪一步慢 | 贯穿整个会话的输出速度趋势，按轮给出加权均速、输出 token、解码时长与峰值，并过滤时间戳异常造成的假峰值。 |
 | [usage-stats](packages/usage-stats) | 不知道 token 花在哪里、缓存命中如何 | 跨全部会话的用量统计：今日与累计 token、缓存命中率、年度热力图、每日趋势、按模型明细；只读本地日志。 |
@@ -42,7 +43,7 @@
 
 ## 数据与隐私
 
-`usage-stats`、`theme`、`notification`、`chat-search` 和 `token-speed` 不发起外部请求，也不影响模型上下文。`router-agent` 会把脱敏后的本地会话摘要交给所选模型，并把索引、提议、派发记录写到项目根目录的 `.dsh_RA/`；`git-actions` 只把仓库变更摘要与差异片段发给当前模型提供方；`browser` 打开的页面可以发起网络请求；`mobile-quick` 只监听局域网 IPv4。具体说明见各插件 README。
+`sticky-notes`、`usage-stats`、`theme`、`notification`、`chat-search` 和 `token-speed` 不发起外部请求，也不影响模型上下文。`sticky-notes` 只把便签保存在本机用户目录的 `~/.dsh/storages/sticky-notes/notes.json`，不随项目或会话变化；`router-agent` 会把脱敏后的本地会话摘要交给所选模型，并把索引、提议、派发记录写到项目根目录的 `.dsh_RA/`；`git-actions` 只把仓库变更摘要与差异片段发给当前模型提供方；`browser` 打开的页面可以发起网络请求；`mobile-quick` 只监听局域网 IPv4。具体说明见各插件 README。
 
 ## 许可证
 
