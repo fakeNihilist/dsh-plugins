@@ -2,6 +2,8 @@
 
 一组面向 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 的开源插件。每个插件都是独立的 DSH profile bundle，可单独安装。
 
+![Router Agent 主面板：项目会话画布与待确认的分叉提议](packages/router-agent/docs/screenshots/router-canvas.png)
+
 ## 插件
 
 | 插件 | 解决的问题 | 提供的能力 |
@@ -15,6 +17,8 @@
 | [theme](packages/theme) | 长时间看界面刺眼，明暗切换麻烦 | 明暗两套低蓝光护眼配色，加独立的深浅色快捷切换；护眼不改已保存的明暗偏好。 |
 | [token-speed](packages/token-speed) | 生成变慢时不知道是哪一轮、哪一步慢 | 贯穿整个会话的输出速度趋势，按轮给出加权均速、输出 token、解码时长与峰值，并过滤时间戳异常造成的假峰值。 |
 | [usage-stats](packages/usage-stats) | 不知道 token 花在哪里、缓存命中如何 | 跨全部会话的用量统计：今日与累计 token、缓存命中率、年度热力图、每日趋势、按模型明细；只读本地日志。 |
+
+其中 [router-agent](packages/router-agent) 提供项目级路由：RA 是只挂载四个 `ra_*` 工具的受限预设，只读索引并提交提议；Host 在用户确认后把任务续发到已有会话、在轮次边界分叉或新建会话，并可用原生上下文压力与压缩记录阻止向退化会话继续派发。更多界面截图、设计边界与同仓库插件分工见 [router-agent README](packages/router-agent/README.md)。
 
 ## 安装
 

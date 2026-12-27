@@ -4,6 +4,36 @@
 
 本插件把项目会话变成可路由的上下文单元：RA 不读代码、不写代码，只根据索引提交提议；Host 在确认后把任务送到已有会话、在轮次边界分叉，或新建一个干净会话。
 
+## 界面预览
+
+以下截图来自 `test/ui/run.mjs` 启动的真实 DSH Web 与无头浏览器验收环境，会话、附件与派发记录均为合成数据。
+
+**Router 主面板**：每个节点是一个项目会话，显示与 DSH 同口径的上下文占用；画布下方是 RA 提交的待确认提议，可查看目标、依据、任务与附件，再确认发送。
+
+![Router 主面板：会话画布与待确认的分叉提议](docs/screenshots/router-canvas.png)
+
+**轮次时间轴**：按轮次展开会话，分叉边直接连到父会话的对应轮次；可在提议卡中改选分叉点，保留所需上下文而不是复制整段长对话。
+
+![Router 轮次时间轴：按轮次展开并定位分叉边界](docs/screenshots/turn-timeline.png)
+
+**会话详情与手动派发**：查看某个会话的轮次、上下文占用与压缩入口，也可以不经过 RA 二次确认，直接指定目标、从某个轮次分叉或新建会话来派发任务。
+
+![Router 会话详情与手动派发](docs/screenshots/session-detail.png)
+
+**派发记录**：每次继续、分叉、新建或自动执行都会留下任务、动作、目标、理由与结果，并可从记录打开 RA 会话核对。
+
+![Router 派发记录](docs/screenshots/dispatch-history.png)
+
+## 独特性
+
+- **只做受限的路由决策，不是另一个全能 Agent。** Router preset 只挂载 `ra_tree`、`ra_brief`、`ra_history`、`ra_propose` 四个工具，没有文件系统、shell、网络或子代理权限。RA 读取项目索引后只能提交提议，不能直接改代码，也不能绕过 Host 自行派发。
+- **路由发生在会话与轮次边界，不是关键词匹配或复制聊天记录。** 每个候选是一个真实 DSH 会话；分叉通过原生会话控制器在指定的 `turn/end` 边界创建子会话，画布上的分叉边连到父会话的对应轮次。目标可以是继续已有会话、从某一轮分叉，或新建干净会话。
+- **先确认，再发送；目标上下文变了就拒绝旧提议。** 提议绑定项目、目标与最后事件序号，确认时校验 token、过期时间并用 compare-and-set 防止重复发送。目标在提议后出现新事件会返回 `409 target-changed`，不会把旧任务强塞进已经变化的上下文。自动执行默认关闭，打开后只对等待回答/确认的追问按设置处理。
+- **新会话不丢上下文，带结构化交接包。** RA 判断需要新会话时，可在提议中附带目标、已确认事实与决定、涉及文件、未决问题和下一步。提议卡先预览，Host 脱敏并限制长度后把交接包与任务原文分区交给新会话；旧提议或无交接包时使用精简兜底包。
+- **用 DSH 原生上下文指标做退化保护。** 上下文压力直接读取 DSH 对话区同口径的 `contextPressure`，并结合成功压缩次数；默认成功压缩 ≥3 次且占用 ≥40% 时，Host 拒绝再向该会话派发新任务，但保留索引与查看，仍可从其他会话接续或从它分叉、新建。压缩调用 DSH 原生能力，不使用过时的 usage 估算。
+- **状态留在项目侧车，不污染会话历史。** 索引、摘要、建议、设置、派发历史和附件写入项目根的 `.dsh_RA/`，自带 `.gitignore`；插件不追加聊天消息、不改写会话日志，并对摘要、交接包和历史中的常见密钥形态脱敏。
+- **按任务选择模型，可接管你的路由习惯。** Router、索引和新会话可以分别指定模型与思考强度；Router 提示词与 RA 系统提示词可按项目覆盖、替换变量或恢复默认，让路由偏好在同一项目中保持一致。
+
 ## 功能
 
 - **项目会话索引**：按工作区列出并索引会话，默认纳入最近 7 天（可调 3 / 7 / 14 / 30 / 90 天），也可在会话索引里手动勾选更早的会话。首次需要你确认后才开始建立索引，不会一打开面板就调用模型；单会话摘要失败会降级为抽取式索引。新轮次和你在 DSH 里继续的会话会及时更新。
@@ -34,3 +64,20 @@
 ## 安装
 
 这是标准的 DSH profile bundle，已提交构建好的 `lib/client.js`。用 DSH 插件管理器添加本目录（或按[仓库 README](../../README.md) 手工 `link:`）后，重启 Host 并刷新 Web 页面。插件会注册 `dsh-router-agent` Host 组件、`router` Agent preset 和侧栏 Router 主面板。
+
+## 同仓库的其他插件
+
+本仓库里的每个包都是可独立安装的 DSH profile bundle；`router-agent` 专注项目级路由，不替代下列工具：
+
+| 插件 | 用途 |
+| --- | --- |
+| [browser](../browser/README.md) | Host 端 Playwright 浏览器工具：打开页面、ARIA 快照、点击输入、截图、下载与 WebM 录制。 |
+| [chat-search](../chat-search/README.md) | 在当前会话已渲染的对话中即时查找、高亮与跳转。 |
+| [git-actions](../git-actions/README.md) | 用当前会话模型生成可编辑提交文案，分批提交并推送当前分支。 |
+| [mobile-quick](../mobile-quick/README.md) | 自带局域网 HTTP 网关，一键生成一次性手机配对链接与二维码。 |
+| [notification](../notification/README.md) | Windows 原生桌面通知，区分任务完成与等待确认/回答，点击回到对应会话。 |
+| [theme](../theme/README.md) | 低蓝光护眼配色与深浅色快捷切换。 |
+| [token-speed](../token-speed/README.md) | 贯穿整个会话的输出速度趋势与按轮加权均速。 |
+| [usage-stats](../usage-stats/README.md) | 跨全部会话的 token 用量统计、缓存命中率、年度热力图与按模型明细。 |
+
+[![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
