@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Sticky notes",
+    "description": "Keep draggable sticky notes above every project and session. Click the Notes button at the bottom right to show or hide notes, and the + beside it to add one. Supports multiple notes, dragging or arrow-key movement, theme and custom colors, simple rich text (bold, italic, underline, strikethrough, lists, clear formatting), and delete confirmation. Notes are stored per user in the local DSH data directory, independent of projects and sessions, never added to model context, and make no external requests."
+  }
+}
