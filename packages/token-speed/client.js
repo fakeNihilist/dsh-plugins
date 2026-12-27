@@ -376,8 +376,10 @@ window.__ModuleLoader__.load({
   container: token-speed / inline-size;
   display: flex;
   flex-direction: column;
-  height: 100%;
+  z-index: 1;
+  flex: 1 1 0;
   min-height: 0;
+  margin-block: 1px calc(-1 * var(--dsh-composer-height, 152px));
   overflow: hidden;
   padding-bottom: calc(var(--dsh-composer-height, 152px) + 8px);
   background: var(--dsw-alias-bg-base);
@@ -1294,7 +1296,6 @@ window.__ModuleLoader__.load({
         {
           className: 'dsh-token-speed-view',
           'data-token-speed-view': '',
-          'data-conversation-composer-overlay': '',
         },
         h('style', null, CSS),
         h(
