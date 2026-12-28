@@ -160,6 +160,9 @@ test('ra_propose exposes the optional new-session handoff parameter', () => {
   assert.equal(definition.parameters.properties.handoff.type, 'string');
   assert.match(definition.parameters.properties.handoff.description, /For new only/);
   assert.match(definition.parameters.properties.handoff.description, /setting is off/);
+  assert.equal(definition.parameters.properties.point.type, 'string');
+  assert.match(definition.parameters.properties.point.description, /point dispatch only/i);
+  assert.match(definition.description, /call once per point/i);
   assert.equal(definition.parameters.additionalProperties, false);
 });
 

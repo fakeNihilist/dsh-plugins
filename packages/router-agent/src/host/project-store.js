@@ -44,6 +44,9 @@ const DEFAULT_SETTINGS = {
   // When the Router Agent chooses `new`, generate a handoff pack with the
   // target task by default. The switch is snapshotted onto each new proposal.
   newSessionHandoff: true,
+  // Allow the RA to submit one proposal per explicit bullet/numbered point in
+  // the user's task. Off keeps the whole task as a single dispatch.
+  pointDispatch: true,
   // Stop handing new tasks to a session once it has been successfully
   // compacted at least `compactionBlockCount` times and its current context
   // occupancy is at least `compactionBlockPercent`%. The session stays indexed
@@ -208,6 +211,7 @@ export class ProjectStore {
     if (typeof settings.newSessionHandoff !== 'boolean') {
       settings.newSessionHandoff = base.settings.newSessionHandoff;
     }
+    if (typeof settings.pointDispatch !== 'boolean') settings.pointDispatch = base.settings.pointDispatch;
     if (typeof settings.autoBlockDispatchOnCompaction !== 'boolean') {
       settings.autoBlockDispatchOnCompaction = base.settings.autoBlockDispatchOnCompaction;
     }

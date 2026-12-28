@@ -117,6 +117,7 @@ export function SettingsModal({
   const [autoAsk, setAutoAsk] = useState(settings?.autoAsk ?? 'keep');
   const [trackingDays, setTrackingDays] = useState(String(settings?.trackingDays ?? 7));
   const [newSessionHandoff, setNewSessionHandoff] = useState(settings?.newSessionHandoff ?? true);
+  const [pointDispatch, setPointDispatch] = useState(settings?.pointDispatch ?? true);
   const [showTurns, setShowTurns] = useState(!!settings?.showTurns);
   const [autoBlockDispatchOnCompaction, setAutoBlockDispatchOnCompaction] = useState(
     settings?.autoBlockDispatchOnCompaction ?? true,
@@ -330,6 +331,7 @@ export function SettingsModal({
         autoAsk,
         trackingDays: Number(trackingDays),
         newSessionHandoff,
+        pointDispatch,
         showTurns,
         autoBlockDispatchOnCompaction,
         compactionBlockCount: integerInRange(compactionBlockCount, 1, 1000, 3),
@@ -539,6 +541,22 @@ export function SettingsModal({
                     />
                     <span className="dra-switch" />
                     <span>{newSessionHandoff ? '已开启' : '已关闭'}</span>
+                  </label>
+                </SettingRow>
+                <SettingRow htmlFor="dra-point-dispatch" label="分点派发" tip="任务明确列出多个分点时，允许 RA 为每个分点单独提议并派发；关闭后整个任务只提交一次">
+                  <label
+                    className="dra-auto dra-setting-toggle"
+                    data-on={pointDispatch ? 'true' : 'false'}
+                  >
+                    <input
+                      id="dra-point-dispatch"
+                      type="checkbox"
+                      checked={pointDispatch}
+                      onChange={(event) => setPointDispatch(event.target.checked)}
+                      aria-label="分点派发"
+                    />
+                    <span className="dra-switch" />
+                    <span>{pointDispatch ? '已开启' : '已关闭'}</span>
                   </label>
                 </SettingRow>
                 <div

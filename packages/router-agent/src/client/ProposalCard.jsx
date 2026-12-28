@@ -11,6 +11,8 @@ const ACTION_LABEL = {
   ask: '确认',
 };
 
+const NEW_TARGET = '__new__';
+
 const PLAN_LABEL = (value) => (value ? '计划' : '标准');
 const PERMISSION_LABEL = (value) =>
   value === 'read-only'
@@ -60,10 +62,13 @@ export function ProposalCard({
   const ask = proposal.action === 'ask';
   const route = proposal.action === 'route';
   const delta = route ? routeSettingDelta(proposal) : null;
-  const sessionOptions = sessions.map((row) => ({
-    value: row.sessionId,
-    label: row.title,
-  }));
+  const sessionOptions = [
+    { value: NEW_TARGET, label: '新会话' },
+    ...sessions.map((row) => ({
+      value: row.sessionId,
+      label: row.title,
+    })),
+  ];
   const targetLabel =
     proposal.action === 'new'
       ? proposal.title || '新会话'
@@ -85,6 +90,7 @@ export function ProposalCard({
         <span className="dra-proposal-title">{proposal.summary}</span>
         <span className="dra-spacer" />
         {total > 1 ? <span className="dra-badge dra-queue-badge">{index + 1}/{total}</span> : null}
+        {proposal.splitPoint ? <span className="dra-badge dra-queue-badge">分点</span> : null}
         {proposal.manual ? <span className="dra-badge dra-queue-badge">手动</span> : null}
         {proposal.auto ? <span className="dra-badge" data-tone="warn">自动</span> : null}
       </div>
@@ -181,10 +187,10 @@ export function ProposalCard({
           <div className="dra-proposal-row">
             <Select
               className="dra-grow"
-              value={proposal.targetSessionId ?? ''}
+              value={proposal.action === 'new' ? NEW_TARGET : proposal.targetSessionId ?? ''}
               onChange={(next) => {
                 setRetargeting(false);
-                onRetarget?.(proposal, next);
+                onRetarget?.(proposal, next === NEW_TARGET ? null : next);
               }}
               options={sessionOptions}
               placeholder="选择目标"
@@ -279,7 +285,7 @@ export function ProposalCard({
             >
               取消
             </button>
-            {onRetarget && !retargeting && (route || fork) ? (
+            {onRetarget && !retargeting && (route || fork || proposal.action === 'new') ? (
               <button
                 className="dra-btn dra-btn-ghost dra-btn-sm"
                 type="button"

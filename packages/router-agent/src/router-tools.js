@@ -183,7 +183,7 @@ export function apply(ctx) {
   ctx.tools.register({
     name: 'ra_propose',
     description:
-      'Propose one routing decision. This does NOT send anything: the Host writes a proposal and the user confirms it, unless the user explicitly enabled auto mode. Call once per task.',
+      'Propose a routing decision. This does NOT send anything: the Host writes a proposal and the user confirms it, unless the user explicitly enabled auto mode. Call once per task; when point dispatch is enabled and the user task explicitly lists multiple points, call once per point and pass point.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -196,6 +196,10 @@ export function apply(ctx) {
         task: {
           type: 'string',
           description: "The user's task text to deliver. Required for route, fork, and new.",
+        },
+        point: {
+          type: 'string',
+          description: 'For point dispatch only: one explicit bullet/numbered point copied verbatim from the original user task. Omit for a single-task proposal; when the setting is off this field is rejected.',
         },
         targetSessionId: {
           type: 'string',

@@ -2011,6 +2011,7 @@ var ACTION_LABEL = {
   new: "\u65B0\u5EFA",
   ask: "\u786E\u8BA4"
 };
+var NEW_TARGET = "__new__";
 var PLAN_LABEL = (value) => value ? "\u8BA1\u5212" : "\u6807\u51C6";
 var PERMISSION_LABEL = (value) => value === "read-only" ? "\u53EA\u8BFB" : value === "danger-full-access" ? "\u5B8C\u5168\u8BBF\u95EE" : value === "workspace-write" ? "\u5DE5\u4F5C\u533A" : "\u672A\u77E5";
 function routeSettingDelta(proposal) {
@@ -2048,10 +2049,13 @@ function ProposalCard({
   const ask = proposal.action === "ask";
   const route = proposal.action === "route";
   const delta = route ? routeSettingDelta(proposal) : null;
-  const sessionOptions = sessions.map((row) => ({
-    value: row.sessionId,
-    label: row.title
-  }));
+  const sessionOptions = [
+    { value: NEW_TARGET, label: "\u65B0\u4F1A\u8BDD" },
+    ...sessions.map((row) => ({
+      value: row.sessionId,
+      label: row.title
+    }))
+  ];
   const targetLabel = proposal.action === "new" ? proposal.title || "\u65B0\u4F1A\u8BDD" : ask ? proposal.question : proposal.targetTitle ?? proposal.targetSessionId ?? "\u672A\u77E5\u76EE\u6807";
   const showSettings = !ask;
   return /* @__PURE__ */ import_react9.default.createElement(
@@ -2062,7 +2066,7 @@ function ProposalCard({
       "data-action": proposal.action,
       "data-auto": proposal.auto ? "true" : "false"
     },
-    /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-proposal-head" }, /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-badge dra-action-badge", "data-action": proposal.action }, ACTION_LABEL[proposal.action] ?? proposal.action), /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-proposal-title" }, proposal.summary), /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-spacer" }), total > 1 ? /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-badge dra-queue-badge" }, index + 1, "/", total) : null, proposal.manual ? /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-badge dra-queue-badge" }, "\u624B\u52A8") : null, proposal.auto ? /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-badge", "data-tone": "warn" }, "\u81EA\u52A8") : null),
+    /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-proposal-head" }, /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-badge dra-action-badge", "data-action": proposal.action }, ACTION_LABEL[proposal.action] ?? proposal.action), /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-proposal-title" }, proposal.summary), /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-spacer" }), total > 1 ? /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-badge dra-queue-badge" }, index + 1, "/", total) : null, proposal.splitPoint ? /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-badge dra-queue-badge" }, "\u5206\u70B9") : null, proposal.manual ? /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-badge dra-queue-badge" }, "\u624B\u52A8") : null, proposal.auto ? /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-badge", "data-tone": "warn" }, "\u81EA\u52A8") : null),
     /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-proposal-blocks" }, proposal.task ? /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-proposal-block dra-proposal-task", "data-block": "task" }, /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-block-label" }, "\u4EFB\u52A1"), /* @__PURE__ */ import_react9.default.createElement("p", null, proposal.task)) : null, proposal.action === "new" && proposal.handoff ? /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-proposal-block dra-proposal-handoff", "data-block": "handoff" }, /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-block-label" }, "\u4EA4\u63A5\u5305"), /* @__PURE__ */ import_react9.default.createElement("p", null, proposal.handoff)) : null, proposal.attachments?.length ? /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-proposal-block dra-proposal-files", "data-block": "files" }, /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-block-label" }, "\u9644\u4EF6"), /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-file-list" }, proposal.attachments.map((item) => /* @__PURE__ */ import_react9.default.createElement(
       Tip,
       {
@@ -2088,10 +2092,10 @@ function ProposalCard({
       Select,
       {
         className: "dra-grow",
-        value: proposal.targetSessionId ?? "",
+        value: proposal.action === "new" ? NEW_TARGET : proposal.targetSessionId ?? "",
         onChange: (next) => {
           setRetargeting(false);
-          onRetarget?.(proposal, next);
+          onRetarget?.(proposal, next === NEW_TARGET ? null : next);
         },
         options: sessionOptions,
         placeholder: "\u9009\u62E9\u76EE\u6807",
@@ -2169,7 +2173,7 @@ function ProposalCard({
         onClick: () => onAbandon?.(proposal)
       },
       "\u53D6\u6D88"
-    ), onRetarget && !retargeting && (route || fork) ? /* @__PURE__ */ import_react9.default.createElement(
+    ), onRetarget && !retargeting && (route || fork || proposal.action === "new") ? /* @__PURE__ */ import_react9.default.createElement(
       "button",
       {
         className: "dra-btn dra-btn-ghost dra-btn-sm",
@@ -2222,7 +2226,7 @@ var DEFAULT_RA_SYSTEM_PROMPT = `\u4F60\u662F\u672C\u9879\u76EE\u7684 Router Agen
 3. new\uFF08\u65B0\u5EFA\uFF09\u2014\u2014\u4EFB\u52A1\u4E0E\u5DF2\u6709\u4F1A\u8BDD\u65E0\u5173\uFF0C\u6216\u6CA1\u6709\u53EF\u4F5C\u4E3A\u57FA\u7840\u7684\u4F1A\u8BDD\uFF0C\u65B0\u5EFA\u4E00\u4E2A\u5E72\u51C0\u4F1A\u8BDD\u3002
 4. ask\uFF08\u8FFD\u95EE\uFF09\u2014\u2014\u9009\u62E9\u786E\u5B9E\u5B58\u5728\u6B67\u4E49\uFF0C\u5411\u7528\u6237\u63D0\u4E00\u4E2A\u7B80\u77ED\u95EE\u9898\u3002
 
-\u5148\u7528 ra_tree \u67E5\u770B\u5DF2\u8DDF\u8E2A\u4F1A\u8BDD\uFF1B\u9700\u8981\u67D0\u4E2A\u5019\u9009\u7684\u5B8C\u6574\u7D22\u5F15\u65F6\u7528 ra_brief\uFF1B\u7528 ra_history \u907F\u514D\u91CD\u590D\u5DF2\u88AB\u5426\u51B3\u7684\u63A8\u8350\u3002\u7136\u540E\u53EA\u8C03\u7528\u4E00\u6B21 ra_propose\uFF0C\u4F20\u5165\u4EFB\u52A1\u539F\u6587\u3001\u52A8\u4F5C\u3001\u76EE\u6807\u4F1A\u8BDD\uFF08fork \u8FD8\u9700\u8F6E\u6B21\u8FB9\u754C\uFF09\u548C\u4E00\u53E5\u7406\u7531\u3002
+\u5148\u7528 ra_tree \u67E5\u770B\u5DF2\u8DDF\u8E2A\u4F1A\u8BDD\uFF1B\u9700\u8981\u67D0\u4E2A\u5019\u9009\u7684\u5B8C\u6574\u7D22\u5F15\u65F6\u7528 ra_brief\uFF1B\u7528 ra_history \u907F\u514D\u91CD\u590D\u5DF2\u88AB\u5426\u51B3\u7684\u63A8\u8350\u3002\u7136\u540E\u8C03\u7528 ra_propose\uFF0C\u4F20\u5165\u4EFB\u52A1\u539F\u6587\u3001\u52A8\u4F5C\u3001\u76EE\u6807\u4F1A\u8BDD\uFF08fork \u8FD8\u9700\u8F6E\u6B21\u8FB9\u754C\uFF09\u548C\u4E00\u53E5\u7406\u7531\u3002
 
 \u89C4\u5219\uFF1A
 - \u4E0D\u8981\u7F16\u9020\u4F1A\u8BDD id \u6216\u8F6E\u6B21\u8FB9\u754C\uFF0C\u53EA\u80FD\u4F7F\u7528\u5DE5\u5177\u8FD4\u56DE\u7684 id \u548C atSeq\u3002
@@ -2231,7 +2235,7 @@ var DEFAULT_RA_SYSTEM_PROMPT = `\u4F60\u662F\u672C\u9879\u76EE\u7684 Router Agen
 - \u53EA\u6709\u6CA1\u6709\u5DF2\u8DDF\u8E2A\u4F1A\u8BDD\u9002\u5408\u4F5C\u4E3A\u57FA\u7840\u65F6\uFF0C\u624D\u4F18\u5148 new\u3002\u9009\u62E9 new \u65F6\uFF0C\u53EF\u5728 handoff \u4E2D\u63D0\u4F9B\u4EA4\u63A5\u5305\uFF08\u76EE\u6807\u3001\u5DF2\u786E\u8BA4\u4E8B\u5B9E\u4E0E\u51B3\u5B9A\u3001\u6D89\u53CA\u6587\u4EF6\u3001\u672A\u51B3\u95EE\u9898\u6216\u4E0B\u4E00\u6B65\uFF09\uFF1B\u4EA4\u63A5\u5305\u53EA\u4F5C\u80CC\u666F\u8D44\u6599\uFF0C\u4E0D\u80FD\u7F16\u9020\u672A\u8BFB\u5185\u5BB9\uFF0C\u4E5F\u4E0D\u80FD\u66FF\u4EE3\u7528\u6237\u4EFB\u52A1\u3002\u82E5\u7CFB\u7EDF\u8BF4\u660E\u4EA4\u63A5\u5305\u5DF2\u5173\u95ED\uFF0C\u5219\u4E0D\u8981\u586B\u5199 handoff\uFF0C\u53EA\u53D1\u9001\u4EFB\u52A1\u539F\u6587\u3002
 - \u6807\u6709 dispatchBlocked: true \u7684\u4F1A\u8BDD\u4ECD\u53EF\u7528\u6765\u7406\u89E3\u4E0A\u4E0B\u6587\uFF0C\u4F46\u4E0D\u518D\u63A5\u6536\u65B0\u4EFB\u52A1\uFF1B\u7EDD\u4E0D\u8981\u628A\u5B83\u4F5C\u4E3A route \u7684\u76EE\u6807\u3002\u53EF\u4EE5\u9009\u62E9\u5176\u4ED6\u4F1A\u8BDD\u3001\u4ECE\u5B83 fork \u51FA\u65B0\u4F1A\u8BDD\uFF0C\u6216\u9009\u62E9 new\u3002
 - \u5982\u679C\u4E24\u4E2A\u4F1A\u8BDD\u540C\u6837\u5408\u9002\uFF0C\u9009\u62E9\u6700\u8FD1\u6709\u76F8\u5173\u8F6E\u6B21\u7684\uFF0C\u5E76\u5728\u7406\u7531\u4E2D\u8BF4\u660E\u53E6\u4E00\u4E2A\u5019\u9009\u3002
-- \u6BCF\u4E2A\u7528\u6237\u4EFB\u52A1\u6700\u591A\u8C03\u7528\u4E00\u6B21 ra_propose\uFF1B\u53EA\u6709\u7B2C\u4E00\u6B21\u63D0\u8BAE\u88AB\u5E26\u65B0\u4FE1\u606F\u5730\u5426\u51B3\u540E\uFF0C\u624D\u91CD\u65B0\u63D0\u8BAE\u3002
+- \u6BCF\u4E2A\u7528\u6237\u4EFB\u52A1\u9ED8\u8BA4\u53EA\u8C03\u7528\u4E00\u6B21 ra_propose\uFF1B\u53EA\u6709\u7B2C\u4E00\u6B21\u63D0\u8BAE\u88AB\u5E26\u65B0\u4FE1\u606F\u5730\u5426\u51B3\u540E\uFF0C\u624D\u91CD\u65B0\u63D0\u8BAE\u3002\u82E5\u5206\u70B9\u6D3E\u53D1\u5DF2\u5F00\u542F\u4E14\u7528\u6237\u4EFB\u52A1\u660E\u786E\u5217\u51FA\u591A\u4E2A\u72EC\u7ACB\u5206\u70B9\uFF0C\u5219\u9010\u70B9\u5224\u65AD\u5E76\u4E3A\u6BCF\u4E2A\u5206\u70B9\u5404\u8C03\u7528\u4E00\u6B21 ra_propose\uFF0C\u7528 point \u4F20\u8BE5\u5206\u70B9\u539F\u6587\uFF0C\u4E0D\u80FD\u6539\u5199\u6216\u65B0\u589E\u5206\u70B9\uFF1B\u5206\u70B9\u6D3E\u53D1\u5173\u95ED\u65F6\u6574\u4E2A\u4EFB\u52A1\u53EA\u8C03\u7528\u4E00\u6B21\uFF0C\u4E0D\u8981\u62C6\u5206\u3002
 - \u56DE\u590D\u4FDD\u6301\u7B80\u77ED\uFF1A\u8BF4\u660E\u9009\u62E9\u4E86\u4EC0\u4E48\u3001\u4EA4\u7ED9\u54EA\u91CC\u4EE5\u53CA\u539F\u56E0\u3002
 - \u9644\u4EF6\u4F1A\u968F\u4EFB\u52A1\u8F6C\u53D1\u7ED9\u9009\u5B9A\u76EE\u6807\u3002\u4F60\u65E0\u6CD5\u8BFB\u53D6\u9644\u4EF6\u5185\u5BB9\uFF0C\u53EA\u80FD\u4F9D\u636E\u6587\u4EF6\u540D\u3001\u7528\u6237\u8BF7\u6C42\u548C\u4F1A\u8BDD\u4E0A\u4E0B\u6587\u51B3\u5B9A route\uFF1B\u4E0D\u8981\u58F0\u79F0\u67E5\u770B\u8FC7\u6587\u4EF6\u3002`;
 var RA_SYSTEM_PROMPT_VARIABLES = ROUTER_PROMPT_VARIABLES.filter(
@@ -2299,6 +2303,7 @@ function SettingsModal({
   const [autoAsk, setAutoAsk] = (0, import_react10.useState)(settings?.autoAsk ?? "keep");
   const [trackingDays, setTrackingDays] = (0, import_react10.useState)(String(settings?.trackingDays ?? 7));
   const [newSessionHandoff, setNewSessionHandoff] = (0, import_react10.useState)(settings?.newSessionHandoff ?? true);
+  const [pointDispatch, setPointDispatch] = (0, import_react10.useState)(settings?.pointDispatch ?? true);
   const [showTurns, setShowTurns] = (0, import_react10.useState)(!!settings?.showTurns);
   const [autoBlockDispatchOnCompaction, setAutoBlockDispatchOnCompaction] = (0, import_react10.useState)(
     settings?.autoBlockDispatchOnCompaction ?? true
@@ -2485,6 +2490,7 @@ function SettingsModal({
         autoAsk,
         trackingDays: Number(trackingDays),
         newSessionHandoff,
+        pointDispatch,
         showTurns,
         autoBlockDispatchOnCompaction,
         compactionBlockCount: integerInRange(compactionBlockCount, 1, 1e3, 3),
@@ -2652,6 +2658,24 @@ function SettingsModal({
     ),
     /* @__PURE__ */ import_react10.default.createElement("span", { className: "dra-switch" }),
     /* @__PURE__ */ import_react10.default.createElement("span", null, newSessionHandoff ? "\u5DF2\u5F00\u542F" : "\u5DF2\u5173\u95ED")
+  )), /* @__PURE__ */ import_react10.default.createElement(SettingRow, { htmlFor: "dra-point-dispatch", label: "\u5206\u70B9\u6D3E\u53D1", tip: "\u4EFB\u52A1\u660E\u786E\u5217\u51FA\u591A\u4E2A\u5206\u70B9\u65F6\uFF0C\u5141\u8BB8 RA \u4E3A\u6BCF\u4E2A\u5206\u70B9\u5355\u72EC\u63D0\u8BAE\u5E76\u6D3E\u53D1\uFF1B\u5173\u95ED\u540E\u6574\u4E2A\u4EFB\u52A1\u53EA\u63D0\u4EA4\u4E00\u6B21" }, /* @__PURE__ */ import_react10.default.createElement(
+    "label",
+    {
+      className: "dra-auto dra-setting-toggle",
+      "data-on": pointDispatch ? "true" : "false"
+    },
+    /* @__PURE__ */ import_react10.default.createElement(
+      "input",
+      {
+        id: "dra-point-dispatch",
+        type: "checkbox",
+        checked: pointDispatch,
+        onChange: (event) => setPointDispatch(event.target.checked),
+        "aria-label": "\u5206\u70B9\u6D3E\u53D1"
+      }
+    ),
+    /* @__PURE__ */ import_react10.default.createElement("span", { className: "dra-switch" }),
+    /* @__PURE__ */ import_react10.default.createElement("span", null, pointDispatch ? "\u5DF2\u5F00\u542F" : "\u5DF2\u5173\u95ED")
   )), /* @__PURE__ */ import_react10.default.createElement(
     "div",
     {
@@ -3708,6 +3732,7 @@ function RouterPanel({ openSession }) {
         () => apiOp("abandon", { project: data.selectedProject.project, token: proposal.token }),
         "\u63D0\u8BAE\u5DF2\u53D6\u6D88\u3002"
       );
+      setTask(String(proposal.sourceTask ?? proposal.task ?? ""));
     } catch {
     }
   };
@@ -3739,11 +3764,15 @@ function RouterPanel({ openSession }) {
     });
   };
   const cancelTask = async () => {
-    await run(
-      () => apiOp("cancelTask", { project: data.selectedProject.project }),
-      "\u5DF2\u53D6\u6D88 Router \u7684\u5224\u65AD\u3002"
-    ).catch(() => {
-    });
+    const submitted = data?.ra?.task?.task;
+    try {
+      await run(
+        () => apiOp("cancelTask", { project: data.selectedProject.project }),
+        "\u5DF2\u53D6\u6D88 Router \u7684\u5224\u65AD\u3002"
+      );
+      if (submitted) setTask(String(submitted));
+    } catch {
+    }
     setRaIssue(null);
   };
   const retryTask = async () => {

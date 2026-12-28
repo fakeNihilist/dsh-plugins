@@ -17,6 +17,7 @@ import {
   formatNewSessionTask,
   resolveNewSessionHandoff,
 } from './handoff.js';
+import { MAX_TASK_POINTS, resolveTaskPoint } from './task-points.js';
 import { readJson } from './util/json.js';
 import { redactSecrets } from './util/redact.js';
 import {
@@ -1224,6 +1225,9 @@ export class RouterService {
     const handoffLine = state.settings.newSessionHandoff === false
       ? '新会话交接包已关闭：如果选择 new，不要填写 handoff，新会话只接收任务原文。'
       : '新会话交接包已开启：如果选择 new，请结合已读 brief 在 handoff 中提供简短交接包（目标、相关事实与决定、涉及文件、未决问题或下一步）；不要编造未读内容，没有可交接背景时可省略。';
+    const pointLine = state.settings.pointDispatch === false
+      ? '分点派发已关闭：整个用户任务只能调用一次 ra_propose，不要传 point，也不要拆分。'
+      : '分点派发已开启：如果用户任务明确分成多个独立分点（项目符号或编号列表），逐点判断并分别为每个分点调用一次 ra_propose，传 point 为该分点原文；不要改写、合并或新增分点。单一任务仍只调用一次。';
     const autoLines =
       nextComposer.auto && policy === 'decide'
         ? ['自动执行已开启：不要使用 ask，请直接在 route / fork / new 中选择一个。']
@@ -1242,9 +1246,10 @@ export class RouterService {
       attachmentLine(attachments),
       ...customPromptLines(state.settings, { project: store.project, task: text }),
       handoffLine,
+      pointLine,
       ...autoLines,
       '',
-      '请先用 ra_tree 查看会话；需要时用 ra_brief 看候选会话的分叉边界；然后用 ra_propose 提交恰好一个提议。不要直接回答任务内容。',
+      '请先用 ra_tree 查看会话；需要时用 ra_brief 看候选会话的分叉边界；然后用 ra_propose 提交提议（分点派发开启且任务确为多点时，每个分点各调用一次）。不要直接回答任务内容。',
       formatTaskEnvelope({ task: text, composer: nextComposer, attachments, secret: envelopeSecret }),
     ].filter((line) => line !== null).join('\n');
     this.activeTasks.set(this.taskKey(store.project), {
@@ -1353,10 +1358,36 @@ export class RouterService {
     // tasks); a manual RA chat has no envelope, so its tool argument is more
     // authoritative than a stale panel slot.
     if (latest.found && !envelope) this.activeTasks.delete(this.taskKey(project));
-    const task = String(
+    const originalTask = String(
       envelope?.task ?? (latest.found ? args?.task : active?.task) ?? args?.task ?? '',
     ).trim();
-    if (action !== 'ask' && !task) throw new Error('ra_propose.task is required for route, fork, and new.');
+    if (action !== 'ask' && !originalTask) throw new Error('ra_propose.task is required for route, fork, and new.');
+    let task = originalTask;
+    let splitPoint = false;
+    const requestedPoint = String(args?.point ?? '').trim();
+    if (action !== 'ask' && requestedPoint) {
+      if (state.settings.pointDispatch === false) {
+        throw new Error('分点派发已关闭：不要传 point，请用一次 ra_propose 提交整个任务。');
+      }
+      const resolvedPoint = resolveTaskPoint(originalTask, requestedPoint);
+      if (!resolvedPoint) {
+        throw new Error('ra_propose.point 必须是用户任务中明确列出的一个分点原文，不能改写或新增分点。');
+      }
+      const cutoff = Date.now() - (Number(this.config.proposalTtlMs) || 600000);
+      const recent = (await store.listProposals()).filter((item) =>
+        item.sourceTask === originalTask &&
+        Number(item.createdAt) >= cutoff &&
+        ['pending', 'executing', 'confirmed', 'auto'].includes(item.status),
+      );
+      if (recent.some((item) => item.task === resolvedPoint)) {
+        throw new Error('该分点已经提交过提议，不要重复派发。');
+      }
+      if (recent.length >= MAX_TASK_POINTS) {
+        throw new Error(`同一原始任务最多拆分为 ${MAX_TASK_POINTS} 个分点。`);
+      }
+      task = resolvedPoint;
+      splitPoint = true;
+    }
     const composer =
       envelope?.composer ??
       (latest.found ? state.settings.composer : active?.composer) ??
@@ -1417,6 +1448,8 @@ export class RouterService {
       project,
       action,
       task,
+      sourceTask: originalTask,
+      splitPoint,
       attachments,
       targetSessionId: target?.sessionId ?? null,
       targetTitle: target?.title ?? null,
@@ -1526,7 +1559,7 @@ export class RouterService {
     if (proposal.attachments?.length) {
       await store.removeUploads(proposal.attachments.map((attachment) => attachment.id)).catch(() => {});
     }
-    this.clearActiveTask(proposal.project, proposal.task, proposal.raSessionId);
+    this.clearActiveTask(proposal.project, proposal.sourceTask ?? proposal.task, proposal.raSessionId);
     return {
       token,
       action,
@@ -1761,7 +1794,7 @@ export class RouterService {
     if (claimed.attachments?.length) {
       await store.removeUploads(claimed.attachments.map((attachment) => attachment.id)).catch(() => {});
     }
-    if (!claimed.manual) this.clearActiveTask(claimed.project, claimed.task, claimed.raSessionId);
+    if (!claimed.manual) this.clearActiveTask(claimed.project, claimed.sourceTask ?? claimed.task, claimed.raSessionId);
     return { ok: true, result };
   }
 
@@ -1822,7 +1855,7 @@ export class RouterService {
       if (updated.attachments?.length) {
         await store.removeUploads(updated.attachments.map((attachment) => attachment.id)).catch(() => {});
       }
-      if (!updated.manual) this.clearActiveTask(updated.project, updated.task, updated.raSessionId);
+    if (!updated.manual) this.clearActiveTask(updated.project, updated.sourceTask ?? updated.task, updated.raSessionId);
     }
     return { ok: true };
   }
@@ -2106,7 +2139,7 @@ export class RouterService {
     return { ok: true };
   }
 
-  /** Change a pending route/fork proposal's target without re-asking the RA. */
+  /** Change a pending route/fork/new proposal's target without re-asking the RA. */
   async retarget({ project, token, sessionId }) {
     const store = this.storeFor(project);
     const proposal = await store.getProposal(token);
@@ -2115,21 +2148,53 @@ export class RouterService {
       throw new HttpError(409, 'proposal-project-mismatch', '提议不属于该项目。');
     }
     if (proposal.status !== 'pending') throw new HttpError(409, 'proposal-not-pending', '该提议已处理。');
-    if (proposal.action !== 'route' && proposal.action !== 'fork') {
-      throw new HttpError(400, 'not-retargetable', '只有继续或分叉提议可以更换目标。');
+    if (proposal.manual || !['route', 'fork', 'new'].includes(proposal.action)) {
+      throw new HttpError(400, 'not-retargetable', '只有继续、分叉或新建提议可以更换目标。');
     }
-    const { row } = await this.findRow(project, sessionId);
-    if (proposal.action === 'route' && row.dispatchBlocked) {
-      throw new HttpError(409, 'dispatch-blocked', DISPATCH_BLOCKED_MESSAGE);
-    }
-    const boundary = proposal.action === 'fork' ? row.boundaries.at(-1) : null;
-    if (proposal.action === 'fork' && !boundary) {
-      throw new HttpError(400, 'no-boundary', '该会话还没有可作为分叉点的已完成轮次。');
+    const toNew = sessionId === null || sessionId === undefined || sessionId === '';
+    const state = await store.read();
+    let row = null;
+    let action = 'new';
+    let boundary = null;
+    if (!toNew) {
+      ({ row } = await this.findRow(project, sessionId));
+      action = proposal.action === 'fork' ? 'fork' : 'route';
+      if (action === 'route' && row.dispatchBlocked) {
+        throw new HttpError(409, 'dispatch-blocked', DISPATCH_BLOCKED_MESSAGE);
+      }
+      boundary = action === 'fork' ? row.boundaries.at(-1) : null;
+      if (action === 'fork' && !boundary) {
+        throw new HttpError(400, 'no-boundary', '该会话还没有可作为分叉点的已完成轮次。');
+      }
     }
     const updated = await store.mutateProposal(token, (current) => {
       if (current.status !== 'pending') return null;
+      if (toNew) {
+        const handoff = current.action === 'new' && current.handoff
+          ? current.handoff
+          : resolveNewSessionHandoff({
+              enabled: state.settings.newSessionHandoff !== false,
+              handoff: '',
+              task: current.task,
+              reason: current.reason,
+            }) || null;
+        return {
+          ...current,
+          action: 'new',
+          targetSessionId: null,
+          targetTitle: null,
+          targetLastSeq: null,
+          targetPlan: null,
+          targetPermissions: null,
+          atSeq: null,
+          turn: null,
+          handoff,
+          summary: this.proposalSummary({ action: 'new', title: current.title }),
+        };
+      }
       return {
         ...current,
+        action,
         targetSessionId: row.sessionId,
         targetTitle: row.title,
         targetLastSeq: row.lastSeq,
@@ -2137,8 +2202,9 @@ export class RouterService {
         targetPermissions: row.permissions ?? null,
         atSeq: boundary?.atSeq ?? null,
         turn: boundary?.turn ?? null,
+        handoff: null,
         summary: this.proposalSummary({
-          action: current.action,
+          action,
           target: row,
           atSeq: boundary?.atSeq,
           turn: boundary?.turn,
@@ -2633,6 +2699,9 @@ export class RouterService {
     if (has('showTurns') && typeof settings.showTurns === 'boolean') patch.showTurns = settings.showTurns;
     if (has('newSessionHandoff') && typeof settings.newSessionHandoff === 'boolean') {
       patch.newSessionHandoff = settings.newSessionHandoff;
+    }
+    if (has('pointDispatch') && typeof settings.pointDispatch === 'boolean') {
+      patch.pointDispatch = settings.pointDispatch;
     }
     if (has('autoBlockDispatchOnCompaction') && typeof settings.autoBlockDispatchOnCompaction === 'boolean') {
       patch.autoBlockDispatchOnCompaction = settings.autoBlockDispatchOnCompaction;

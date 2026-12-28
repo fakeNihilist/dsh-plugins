@@ -772,6 +772,9 @@ export function RouterPanel({ openSession }) {
         () => apiOp('abandon', { project: data.selectedProject.project, token: proposal.token }),
         '提议已取消。',
       );
+      // Explicitly cancelling returns the original submitted content to the
+      // composer so the user can edit or resend it without retyping.
+      setTask(String(proposal.sourceTask ?? proposal.task ?? ''));
     } catch {
       // run() already surfaced the error.
     }
@@ -809,10 +812,16 @@ export function RouterPanel({ openSession }) {
   };
 
   const cancelTask = async () => {
-    await run(
-      () => apiOp('cancelTask', { project: data.selectedProject.project }),
-      '已取消 Router 的判断。',
-    ).catch(() => {});
+    const submitted = data?.ra?.task?.task;
+    try {
+      await run(
+        () => apiOp('cancelTask', { project: data.selectedProject.project }),
+        '已取消 Router 的判断。',
+      );
+      if (submitted) setTask(String(submitted));
+    } catch {
+      // run() already surfaced the error.
+    }
     setRaIssue(null);
   };
 

@@ -47,6 +47,8 @@ test('the RA system prompt has its own default and a stable-variable catalog', (
   assert.match(DEFAULT_RA_SYSTEM_PROMPT, /dispatchBlocked: true/);
   assert.match(DEFAULT_RA_SYSTEM_PROMPT, /handoff/);
   assert.match(DEFAULT_RA_SYSTEM_PROMPT, /交接包/);
+  assert.match(DEFAULT_RA_SYSTEM_PROMPT, /分点派发/);
+  assert.match(DEFAULT_RA_SYSTEM_PROMPT, /point/);
   assert.doesNotMatch(DEFAULT_RA_SYSTEM_PROMPT, /Your only job is/);
   assert.doesNotMatch(DEFAULT_RA_SYSTEM_PROMPT, /没有交接包/);
   assert.match(DEFAULT_RA_SYSTEM_PROMPT, /ra_propose/);

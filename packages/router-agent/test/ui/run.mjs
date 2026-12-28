@@ -1251,6 +1251,9 @@ async function main() {
         hasNewSessionHandoff: !!document.querySelector('#dra-new-session-handoff'),
         newSessionHandoffChecked: Boolean(document.querySelector('#dra-new-session-handoff')?.checked),
         newSessionHandoffLabel: document.querySelector('#dra-new-session-handoff')?.closest('.dra-setting-toggle')?.innerText?.trim() ?? '',
+        hasPointDispatch: !!document.querySelector('#dra-point-dispatch'),
+        pointDispatchChecked: Boolean(document.querySelector('#dra-point-dispatch')?.checked),
+        pointDispatchLabel: document.querySelector('#dra-point-dispatch')?.closest('.dra-setting-toggle')?.innerText?.trim() ?? '',
         hasBlockDispatch: !!document.querySelector('#dra-block-dispatch-compaction'),
         hasCompactionBlockCount: !!document.querySelector('#dra-compaction-block-count'),
         hasCompactionBlockPercent: !!document.querySelector('#dra-compaction-block-percent'),
@@ -1265,7 +1268,7 @@ async function main() {
         cardHeadHeight: document.querySelector('[data-settings-card="compaction-dispatch"] .dra-settings-card-head')?.getBoundingClientRect().height ?? 0,
         cardGap: (() => {
           const card = document.querySelector('[data-settings-card="compaction-dispatch"]');
-          const tracking = document.querySelector('#dra-new-session-handoff')?.closest('.dra-setting-row');
+          const tracking = document.querySelector('#dra-point-dispatch')?.closest('.dra-setting-row');
           return card && tracking ? card.getBoundingClientRect().top - tracking.getBoundingClientRect().bottom : 0;
         })(),
         cardTitleAboveRows: (() => {
@@ -1287,6 +1290,9 @@ async function main() {
     assert.equal(settingsBehavior.hasNewSessionHandoff, true, 'settings expose the new-session handoff switch');
     assert.equal(settingsBehavior.newSessionHandoffChecked, true, 'new-session handoff defaults on');
     assert.match(settingsBehavior.newSessionHandoffLabel, /已开启/);
+    assert.equal(settingsBehavior.hasPointDispatch, true, 'settings expose the point-dispatch switch');
+    assert.equal(settingsBehavior.pointDispatchChecked, true, 'point dispatch defaults on');
+    assert.match(settingsBehavior.pointDispatchLabel, /已开启/);
     assert.equal(settingsBehavior.hasBlockDispatch, true, 'settings expose compaction handoff blocking');
     assert.equal(settingsBehavior.hasCompactionBlockCount, true, 'settings expose the compaction count threshold');
     assert.equal(settingsBehavior.hasCompactionBlockPercent, true, 'settings expose the occupancy threshold');
@@ -1302,15 +1308,16 @@ async function main() {
     assert.equal(settingsBehavior.cardTitleAboveRows, true, 'the title sits above all grouped controls');
     assert.ok(settingsBehavior.cardGap >= 10, `the threshold card is separated from the preceding row, got ${settingsBehavior.cardGap}px`);
     assert.equal(settingsBehavior.hasRaModel, false, 'model controls belong to the model group');
-    assert.equal(settingsBehavior.rows, 6);
+    assert.equal(settingsBehavior.rows, 7);
     assert.equal(settingsBehavior.height, settingsMenu.height, 'the dialog height stays fixed on the behavior group');
     assert.equal(settingsBehavior.selectWidths.length, 2);
     assert.ok(settingsBehavior.selectWidths.every((width) => width >= 160 && width <= 172), `behavior dropdowns are reduced to the compact column, got ${settingsBehavior.selectWidths}`);
     assert.equal(settingsBehavior.descriptions.length, 0);
-    assert.equal(settingsBehavior.infoTips, 6, 'behavior rows explain details through info tooltips');
+    assert.equal(settingsBehavior.infoTips, 7, 'behavior rows explain details through info tooltips');
     assert.match(settingsBehavior.text, /自动执行追问/);
     assert.match(settingsBehavior.text, /跟踪范围/);
     assert.match(settingsBehavior.text, /新建会话交接包/);
+    assert.match(settingsBehavior.text, /分点派发/);
     assert.match(settingsBehavior.text, /不再交给该会话/);
     assert.match(settingsBehavior.text, /压缩次数阈值/);
     assert.match(settingsBehavior.text, /占用阈值/);
@@ -1326,6 +1333,19 @@ async function main() {
     await evaluate("document.querySelector('#dra-new-session-handoff')?.click()");
     await sleep(80);
     assert.equal(await evaluate("document.querySelector('#dra-new-session-handoff')?.checked"), true);
+    await evaluate("document.querySelector('#dra-point-dispatch')?.click()");
+    await sleep(80);
+    assert.deepEqual(
+      await evaluate(`(() => ({
+        checked: Boolean(document.querySelector('#dra-point-dispatch')?.checked),
+        text: document.querySelector('#dra-point-dispatch')?.closest('.dra-setting-toggle')?.innerText?.trim() ?? '',
+        on: document.querySelector('#dra-point-dispatch')?.closest('.dra-setting-toggle')?.dataset.on ?? '',
+      }))()`),
+      { checked: false, text: '已关闭', on: 'false' },
+    );
+    await evaluate("document.querySelector('#dra-point-dispatch')?.click()");
+    await sleep(80);
+    assert.equal(await evaluate("document.querySelector('#dra-point-dispatch')?.checked"), true);
     // Prompt group: two tabs (Router prompt / RA system prompt), each with its
     // own default, variable tags, reset button and concise explanation.
     await evaluate("document.querySelector('[data-settings-tab=\\\"prompt\\\"]')?.click()");
@@ -2920,6 +2940,90 @@ async function main() {
       assert.ok(Math.abs(after.left - (before.left + worldDx)) < 0.01, `turn ${before.id} follows the Session horizontally`);
       assert.ok(Math.abs(after.top - (before.top + worldDy)) < 0.01, `turn ${before.id} follows the Session vertically`);
     }
+
+    // "换目标" includes a new-session choice. Retargeting keeps the original
+    // task, synthesizes a handoff when needed, and can switch back to an
+    // existing session; cancelling returns the original text to the composer.
+    const pendingCardBefore = await evaluate(`(() => {
+      const card = document.querySelector('.dra-proposal[data-proposal]');
+      if (!card) return null;
+      const button = [...card.querySelectorAll('button')].find((item) => item.textContent.trim() === '换目标');
+      return { action: card.dataset.action, task: card.querySelector('.dra-proposal-task p')?.textContent ?? '', hasRetarget: !!button };
+    })()`);
+    assert.ok(pendingCardBefore?.hasRetarget, 'the pending proposal exposes 换目标');
+    const seedTask = pendingCardBefore.task;
+    await evaluate(`(() => {
+      const card = document.querySelector('.dra-proposal[data-proposal]');
+      [...card.querySelectorAll('button')].find((item) => item.textContent.trim() === '换目标')?.click();
+    })()`);
+    await waitFor(evaluate, "!!document.querySelector('.dra-proposal [aria-label=\"新的目标会话\"]')", 3000);
+    await evaluate("document.querySelector('.dra-proposal [aria-label=\"新的目标会话\"]')?.click()");
+    await waitFor(evaluate, "!!document.querySelector('.dra-select-pop [role=\"option\"]')", 3000);
+    const retargetOptions = await evaluate("[...document.querySelectorAll('.dra-select-pop [role=\"option\"]')].map((item) => ({ value: item.dataset.value, label: item.querySelector('.dra-select-option-label')?.textContent ?? '' }))");
+    assert.ok(retargetOptions.some((item) => item.value === '__new__' && item.label === '新会话'), '换目标 的选项包含新会话');
+    await evaluate("[...document.querySelectorAll('.dra-select-pop [role=\"option\"]')].find((item) => item.dataset.value === '__new__')?.click()");
+    await waitFor(evaluate, "!!document.querySelector('.dra-proposal[data-proposal][data-action=\"new\"]')", 5000);
+    const retargetedNew = await evaluate(`(() => {
+      const card = document.querySelector('.dra-proposal[data-proposal]');
+      return {
+        action: card?.dataset.action,
+        task: card?.querySelector('.dra-proposal-task p')?.textContent ?? '',
+        handoff: card?.querySelector('.dra-proposal-handoff p')?.textContent ?? '',
+        facts: [...(card?.querySelectorAll('.dra-fact-value') ?? [])].map((item) => item.textContent),
+        hasRetargetAgain: [...(card?.querySelectorAll('button') ?? [])].some((item) => item.textContent.trim() === '换目标'),
+      };
+    })()`);
+    assert.equal(retargetedNew.action, 'new');
+    assert.equal(retargetedNew.task, seedTask, 'retargeting to new keeps the original task');
+    assert.match(retargetedNew.handoff, /任务目标：给验证码刷新补一个端到端用例/);
+    assert.ok(retargetedNew.facts.includes('新会话'));
+    assert.equal(retargetedNew.hasRetargetAgain, true, 'a new-session proposal can still be retargeted');
+    await screenshot('18-retarget-new');
+
+    await evaluate(`(() => {
+      const card = document.querySelector('.dra-proposal[data-proposal]');
+      [...card.querySelectorAll('button')].find((item) => item.textContent.trim() === '换目标')?.click();
+    })()`);
+    await waitFor(evaluate, "!!document.querySelector('.dra-proposal [aria-label=\"新的目标会话\"]')", 3000);
+    await evaluate("document.querySelector('.dra-proposal [aria-label=\"新的目标会话\"]')?.click()");
+    await waitFor(evaluate, "!!document.querySelector('.dra-select-pop [role=\"option\"]')", 3000);
+    await evaluate(`(() => {
+      const option = [...document.querySelectorAll('.dra-select-pop [role="option"]')]
+        .find((item) => item.dataset.value === ${JSON.stringify(chains.sessionId)});
+      option?.click();
+    })()`);
+    await waitFor(evaluate, "!!document.querySelector('.dra-proposal[data-proposal][data-action=\"route\"]')", 5000);
+    const retargetedExisting = await evaluate(`(() => {
+      const card = document.querySelector('.dra-proposal[data-proposal]');
+      return {
+        task: card?.querySelector('.dra-proposal-task p')?.textContent ?? '',
+        hasHandoff: !!card?.querySelector('.dra-proposal-handoff'),
+        target: card?.querySelector('[data-fact="target"] .dra-fact-value')?.textContent ?? '',
+      };
+    })()`);
+    assert.equal(retargetedExisting.task, seedTask);
+    assert.equal(retargetedExisting.hasHandoff, false, 'switching back to an existing session drops the new-session handoff');
+    assert.match(retargetedExisting.target, /验证码刷新/);
+
+    // A new draft is replaced by the original proposal content on cancel.
+    await evaluate(`(() => {
+      const input = document.querySelector('[data-composer-input]');
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(input, '尚未提交的新草稿');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await sleep(100);
+    await evaluate(`(() => {
+      const card = document.querySelector('.dra-proposal[data-proposal]');
+      [...card.querySelectorAll('button')].find((item) => item.textContent.trim() === '取消')?.click();
+    })()`);
+    await waitFor(evaluate, "!document.querySelector('.dra-proposal[data-proposal]')", 5000);
+    await sleep(150);
+    assert.equal(
+      await evaluate("document.querySelector('[data-composer-input]')?.value ?? ''"),
+      seedTask,
+      'cancelling a proposal restores its original task to the composer',
+    );
 
     assert.deepEqual(errors, [], `console errors: ${JSON.stringify(errors)}`);
     console.log('UI acceptance passed');

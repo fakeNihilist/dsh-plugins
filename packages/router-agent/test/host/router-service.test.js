@@ -780,6 +780,57 @@ test('retarget moves a pending RA fork to the new target latest boundary', async
   }
 });
 
+test('retarget switches between new sessions and existing sessions', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    const store = harness.service.storeFor(harness.project);
+    const toNew = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'route',
+      task: '转到新会话处理',
+      targetSessionId: 'p',
+      reason: '旧方向不再合适',
+    });
+    assert.equal((await store.getProposal(toNew.token)).handoff, null);
+    await harness.service.retarget({ project: harness.project, token: toNew.token, sessionId: null });
+    const fresh = await store.getProposal(toNew.token);
+    assert.equal(fresh.action, 'new');
+    assert.equal(fresh.targetSessionId, null);
+    assert.equal(fresh.targetTitle, null);
+    assert.equal(fresh.targetLastSeq, null);
+    assert.equal(fresh.atSeq, null);
+    assert.equal(fresh.turn, null);
+    assert.equal(fresh.summary, '新建会话');
+    assert.match(fresh.handoff, /任务目标：转到新会话处理/);
+    assert.match(fresh.handoff, /路由判断：旧方向不再合适/);
+    const created = await harness.service.confirm({ project: harness.project, token: toNew.token });
+    assert.equal(created.result.result, 'created');
+    assert.equal(created.result.handoff, true);
+    assert.match(harness.prompts.at(-1).content[0].text, /^【交接包】/);
+    assert.match(harness.prompts.at(-1).content[0].text, /\n【本次任务】\n转到新会话处理$/);
+
+    const existing = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'new',
+      task: '改为继续已有会话',
+      reason: '发现旧会话有可复用上下文',
+      handoff: '原交接包',
+    });
+    await harness.service.retarget({ project: harness.project, token: existing.token, sessionId: 'c' });
+    const routed = await store.getProposal(existing.token);
+    assert.equal(routed.action, 'route');
+    assert.equal(routed.targetSessionId, 'c');
+    assert.equal(routed.targetTitle, '子会话');
+    assert.equal(routed.handoff, null);
+    assert.equal(routed.summary, '继续「子会话」');
+    const sent = await harness.service.confirm({ project: harness.project, token: existing.token });
+    assert.equal(sent.result.result, 'sent');
+    assert.equal(harness.prompts.at(-1).sessionId, 'c');
+    assert.equal(harness.prompts.at(-1).content[0].text, '改为继续已有会话');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
 test('retry abandons the proposal and asks the RA to judge again with the correction', async () => {
   const harness = await createHarness();
   try {
@@ -1154,6 +1205,104 @@ test('new-session handoff settings, RA text, redaction and opt-out work together
       composer: { mode: 'standard', permissions: 'workspace-write', auto: false },
     });
     assert.equal(harness.prompts.at(-1).content[0].text, '手动新建原文');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('point dispatch creates separately confirmable proposals and respects its switch', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    const store = harness.service.storeFor(harness.project);
+    const original = '请分别处理：\n- 修复登录超时\n- 补充回归测试\n- 更新文档';
+    harness.service.activeTasks.set(harness.service.taskKey(harness.project), {
+      task: original,
+      composer: { mode: 'standard', permissions: 'workspace-write', auto: false },
+      attachments: [],
+      raSessionId: 'ra',
+      at: Date.now(),
+    });
+    assert.equal((await store.read()).settings.pointDispatch, true, 'point dispatch defaults on');
+    const first = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'route',
+      task: original,
+      point: '修复登录超时',
+      targetSessionId: 'p',
+      reason: '登录问题属于父会话',
+    });
+    const second = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'new',
+      task: original,
+      point: '2. 补充回归测试',
+      reason: '测试用例需要独立上下文',
+    });
+    const savedFirst = await store.getProposal(first.token);
+    const savedSecond = await store.getProposal(second.token);
+    assert.equal(savedFirst.task, '修复登录超时');
+    assert.equal(savedFirst.sourceTask, original);
+    assert.equal(savedFirst.splitPoint, true);
+    assert.equal(savedSecond.task, '补充回归测试', 'a copied list marker resolves to the canonical point');
+    assert.equal(savedSecond.sourceTask, original);
+    assert.equal(savedSecond.splitPoint, true);
+    const pending = await harness.service.pendingFor(store);
+    assert.deepEqual(pending.map((item) => item.task), ['修复登录超时', '补充回归测试']);
+    await assert.rejects(
+      harness.service.raPropose(harness.fakeAgent, {
+        action: 'route',
+        task: original,
+        point: '补充回归测试',
+        targetSessionId: 'p',
+        reason: '重复',
+      }),
+      /已经提交过提议/,
+    );
+    await assert.rejects(
+      harness.service.raPropose(harness.fakeAgent, {
+        action: 'route',
+        task: original,
+        point: '修复登录超时并补测试',
+        targetSessionId: 'p',
+        reason: '改写分点',
+      }),
+      /必须是用户任务中明确列出的一个分点原文/,
+    );
+
+    const sent = await harness.service.confirm({ project: harness.project, token: first.token });
+    assert.equal(sent.result.result, 'sent');
+    assert.equal(harness.prompts.at(-1).sessionId, 'p');
+    assert.equal(harness.prompts.at(-1).content[0].text, '修复登录超时');
+    assert.equal((await harness.service.pendingFor(store)).length, 1, 'other points remain pending after one confirm');
+    const created = await harness.service.confirm({ project: harness.project, token: second.token });
+    assert.equal(created.result.result, 'created');
+    assert.equal(created.result.handoff, true);
+    assert.match(harness.prompts.at(-1).content[0].text, /\n【本次任务】\n补充回归测试$/);
+
+    const disabled = await harness.service.saveSettings({
+      project: harness.project,
+      settings: { pointDispatch: false },
+    });
+    assert.equal(disabled.settings.pointDispatch, false);
+    await assert.rejects(
+      harness.service.raPropose(harness.fakeAgent, {
+        action: 'route',
+        task: original,
+        point: '更新文档',
+        targetSessionId: 'p',
+        reason: '关闭后不得拆分',
+      }),
+      /分点派发已关闭/,
+    );
+    const whole = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'route',
+      task: original,
+      targetSessionId: 'p',
+      reason: '整体继续',
+    });
+    const savedWhole = await store.getProposal(whole.token);
+    assert.equal(savedWhole.task, original);
+    assert.equal(savedWhole.sourceTask, original);
+    assert.equal(savedWhole.splitPoint, false);
   } finally {
     await harness.cleanup();
   }
