@@ -1,11 +1,12 @@
 /**
  * Browser half of the sticky-notes bundle.
  *
- * Registers one `shell.overlay` entry: a frame-wide, user-scoped layer of
- * draggable sticky notes plus a small bottom-right launcher. Every note is
- * persisted through the Host's `/api/sticky-notes` route, never through a
- * workspace or session. The layer is click-through except for its own cards
- * and controls, and it does not write to the host DOM outside that slot.
+ * Surfaces the same user-scoped notes through two slots: a frame-wide
+ * `shell.overlay` layer of draggable, resizable sticky notes with a small
+ * bottom-right launcher, and a dedicated sidebar entry (`sidebar.panellist`)
+ * that opens a `main` panel listing the same notes. Every note is persisted
+ * through the Host's `/api/sticky-notes` route, never through a workspace or
+ * session. The overlay is click-through except for its own cards and controls.
  * Saves carry each note's last observed version so concurrent views preserve
  * both edits, and live drafts over the size limit are kept local until trimmed.
  */
@@ -20,6 +21,7 @@ window.__ModuleLoader__.load({
 
     const NS = "sticky-notes";
     const API_PATH = "/api/sticky-notes";
+    const PANEL_ID = "sticky-notes";
     const CHANNEL_NAME = "dsh-plugin-sticky-notes";
     const MAX_NOTES = 50;
     const MAX_HTML_LENGTH = 20_000;
@@ -50,6 +52,11 @@ window.__ModuleLoader__.load({
     /** Simplified Chinese is the dictionary source of truth. */
     const zh = {
       launcherLabel: "便签",
+      panelIntro: "所有便签都在这里，与右下角悬浮便签实时同步。",
+      countLabel: "便签数量",
+      panelEmptyTitle: "还没有便签",
+      panelEmptyHint: "点击「新建便签」记下第一条。",
+      atLimitHint: "已达 50 张便签上限，删除一张后可继续新建。",
       launcherShow: "显示便签",
       launcherHide: "隐藏便签",
       launcherLoading: "便签加载中",
@@ -57,6 +64,10 @@ window.__ModuleLoader__.load({
       maxNotesReached: "最多 50 张便签",
       noteAria: "便签内容",
       dragHint: "便签顶部栏，按方向键移动便签",
+      resizeHint: "拖动调整便签大小，聚焦后可用方向键",
+      noteGroup: "便签",
+      blankNote: "空白便签",
+      sizeAnnounce: "便签大小",
       formatting: "文本格式",
       placeholder: "记笔记…",
       bold: "加粗",
@@ -97,6 +108,11 @@ window.__ModuleLoader__.load({
     /** English dictionary, checked complete against the Chinese key set. */
     const en = {
       launcherLabel: "Notes",
+      panelIntro: "Every note lives here and stays in sync with the floating notes.",
+      countLabel: "Note count",
+      panelEmptyTitle: "No notes yet",
+      panelEmptyHint: "Click New note to write your first one.",
+      atLimitHint: "You've reached the 50-note limit. Delete one to add another.",
       launcherShow: "Show notes",
       launcherHide: "Hide notes",
       launcherLoading: "Loading notes",
@@ -104,6 +120,10 @@ window.__ModuleLoader__.load({
       maxNotesReached: "Up to 50 notes",
       noteAria: "Note text",
       dragHint: "Note title bar. Use the arrow keys to move this note.",
+      resizeHint: "Drag to resize this note, or focus it and use the arrow keys.",
+      noteGroup: "Note",
+      blankNote: "Blank note",
+      sizeAnnounce: "Note size",
       formatting: "Text formatting",
       placeholder: "Take a note…",
       bold: "Bold",
@@ -363,6 +383,40 @@ window.__ModuleLoader__.load({
       };
     }
 
+    /** Resizable bounds that stay inside the stored limits and the viewport. */
+    function sizeBoundsForViewport(viewport) {
+      const safe = normalizeViewport(viewport);
+      return {
+        minWidth: MIN_NOTE_WIDTH,
+        maxWidth: Math.max(MIN_NOTE_WIDTH, Math.min(MAX_NOTE_WIDTH, safe.width - CARD_MARGIN * 2)),
+        minHeight: MIN_NOTE_HEIGHT,
+        maxHeight: Math.max(
+          MIN_NOTE_HEIGHT,
+          Math.min(MAX_NOTE_HEIGHT, safe.height - CARD_MARGIN - DOCK_RESERVED_BOTTOM),
+        ),
+      };
+    }
+
+    /**
+     * Floating-card bounds for a resize that keeps the top-left corner where
+     * it is. Growth stops at the viewport edge instead of sliding the card.
+     */
+    function overlayResizeBounds(viewport, left, top) {
+      const safe = normalizeViewport(viewport);
+      const bounds = sizeBoundsForViewport(safe);
+      return {
+        ...bounds,
+        maxWidth: Math.max(
+          MIN_NOTE_WIDTH,
+          Math.min(bounds.maxWidth, Math.floor(safe.width - CARD_MARGIN - left)),
+        ),
+        maxHeight: Math.max(
+          MIN_NOTE_HEIGHT,
+          Math.min(bounds.maxHeight, Math.floor(safe.height - CARD_MARGIN - top)),
+        ),
+      };
+    }
+
     const POSITION_STEPS = Object.freeze([28, 24, 20, 16, 12, 10, 8, 7, 6, 5, 4, 3, 2, 1]);
 
     function axisCandidates(minimum, maximum, step) {
@@ -500,6 +554,26 @@ window.__ModuleLoader__.load({
           .replace(/\u200B/g, "")
           .trim() === ""
       );
+    }
+
+    /** First words of a note's plain text, used to name its group for assistive tech. */
+    function noteTextPreview(html, limit = 24) {
+      let text = typeof html === "string" ? html : "";
+      text = text
+        .replace(/<br\s*\/?>/gi, " ")
+        .replace(/<\/(?:div|p|li|ul|ol)>/gi, " ")
+        .replace(/<(?:div|p|li|ul|ol)[^>]*>/gi, " ")
+        .replace(/<[^>]*>/g, "")
+        .replace(/&nbsp;|&#160;/g, " ")
+        .replace(/&amp;/g, "&")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/&[a-z]+;|&#\d+;/gi, " ");
+      text = text.replace(/\u200B/g, "").replace(/\s+/g, " ").trim();
+      if (text === "") return null;
+      return text.length > limit ? `${text.slice(0, limit)}…` : text;
     }
 
     //#endregion
@@ -1179,13 +1253,32 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function NoteIcon() {
+    function ResizeIcon() {
+      return h(
+        "svg",
+        {
+          className: "dsn-resize-icon",
+          viewBox: "0 0 18 18",
+          width: 16,
+          height: 16,
+          fill: "none",
+          stroke: "currentColor",
+          strokeWidth: 1.5,
+          strokeLinecap: "round",
+          "aria-hidden": true,
+          focusable: "false",
+        },
+        h("path", { d: "M6.5 14.5 14.5 6.5M10.5 14.5 14.5 10.5" }),
+      );
+    }
+
+    function NoteIcon({ size = 16 } = {}) {
       return h(
         "svg",
         {
           viewBox: "0 0 18 18",
-          width: 16,
-          height: 16,
+          width: size,
+          height: size,
           fill: "none",
           stroke: "currentColor",
           strokeWidth: 1.35,
@@ -1345,16 +1438,40 @@ window.__ModuleLoader__.load({
         note, viewport, translate, controller, menu,
         canCreate, shouldFocus, onEdit, onCreate, onToggleColor,
         onCloseMenu, onRequestDelete, onConfirmDelete, onApplyColor, onFocusHandled,
+        variant = "overlay", maxWidth,
       } = props;
 
+      const panelCard = variant === "panel";
       const theme = themeForColor(note.color);
-      const size = displayCardSize(note, viewport);
+      const size = panelCard
+        ? { width: note.width, height: note.height }
+        : displayCardSize(note, viewport);
+      const bounds = sizeBoundsForViewport(viewport);
       const maxX = Math.max(CARD_MARGIN, viewport.width - size.width - CARD_MARGIN);
       const maxY = Math.max(CARD_MARGIN, viewport.height - size.height - CARD_MARGIN);
       const left = clamp(note.x, CARD_MARGIN, maxX);
       const top = clamp(note.y, CARD_MARGIN, maxY);
+      const resizeBounds = panelCard
+        ? {
+            minWidth: bounds.minWidth,
+            maxWidth: Math.max(
+              bounds.minWidth,
+              Math.min(
+                MAX_NOTE_WIDTH,
+                finite(maxWidth) && maxWidth > 0 ? Math.floor(maxWidth) : bounds.maxWidth,
+              ),
+            ),
+            minHeight: bounds.minHeight,
+            maxHeight: MAX_NOTE_HEIGHT,
+          }
+        : overlayResizeBounds(viewport, left, top);
+      const notePreview = React.useMemo(() => noteTextPreview(note.html), [note.html]);
+      const noteLabel = `${translate("noteGroup")}: ${notePreview ?? translate("blankNote")}`;
+      const liveRegionId = `dsn-size-${variant}-${note.id}`;
 
       const [dragging, setDragging] = React.useState(false);
+      const [resizing, setResizing] = React.useState(false);
+      const [liveSize, setLiveSize] = React.useState("");
       const [formatState, setFormatState] = React.useState(EMPTY_FORMAT_STATE);
       const [draftColor, setDraftColor] = React.useState(note.color);
       const [invalidHex, setInvalidHex] = React.useState(false);
@@ -1367,6 +1484,7 @@ window.__ModuleLoader__.load({
       const cancelRef = React.useRef(null);
       const savedRangeRef = React.useRef(null);
       const dragRef = React.useRef(null);
+      const resizeRef = React.useRef(null);
       const onEditRef = React.useRef(onEdit);
       const closeMenuRef = React.useRef(onCloseMenu);
       onEditRef.current = onEdit;
@@ -1638,6 +1756,109 @@ window.__ModuleLoader__.load({
         );
       }
 
+      function handleResizePointerDown(event) {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.currentTarget?.focus?.({ preventScroll: true });
+        controller.raiseNote(note.id);
+        resizeRef.current = {
+          pointerId: event.pointerId,
+          startX: event.clientX,
+          startY: event.clientY,
+          originWidth: Math.min(size.width, resizeBounds.maxWidth),
+          originHeight: Math.min(size.height, resizeBounds.maxHeight),
+          originX: Math.round(left),
+          originY: Math.round(top),
+          changed: false,
+        };
+        try {
+          event.currentTarget.setPointerCapture?.(event.pointerId);
+        } catch {
+          // Pointer capture is an optimization; moves still arrive inside the window.
+        }
+        setResizing(true);
+      }
+
+      function handleResizePointerMove(event) {
+        const resize = resizeRef.current;
+        if (resize === null || resize.pointerId !== event.pointerId) return;
+        const width = clamp(
+          resize.originWidth + (event.clientX - resize.startX),
+          resizeBounds.minWidth,
+          resizeBounds.maxWidth,
+        );
+        const height = clamp(
+          resize.originHeight + (event.clientY - resize.startY),
+          resizeBounds.minHeight,
+          resizeBounds.maxHeight,
+        );
+        const patch = { width: Math.round(width), height: Math.round(height) };
+        if (!panelCard) {
+          // Keep the visible top-left corner fixed while the handle moves; this
+          // also rewrites a stale off-screen coordinate into the viewport.
+          patch.x = resize.originX;
+          patch.y = resize.originY;
+        }
+        const resized = controller.updateNote(
+          note.id,
+          patch,
+          { persist: false, raise: false },
+        );
+        if (resized) resize.changed = true;
+      }
+
+      function announceSize() {
+        const current = controller.getSnapshot().notes.find((item) => item.id === note.id);
+        if (current === undefined) return;
+        setLiveSize(`${translate("sizeAnnounce")}: ${current.width} × ${current.height} px`);
+      }
+
+      function finishResize(event) {
+        const resize = resizeRef.current;
+        if (resize === null) return;
+        if (event && resize.pointerId !== event.pointerId) return;
+        resizeRef.current = null;
+        setResizing(false);
+        if (resize.changed) {
+          controller.commitNote(note.id);
+          announceSize();
+        }
+      }
+
+      function handleResizeKeyDown(event) {
+        const delta =
+          event.key === "ArrowLeft" ? [-1, 0] :
+          event.key === "ArrowRight" ? [1, 0] :
+          event.key === "ArrowUp" ? [0, -1] :
+          event.key === "ArrowDown" ? [0, 1] :
+          null;
+        if (delta === null || event.altKey || event.ctrlKey || event.metaKey) return;
+        event.preventDefault();
+        const step = event.shiftKey ? 48 : 12;
+        const width = clamp(
+          size.width + delta[0] * step,
+          resizeBounds.minWidth,
+          resizeBounds.maxWidth,
+        );
+        const height = clamp(
+          size.height + delta[1] * step,
+          resizeBounds.minHeight,
+          resizeBounds.maxHeight,
+        );
+        const patch = { width, height };
+        if (!panelCard) {
+          patch.x = Math.round(left);
+          patch.y = Math.round(top);
+        }
+        const resized = controller.updateNote(
+          note.id,
+          patch,
+          { persist: true, raise: false },
+        );
+        if (resized) announceSize();
+      }
+
       const cardStyle = {
         "--sn-bg": theme.bg,
         "--sn-header": theme.header,
@@ -1648,12 +1869,14 @@ window.__ModuleLoader__.load({
         "--sn-active": theme.active,
         "--sn-border": theme.border,
         "--sn-divider": theme.divider,
-        left: `${Math.round(left)}px`,
-        top: `${Math.round(top)}px`,
         width: `${size.width}px`,
         height: `${size.height}px`,
-        zIndex: note.z,
       };
+      if (!panelCard) {
+        cardStyle.left = `${Math.round(left)}px`;
+        cardStyle.top = `${Math.round(top)}px`;
+        cardStyle.zIndex = note.z;
+      }
 
       const currentHex = normalizeHexColor(note.color) ?? DEFAULT_COLOR;
       const hexErrorId = `dsn-hex-error-${note.id}`;
@@ -1811,12 +2034,34 @@ window.__ModuleLoader__.load({
           )
         : null;
 
+      const dragProps = panelCard
+        ? {}
+        : {
+            role: "group",
+            tabIndex: 0,
+            "aria-label": `${translate("dragHint")} (${notePreview ?? translate("blankNote")})`,
+            title: translate("dragHint"),
+            onPointerDown: handleHeaderPointerDown,
+            onPointerMove: handleHeaderPointerMove,
+            onPointerUp: finishDrag,
+            onPointerCancel: finishDrag,
+            onKeyDown: handleHeaderKeyDown,
+          };
+      const cardClassName = [
+        "dsn-card",
+        panelCard ? "dsn-card--panel" : "",
+        dragging ? "is-dragging" : "",
+        resizing ? "is-resizing" : "",
+      ].filter(Boolean).join(" ");
+
       return h(
         "div",
         {
-          className: `dsn-card${dragging ? " is-dragging" : ""}`,
+          className: cardClassName,
           style: cardStyle,
           "data-dsn-note-id": note.id,
+          role: "group",
+          "aria-label": noteLabel,
           onPointerDownCapture: () => {
             controller.raiseNote(note.id);
           },
@@ -1828,15 +2073,7 @@ window.__ModuleLoader__.load({
           "div",
           {
             className: "dsn-header",
-            role: "group",
-            tabIndex: 0,
-            "aria-label": translate("dragHint"),
-            title: translate("dragHint"),
-            onPointerDown: handleHeaderPointerDown,
-            onPointerMove: handleHeaderPointerMove,
-            onPointerUp: finishDrag,
-            onPointerCancel: finishDrag,
-            onKeyDown: handleHeaderKeyDown,
+            ...dragProps,
           },
           h(
             "button",
@@ -1929,14 +2166,207 @@ window.__ModuleLoader__.load({
           },
           toolbarButtons,
         ),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "dsn-resize-handle",
+            "data-dsn-resize-handle": "",
+            "aria-label": `${translate("resizeHint")} (${size.width} × ${size.height} px)`,
+            title: translate("resizeHint"),
+            onPointerDown: handleResizePointerDown,
+            onPointerMove: handleResizePointerMove,
+            onPointerUp: finishResize,
+            onPointerCancel: finishResize,
+            onLostPointerCapture: finishResize,
+            onKeyDown: handleResizeKeyDown,
+          },
+          h(ResizeIcon),
+        ),
         palette,
         deletePopover,
+        h(
+          "span",
+          {
+            id: liveRegionId,
+            className: "dsn-sr-only",
+            role: "status",
+            "aria-live": "polite",
+            "aria-atomic": "true",
+          },
+          liveSize,
+        ),
       );
     }
 
     //#endregion
 
-    //#region dock and layer
+    //#region shared board, dock, layer, and panel
+
+    function scheduleFocus(ref) {
+      const schedule =
+        typeof window.requestAnimationFrame === "function"
+          ? window.requestAnimationFrame.bind(window)
+          : (callback) => setTimeout(callback, 0);
+      schedule(() => {
+        ref.current?.focus?.({ preventScroll: true });
+      });
+    }
+
+    /** Fallback for renderers that do not provide the layout selection hook. */
+    function useNoPanelInfo(selector) {
+      return selector({ activePanelId: null });
+    }
+
+    function noticeForSnapshot(snapshot, translate) {
+      if (snapshot.status === "error") {
+        return { kind: "error", text: translate("loadError"), actionKey: "retryLoad", action: translate("retry") };
+      }
+      if (snapshot.status !== "ready") return null;
+      if (snapshot.overLimit > 0) {
+        return { kind: "limit", text: translate("overLimit"), actionKey: null, action: null };
+      }
+      if (snapshot.sync === "error") {
+        return { kind: "error", text: translate("saveError"), actionKey: "retrySave", action: translate("retrySave") };
+      }
+      if (snapshot.notice === "conflict-copy" || snapshot.notice === "conflict-refreshed") {
+        return {
+          kind: "info",
+          text: translate(snapshot.notice === "conflict-copy" ? "conflictCopy" : "conflictRefreshed"),
+          actionKey: "dismiss",
+          action: translate("dismissNotice"),
+        };
+      }
+      return null;
+    }
+
+    function SnapshotNotice(props) {
+      const { snapshot, translate, onRetryLoad, onRetrySave, onDismissNotice, className } = props;
+      const notice = noticeForSnapshot(snapshot, translate);
+      if (notice === null) return null;
+      const handlers = { retryLoad: onRetryLoad, retrySave: onRetrySave, dismiss: onDismissNotice };
+      const onAction = notice.actionKey === null ? null : handlers[notice.actionKey];
+      return h(
+        "div",
+        {
+          className: className ? `dsn-notice ${className}` : "dsn-notice",
+          role: "status",
+          "data-dsn-notice": notice.kind,
+        },
+        h(AlertIcon),
+        h("span", { className: "dsn-notice-text" }, notice.text),
+        notice.action !== null
+          ? h(
+              "button",
+              { type: "button", className: "dsn-notice-action", onClick: onAction },
+              notice.action,
+            )
+          : null,
+      );
+    }
+
+    /**
+     * Interaction state shared by the floating layer and the main panel. Both
+     * surfaces subscribe to the same controller, so edits, deletes, colors and
+     * resizes appear in the other surface immediately.
+     */
+    function useStickyNotesBoard(controller, onFocusFallback) {
+      const snapshot = React.useSyncExternalStore(
+        controller.subscribe,
+        controller.getSnapshot,
+        controller.getSnapshot,
+      );
+      const viewport = useViewportSize();
+      const [menu, setMenu] = React.useState(null);
+      const [focusNoteId, setFocusNoteId] = React.useState(null);
+      const lastColorRef = React.useRef(null);
+      const fallbackRef = React.useRef(onFocusFallback);
+      fallbackRef.current = onFocusFallback;
+
+      const ready = snapshot.status === "ready";
+      const count = snapshot.notes.length;
+      const canCreate = ready && count < MAX_NOTES;
+
+      React.useEffect(() => {
+        if (menu !== null && !snapshot.notes.some((note) => note.id === menu.noteId)) {
+          setMenu(null);
+        }
+      }, [menu, snapshot.notes]);
+
+      function closeMenu() {
+        setMenu(null);
+      }
+
+      function handleCreate() {
+        if (!canCreate) return null;
+        const color =
+          lastColorRef.current ??
+          (count > 0 ? snapshot.notes[count - 1].color : DEFAULT_COLOR);
+        const created = controller.createNote({ viewport, color });
+        if (created === null) return null;
+        lastColorRef.current = color;
+        setFocusNoteId(created);
+        setMenu(null);
+        return created;
+      }
+
+      function handleApplyColor(noteId, color) {
+        lastColorRef.current = color;
+        controller.updateNote(noteId, { color });
+      }
+
+      function focusFallback() {
+        const callback = fallbackRef.current;
+        if (typeof callback === "function") callback();
+      }
+
+      function handleRequestDelete(note) {
+        if (isNoteBlank(note.html)) {
+          controller.deleteNote(note.id);
+          setMenu(null);
+          focusFallback();
+          return;
+        }
+        setMenu({ noteId: note.id, type: "delete" });
+      }
+
+      function handleConfirmDelete(noteId) {
+        controller.deleteNote(noteId);
+        setMenu(null);
+        setFocusNoteId((current) => (current === noteId ? null : current));
+        focusFallback();
+      }
+
+      function cardProps(note) {
+        return {
+          note,
+          viewport,
+          controller,
+          menu: menu?.noteId === note.id ? menu.type : null,
+          canCreate,
+          shouldFocus: focusNoteId === note.id,
+          onEdit: (html) => controller.updateNote(note.id, { html }),
+          onCreate: handleCreate,
+          onToggleColor: () => {
+            controller.raiseNote(note.id);
+            setMenu((previous) =>
+              previous?.noteId === note.id && previous.type === "color"
+                ? null
+                : { noteId: note.id, type: "color" },
+            );
+          },
+          onCloseMenu: closeMenu,
+          onRequestDelete: () => handleRequestDelete(note),
+          onConfirmDelete: () => handleConfirmDelete(note.id),
+          onApplyColor: (color) => handleApplyColor(note.id, color),
+          onFocusHandled: () => {
+            setFocusNoteId((current) => (current === note.id ? null : current));
+          },
+        };
+      }
+
+      return { snapshot, viewport, ready, count, canCreate, handleCreate, closeMenu, cardProps };
+    }
 
     function StickyNotesDock(props) {
       const {
@@ -1945,41 +2375,7 @@ window.__ModuleLoader__.load({
       } = props;
       const loading = snapshot.status === "loading" || snapshot.status === "idle";
       const loadFailed = snapshot.status === "error";
-      const saveFailed = snapshot.status === "ready" && snapshot.sync === "error";
-      const overLimit = snapshot.overLimit > 0;
-      const conflictNotice = snapshot.notice === "conflict-copy" || snapshot.notice === "conflict-refreshed";
       const atLimit = count >= MAX_NOTES;
-
-      let notice = null;
-      if (loadFailed) {
-        notice = {
-          kind: "error",
-          text: translate("loadError"),
-          action: translate("retry"),
-          onAction: onRetryLoad,
-        };
-      } else if (overLimit) {
-        notice = {
-          kind: "limit",
-          text: translate("overLimit"),
-          action: null,
-          onAction: null,
-        };
-      } else if (saveFailed) {
-        notice = {
-          kind: "error",
-          text: translate("saveError"),
-          action: translate("retrySave"),
-          onAction: onRetrySave,
-        };
-      } else if (conflictNotice) {
-        notice = {
-          kind: "info",
-          text: translate(snapshot.notice === "conflict-copy" ? "conflictCopy" : "conflictRefreshed"),
-          action: translate("dismissNotice"),
-          onAction: onDismissNotice,
-        };
-      }
 
       let mainLabel;
       let mainTitle;
@@ -2000,21 +2396,13 @@ window.__ModuleLoader__.load({
       return h(
         "div",
         { className: "dsn-dock", "data-dsh-sticky-notes-dock": "" },
-        notice !== null
-          ? h(
-              "div",
-              { className: "dsn-notice", role: "status", "data-dsn-notice": notice.kind },
-              h(AlertIcon),
-              h("span", { className: "dsn-notice-text" }, notice.text),
-              notice.action !== null
-                ? h(
-                    "button",
-                    { type: "button", className: "dsn-notice-action", onClick: notice.onAction },
-                    notice.action,
-                  )
-                : null,
-            )
-          : null,
+        h(SnapshotNotice, {
+          snapshot,
+          translate,
+          onRetryLoad,
+          onRetrySave,
+          onDismissNotice,
+        }),
         h(
           "div",
           { className: "dsn-dock-pill" },
@@ -2039,11 +2427,11 @@ window.__ModuleLoader__.load({
           ),
           h("span", { className: "dsn-dock-sep", "aria-hidden": true }),
           h(
-              "button",
-              {
-                type: "button",
-                ref: addButtonRef,
-                className: "dsn-dock-add",
+            "button",
+            {
+              type: "button",
+              ref: addButtonRef,
+              className: "dsn-dock-add",
               "aria-label": translate("newNote"),
               title: atLimit ? translate("maxNotesReached") : translate("newNote"),
               disabled: loading || loadFailed || atLimit,
@@ -2056,41 +2444,18 @@ window.__ModuleLoader__.load({
     }
 
     function StickyNotesLayer(props) {
-      const { t, controller } = props;
+      const { t, controller, usePanelInfo } = props;
       const translate = translatorFor(t);
-      const snapshot = React.useSyncExternalStore(
-        controller.subscribe,
-        controller.getSnapshot,
-        controller.getSnapshot,
-      );
-      const viewport = useViewportSize();
       const [hidden, setHidden] = React.useState(false);
-      const [menu, setMenu] = React.useState(null);
-      const [focusNoteId, setFocusNoteId] = React.useState(null);
-      const lastColorRef = React.useRef(null);
       const dockAddRef = React.useRef(null);
-
-      const ready = snapshot.status === "ready";
-      const count = snapshot.notes.length;
-      const canCreate = ready && count < MAX_NOTES;
-
-      React.useEffect(() => {
-        if (menu !== null && !snapshot.notes.some((note) => note.id === menu.noteId)) {
-          setMenu(null);
-        }
-      }, [menu, snapshot.notes]);
+      const board = useStickyNotesBoard(controller, () => scheduleFocus(dockAddRef));
+      const { snapshot, ready, count } = board;
+      const readPanelInfo = typeof usePanelInfo === "function" ? usePanelInfo : useNoPanelInfo;
+      const activePanelId = readPanelInfo((info) => (info ? info.activePanelId : null));
 
       function handleCreate() {
-        if (!canCreate) return;
-        const color =
-          lastColorRef.current ??
-          (count > 0 ? snapshot.notes[count - 1].color : DEFAULT_COLOR);
-        const created = controller.createNote({ viewport, color });
-        if (created === null) return;
-        lastColorRef.current = color;
-        setHidden(false);
-        setFocusNoteId(created);
-        setMenu(null);
+        const created = board.handleCreate();
+        if (created !== null) setHidden(false);
       }
 
       function handleDockMain() {
@@ -2104,40 +2469,13 @@ window.__ModuleLoader__.load({
           return;
         }
         setHidden((previous) => !previous);
-        setMenu(null);
+        board.closeMenu();
       }
 
-      function handleApplyColor(noteId, color) {
-        lastColorRef.current = color;
-        controller.updateNote(noteId, { color });
-      }
-
-      function handleRequestDelete(note) {
-        if (isNoteBlank(note.html)) {
-          controller.deleteNote(note.id);
-          focusDockAdd();
-          setMenu(null);
-          return;
-        }
-        setMenu({ noteId: note.id, type: "delete" });
-      }
-
-      function handleConfirmDelete(noteId) {
-        controller.deleteNote(noteId);
-        focusDockAdd();
-        setMenu(null);
-        setFocusNoteId((current) => (current === noteId ? null : current));
-      }
-
-      function focusDockAdd() {
-        const schedule =
-          typeof window.requestAnimationFrame === "function"
-            ? window.requestAnimationFrame.bind(window)
-            : (callback) => setTimeout(callback, 0);
-        schedule(() => {
-          dockAddRef.current?.focus?.({ preventScroll: true });
-        });
-      }
+      // The notes main panel is itself a full editable view of the same notes.
+      // Showing the floating cards and launcher over it would duplicate every
+      // card (and every editor); hide the whole overlay while that panel is active.
+      if (activePanelId === PANEL_ID) return null;
 
       const visibleNotes = hidden ? [] : snapshot.notes;
 
@@ -2154,31 +2492,10 @@ window.__ModuleLoader__.load({
           { className: "dsn-layer", "data-dsh-sticky-notes-layer": "" },
           visibleNotes.map((note) =>
             h(StickyNoteCard, {
+              ...board.cardProps(note),
               key: note.id,
-              note,
-              viewport,
+              variant: "overlay",
               translate,
-              controller,
-              menu: menu?.noteId === note.id ? menu.type : null,
-              canCreate,
-              shouldFocus: focusNoteId === note.id,
-              onEdit: (html) => controller.updateNote(note.id, { html }),
-              onCreate: handleCreate,
-              onToggleColor: () => {
-                controller.raiseNote(note.id);
-                setMenu((previous) =>
-                  previous?.noteId === note.id && previous.type === "color"
-                    ? null
-                    : { noteId: note.id, type: "color" },
-                );
-              },
-              onCloseMenu: () => setMenu(null),
-              onRequestDelete: () => handleRequestDelete(note),
-              onConfirmDelete: () => handleConfirmDelete(note.id),
-              onApplyColor: (color) => handleApplyColor(note.id, color),
-              onFocusHandled: () => {
-                setFocusNoteId((current) => (current === note.id ? null : current));
-              },
             }),
           ),
           h(StickyNotesDock, {
@@ -2203,6 +2520,168 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function StickyNotesPanel(props) {
+      const { t, controller } = props;
+      const translate = translatorFor(t);
+      const addButtonRef = React.useRef(null);
+      const gridRef = React.useRef(null);
+      const [gridWidth, setGridWidth] = React.useState(null);
+      const board = useStickyNotesBoard(controller, () => scheduleFocus(addButtonRef));
+      const { snapshot, ready, count, canCreate } = board;
+      const loading = snapshot.status === "loading" || snapshot.status === "idle";
+      const atLimit = count >= MAX_NOTES;
+      const hasGrid = ready && count > 0;
+      const addTitle =
+        snapshot.status === "error"
+          ? translate("loadError")
+          : !ready
+            ? translate("launcherLoading")
+            : atLimit
+              ? translate("maxNotesReached")
+              : translate("newNote");
+
+      React.useEffect(() => {
+        const node = gridRef.current;
+        if (node === null) return undefined;
+        const measure = () => {
+          const width =
+            typeof node.getBoundingClientRect === "function"
+              ? node.getBoundingClientRect().width
+              : node.clientWidth;
+          if (!finite(width) || width <= 0) return;
+          const rounded = Math.round(width);
+          setGridWidth((current) => (current === rounded ? current : rounded));
+        };
+        measure();
+        const Observer = typeof window !== "undefined" ? window.ResizeObserver : undefined;
+        if (typeof Observer === "function") {
+          const observer = new Observer(measure);
+          observer.observe(node);
+          return () => observer.disconnect();
+        }
+        if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+          window.addEventListener("resize", measure);
+          return () => window.removeEventListener("resize", measure);
+        }
+        return undefined;
+      }, [hasGrid]);
+
+      let body = null;
+      if (loading) {
+        body = h(
+          "div",
+          { className: "dsn-panel-state", role: "status" },
+          h("span", { className: "dsn-spinner", "aria-hidden": true }),
+          h("span", null, translate("loading")),
+        );
+      } else if (ready && count === 0) {
+        body = h(
+          "div",
+          { className: "dsn-panel-empty" },
+          h("span", { className: "dsn-panel-empty-icon", "aria-hidden": true }, h(NoteIcon, { size: 28 })),
+          h("p", { className: "dsn-panel-empty-title" }, translate("panelEmptyTitle")),
+          h("p", { className: "dsn-panel-empty-hint" }, translate("panelEmptyHint")),
+        );
+      } else if (ready) {
+        body = h(
+          "div",
+          { className: "dsn-panel-grid", ref: gridRef },
+          snapshot.notes.map((note) =>
+            h(StickyNoteCard, {
+              ...board.cardProps(note),
+              key: note.id,
+              variant: "panel",
+              translate,
+              maxWidth: gridWidth ?? undefined,
+            }),
+          ),
+        );
+      }
+
+      return h(
+        "div",
+        {
+          className: "dsn-panel",
+          "data-dsh-sticky-notes-panel": "",
+        },
+        h(
+          "style",
+          { key: "style", "data-dsh-sticky-notes-style-panel": "" },
+          STYLES,
+        ),
+        h(
+          "div",
+          { className: "dsn-panel-inner" },
+          h(
+            "div",
+            { className: "dsn-panel-head" },
+            h(
+              "div",
+              { className: "dsn-panel-heading" },
+              h("h1", { className: "dsn-panel-title" }, translate("launcherLabel")),
+              h("p", { className: "dsn-panel-intro" }, translate("panelIntro")),
+            ),
+            h(
+              "div",
+              { className: "dsn-panel-actions" },
+              ready
+                ? h(
+                    "span",
+                    {
+                      className: "dsn-panel-count",
+                      "aria-label": `${translate("countLabel")}: ${count} / ${MAX_NOTES}`,
+                    },
+                    `${count} / ${MAX_NOTES}`,
+                  )
+                : null,
+              h(
+                "button",
+                {
+                  type: "button",
+                  ref: addButtonRef,
+                  className: "dsn-panel-add",
+                  disabled: !canCreate,
+                  title: addTitle,
+                  "aria-describedby": ready && atLimit ? "dsn-panel-limit" : undefined,
+                  onClick: () => board.handleCreate(),
+                },
+                h(PlusIcon),
+                h("span", null, translate("newNote")),
+              ),
+            ),
+          ),
+          ready && atLimit
+            ? h(
+                "p",
+                { id: "dsn-panel-limit", className: "dsn-panel-limit" },
+                translate("atLimitHint"),
+              )
+            : null,
+          h(SnapshotNotice, {
+            snapshot,
+            translate,
+            onRetryLoad: () => {
+              void controller.retryLoad();
+            },
+            onRetrySave: () => {
+              void controller.flushNow();
+            },
+            onDismissNotice: () => {
+              controller.dismissNotice();
+            },
+            className: "dsn-panel-notice",
+          }),
+          body,
+        ),
+      );
+    }
+
+    /** Sidebar entry glyph; the sidebar owns the button and resolves the label. */
+    function StickyNotesPanelIcon(props) {
+      const size = finite(props?.size) ? props.size : 18;
+      return h(NoteIcon, { size });
+    }
+
     //#endregion
 
     //#region styles
@@ -2211,7 +2690,7 @@ window.__ModuleLoader__.load({
 .dsn-layer{position:fixed;inset:0;z-index:20;pointer-events:none!important;box-sizing:border-box;font-family:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",system-ui,-apple-system,sans-serif}
 .dsn-layer *,.dsn-layer *::before,.dsn-layer *::after{box-sizing:border-box}
 .dsn-card{position:absolute;display:flex;flex-direction:column;pointer-events:auto;border:1px solid var(--sn-border);border-radius:10px;background:var(--sn-bg);color:var(--sn-ink);box-shadow:0 12px 28px rgba(0,0,0,.16),0 2px 6px rgba(0,0,0,.1);transition:box-shadow .16s ease}
-.dsn-card.is-dragging{box-shadow:0 20px 42px rgba(0,0,0,.24),0 4px 10px rgba(0,0,0,.14)}
+.dsn-card.is-dragging,.dsn-card.is-resizing{box-shadow:0 20px 42px rgba(0,0,0,.24),0 4px 10px rgba(0,0,0,.14)}
 .dsn-header{flex:none;display:flex;align-items:center;justify-content:space-between;height:38px;padding:0 4px 0 5px;border-bottom:1px solid var(--sn-divider);border-radius:9px 9px 0 0;background:var(--sn-header);touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
 .dsn-card.is-dragging .dsn-header{cursor:grabbing}
 .dsn-header:focus-visible{outline:2px solid var(--sn-ink);outline-offset:-3px}
@@ -2230,7 +2709,7 @@ window.__ModuleLoader__.load({
 .dsn-editor b,.dsn-editor strong{font-weight:700}
 .dsn-editor u{text-decoration:underline;text-underline-offset:2px}
 .dsn-editor s,.dsn-editor strike,.dsn-editor del{text-decoration:line-through}
-.dsn-toolbar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:1px;height:38px;padding:0 8px;border-top:1px solid var(--sn-divider);border-radius:0 0 9px 9px;background:var(--sn-footer)}
+.dsn-toolbar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:1px;height:38px;padding:0 28px 0 8px;border-top:1px solid var(--sn-divider);border-radius:0 0 9px 9px;background:var(--sn-footer)}
 .dsn-tool{appearance:none;-webkit-appearance:none;display:inline-flex;align-items:center;justify-content:center;flex:0 1 30px;min-width:26px;height:28px;margin:0;padding:0;border:0;border-radius:6px;background:transparent;color:var(--sn-ink);font:inherit;cursor:pointer;touch-action:manipulation;transition:background-color .12s ease}
 .dsn-tool:hover{background:var(--sn-hover)}
 .dsn-tool[aria-pressed="true"]{background:var(--sn-active)}
@@ -2241,6 +2720,12 @@ window.__ModuleLoader__.load({
 .dsn-glyph--underline{font-size:15px;font-weight:600;text-decoration:underline;text-underline-offset:2px;text-decoration-thickness:1.5px}
 .dsn-glyph--strike{font-size:13px;font-weight:600;letter-spacing:-.6px;text-decoration:line-through;text-decoration-thickness:1.3px}
 .dsn-glyph-svg{display:block;width:18px;height:18px;overflow:visible;pointer-events:none}
+.dsn-resize-handle{appearance:none;-webkit-appearance:none;position:absolute;right:3px;bottom:5px;z-index:2;display:inline-flex;align-items:center;justify-content:center;width:24px;height:28px;margin:0;padding:0;border:0;border-radius:6px;background:transparent;color:var(--sn-ink);cursor:nwse-resize;touch-action:none;opacity:.82;transition:background-color .12s ease,opacity .12s ease}
+.dsn-resize-handle:hover{background:var(--sn-hover);opacity:1}
+.dsn-resize-handle:active,.dsn-card.is-resizing .dsn-resize-handle{background:var(--sn-active);opacity:1}
+.dsn-resize-handle:focus-visible{outline:2px solid var(--sn-ink);outline-offset:-2px;opacity:1}
+.dsn-resize-icon{display:block;pointer-events:none}
+.dsn-sr-only{position:absolute!important;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;pointer-events:none}
 .dsn-popover{position:absolute;top:42px;right:8px;z-index:20;background:var(--dsw-alias-bg-overlay,#fff);color:var(--dsw-alias-label-primary,#16181d);border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.32));border-radius:12px;box-shadow:0 14px 36px rgba(0,0,0,.24);font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei UI",sans-serif;font-size:13px;line-height:1.4}
 .dsn-palette{width:min(252px,calc(100vw - 32px));padding:10px}
 .dsn-swatches{display:flex;flex-wrap:wrap;gap:6px}
@@ -2293,15 +2778,44 @@ window.__ModuleLoader__.load({
 .dsn-notice-action{appearance:none;-webkit-appearance:none;flex:none;margin:0;padding:2px 5px;border:0;border-radius:5px;background:transparent;color:var(--dsw-alias-state-business-primary,#2563eb);font:600 12px/1.35 system-ui,-apple-system,"Segoe UI","Microsoft YaHei UI",sans-serif;cursor:pointer;white-space:nowrap}
 .dsn-notice-action:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12))}
 .dsn-notice-action:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#2563eb);outline-offset:1px}
+
+/* Sidebar-entry main panel. Host chrome uses theme tokens; note cards keep the
+   user-selected note colors from the floating layer. */
+.dsn-panel{box-sizing:border-box;height:100%;overflow-y:auto;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#16181d);font-family:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",system-ui,-apple-system,sans-serif;font-size:13px;line-height:1.5}
+.dsn-panel *,.dsn-panel *::before,.dsn-panel *::after{box-sizing:border-box}
+.dsn-panel-inner{display:flex;flex-direction:column;gap:18px;margin:0 auto;padding:28px clamp(20px,4vw,48px) 48px;max-width:1080px}
+.dsn-panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.dsn-panel-heading{min-width:0}
+.dsn-panel-title{margin:0;font-size:20px;font-weight:500;line-height:28px}
+.dsn-panel-intro{margin:4px 0 0;color:var(--dsw-alias-label-secondary,#606873);font-size:13px;line-height:20px}
+.dsn-panel-actions{display:flex;align-items:center;gap:10px;flex:none}
+.dsn-panel-count{color:var(--dsw-alias-label-secondary,#606873);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.dsn-panel-add{appearance:none;-webkit-appearance:none;display:inline-flex;align-items:center;gap:6px;height:32px;margin:0;padding:0 12px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,.4));border-radius:9px;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#16181d);font:inherit;font-size:13px;font-weight:500;line-height:1;white-space:nowrap;cursor:pointer;transition:background-color .12s ease}
+.dsn-panel-add > svg{flex:none;width:16px;height:16px}
+.dsn-panel-add:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12))}
+.dsn-panel-add:disabled{cursor:default;opacity:.48}
+.dsn-panel-add:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#2563eb);outline-offset:2px}
+.dsn-panel-limit{margin:-8px 0 0;color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary,#9a6500));font-size:12px;line-height:18px}
+.dsn-panel-notice{pointer-events:auto;width:100%;max-width:none;border-color:var(--dsw-alias-border-l2,rgba(128,128,128,.32));background:var(--dsw-alias-bg-layer-1,#fff);box-shadow:none;font-size:13px}
+.dsn-panel-state{display:flex;align-items:center;gap:8px;padding:28px 0;color:var(--dsw-alias-label-secondary,#606873);font-size:13px}
+.dsn-panel-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:56px 24px;border:1px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.32));border-radius:12px;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-secondary,#606873);text-align:center}
+.dsn-panel-empty-icon{display:inline-flex;margin-bottom:4px;color:var(--dsw-alias-label-secondary,#606873)}
+.dsn-panel-empty-title{margin:0;color:var(--dsw-alias-label-primary,#16181d);font-size:15px;font-weight:500;line-height:22px}
+.dsn-panel-empty-hint{margin:0;font-size:13px;line-height:20px}
+.dsn-panel-grid{display:flex;flex-wrap:wrap;align-items:flex-start;gap:20px}
+.dsn-card.dsn-card--panel{position:relative;left:auto;top:auto;z-index:auto;flex:0 0 auto;max-width:100%}
+.dsn-card--panel .dsn-header{cursor:default}
 @media (max-width:480px){
   .dsn-dock{right:12px;bottom:12px}
   .dsn-editor{padding:10px 13px 8px}
-  .dsn-toolbar{padding:0 6px}
+  .dsn-toolbar{padding:0 28px 0 6px}
   .dsn-palette,.dsn-delete-pop{right:6px}
   .dsn-popover{max-width:calc(100vw - 24px)}
+  .dsn-panel-inner{padding:20px 16px 32px}
+  .dsn-panel-head{flex-wrap:wrap}
 }
 @media (prefers-reduced-motion:reduce){
-  .dsn-card,.dsn-icon-btn,.dsn-tool,.dsn-swatch,.dsn-dock-main,.dsn-dock-add{transition:none}
+  .dsn-card,.dsn-icon-btn,.dsn-tool,.dsn-swatch,.dsn-dock-main,.dsn-dock-add,.dsn-resize-handle,.dsn-panel-add{transition:none}
   .dsn-swatch:hover{transform:none}
   .dsn-spinner{animation:none}
 }
@@ -2348,6 +2862,31 @@ window.__ModuleLoader__.load({
           StickyNotesLayer,
         ),
       );
+
+      ctx.slots.inject("main", () =>
+        ctx.slots.register(
+          {
+            name: "main",
+            key: PANEL_ID,
+            locale: NS,
+            inject: () => ({ controller }),
+          },
+          StickyNotesPanel,
+        ),
+      );
+
+      ctx.slots.inject("sidebar.panellist", () =>
+        ctx.slots.register(
+          {
+            name: "sidebar.panellist",
+            id: PANEL_ID,
+            order: 40,
+            label: () => ctx.locale.bind(NS)("launcherLabel"),
+            locale: NS,
+          },
+          StickyNotesPanelIcon,
+        ),
+      );
     }
 
     return {
@@ -2356,9 +2895,14 @@ window.__ModuleLoader__.load({
       __internals: {
         NS,
         API_PATH,
+        PANEL_ID,
         CHANNEL_NAME,
         MAX_NOTES,
         MAX_HTML_LENGTH,
+        MIN_NOTE_WIDTH,
+        MAX_NOTE_WIDTH,
+        MIN_NOTE_HEIGHT,
+        MAX_NOTE_HEIGHT,
         DEFAULT_COLOR,
         DEFAULT_WIDTH,
         DEFAULT_HEIGHT,
@@ -2376,10 +2920,15 @@ window.__ModuleLoader__.load({
         isNoteBlank,
         findNotePosition,
         displayCardSize,
+        sizeBoundsForViewport,
+        overlayResizeBounds,
+        noteTextPreview,
         createController,
         StickyNoteCard,
         StickyNotesDock,
         StickyNotesLayer,
+        StickyNotesPanel,
+        StickyNotesPanelIcon,
       },
     };
   },

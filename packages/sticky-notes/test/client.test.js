@@ -175,7 +175,7 @@ test('hex normalization and theme derivation produce readable custom palettes', 
 });
 
 test('sanitizeHtml keeps only allowlisted formatting and drops active content and attributes', () => {
-  const { sanitizeHtml, isNoteBlank } = internals;
+  const { sanitizeHtml, isNoteBlank, noteTextPreview } = internals;
   assert.equal(
     sanitizeHtml(
       '<div style="color:red" onclick="x()"><b>bold</b> <i>it</i> <u>u</u> <strike>s</strike><script>alert(1)</script><img src=x onerror=alert(2)></div>',
@@ -200,6 +200,12 @@ test('sanitizeHtml keeps only allowlisted formatting and drops active content an
   assert.equal(isNoteBlank('<ul><li><br></li></ul>'), true);
   assert.equal(isNoteBlank('<div>memo</div>'), false);
   assert.equal(isNoteBlank('<div>&amp;</div>'), false);
+
+  assert.equal(noteTextPreview('<div><b>买</b>牛奶 &amp; 面包</div>'), '买牛奶 & 面包');
+  assert.equal(noteTextPreview('<div>第一行</div><div>第二行</div>'), '第一行 第二行');
+  assert.equal(noteTextPreview('<div><br></div>'), null);
+  assert.equal(noteTextPreview(null), null);
+  assert.equal(noteTextPreview(`<div>${'长'.repeat(30)}</div>`, 10), `${'长'.repeat(10)}…`);
 });
 
 test('new notes cascade above the dock and all 50 placements stay distinct even on narrow viewports', () => {
@@ -245,7 +251,41 @@ test('new notes cascade above the dock and all 50 placements stay distinct even 
   assert.equal(new Set(shortPlacement.placed.slice(0, 3).map((item) => `${item.x},${item.y}`)).size, 3);
 });
 
-test('controller loads, creates, edits, coalesces saves, and persists coordinates only on commit', async () => {
+test('resize bounds combine the stored limits with the visible viewport', () => {
+  const { sizeBoundsForViewport, overlayResizeBounds } = internals;
+  assert.deepEqual(sizeBoundsForViewport({ width: 1280, height: 800 }), {
+    minWidth: internals.MIN_NOTE_WIDTH,
+    maxWidth: internals.MAX_NOTE_WIDTH,
+    minHeight: internals.MIN_NOTE_HEIGHT,
+    maxHeight: internals.MAX_NOTE_HEIGHT,
+  });
+  assert.deepEqual(sizeBoundsForViewport({ width: 320, height: 480 }), {
+    minWidth: 240,
+    maxWidth: 304,
+    minHeight: 220,
+    maxHeight: 400,
+  });
+  assert.deepEqual(sizeBoundsForViewport({ width: 120, height: 200 }), {
+    minWidth: 240,
+    maxWidth: 240,
+    minHeight: 220,
+    maxHeight: 220,
+  });
+  assert.deepEqual(overlayResizeBounds({ width: 1280, height: 800 }, 956, 398), {
+    minWidth: 240,
+    maxWidth: 316,
+    minHeight: 220,
+    maxHeight: 394,
+  });
+  assert.deepEqual(overlayResizeBounds({ width: 1280, height: 800 }, 8, 8), {
+    minWidth: 240,
+    maxWidth: 480,
+    minHeight: 220,
+    maxHeight: 640,
+  });
+});
+
+test('controller loads, creates, edits, coalesces saves, and persists coordinates and size only on commit', async () => {
   const harness = createFetchHarness();
   let tick = 1000;
   const controller = internals.createController({
@@ -303,10 +343,32 @@ test('controller loads, creates, edits, coalesces saves, and persists coordinate
   assert.equal(harness.posts().at(-1).body.note.y, createdY - 21);
   assert.equal(harness.posts().at(-1).body.baseVersion, 1);
 
+  const postsBeforeResize = harness.posts().length;
+  assert.equal(
+    controller.updateNote(id, { width: 360, height: 380 }, { persist: false, raise: false }),
+    true,
+  );
+  assert.equal(controller.getSnapshot().notes[0].width, 360);
+  assert.equal(controller.getSnapshot().notes[0].height, 380);
+  assert.equal(harness.posts().length, postsBeforeResize, 'resize previews do not hit the network');
+  assert.equal(controller.hasPendingOps(), false, 'resize previews stay local until commit');
+  controller.commitNote(id);
+  await controller.flushNow();
+  assert.equal(harness.posts().at(-1).body.note.width, 360);
+  assert.equal(harness.posts().at(-1).body.note.height, 380);
+  assert.equal(harness.posts().at(-1).body.baseVersion, 2);
+
+  assert.equal(controller.updateNote(id, { width: 9999, height: 1 }), true);
+  assert.equal(controller.getSnapshot().notes[0].width, internals.MAX_NOTE_WIDTH);
+  assert.equal(controller.getSnapshot().notes[0].height, internals.MIN_NOTE_HEIGHT);
+  await controller.flushNow();
+  assert.equal(harness.posts().at(-1).body.note.width, internals.MAX_NOTE_WIDTH);
+  assert.equal(harness.posts().at(-1).body.note.height, internals.MIN_NOTE_HEIGHT);
+
   controller.deleteNote(id);
   assert.equal(controller.getSnapshot().notes.length, 0);
   await controller.flushNow();
-  assert.deepEqual(harness.posts().at(-1).body, { op: 'delete', id, baseVersion: 2 });
+  assert.deepEqual(harness.posts().at(-1).body, { op: 'delete', id, baseVersion: 4 });
   controller.dispose();
 });
 
@@ -575,7 +637,7 @@ test('a stale delete restores the remote edit instead of discarding it', async (
   second.dispose();
 });
 
-test('apply registers dictionaries, the controller lifecycle, and the shell.overlay occupant', async () => {
+test('apply registers dictionaries, the controller lifecycle, the overlay, the main panel, and its sidebar entry', async () => {
   const harness = createFetchHarness();
   const windowObject = {
     innerWidth: 1440,
@@ -598,6 +660,9 @@ test('apply registers dictionaries, the controller lifecycle, and the shell.over
         dictionaries.push({ ns, dicts });
         return () => {};
       },
+      bind() {
+        return (key) => key;
+      },
     },
     slots: {
       inject(name, callback) {
@@ -619,9 +684,10 @@ test('apply registers dictionaries, the controller lifecycle, and the shell.over
   assert.equal(dictionaries.length, 1);
   assert.equal(dictionaries[0].ns, 'sticky-notes');
   assert.deepEqual(Object.keys(dictionaries[0].dicts).sort(), ['en', 'zh']);
-  assert.deepEqual(injections, ['shell.overlay']);
-  assert.equal(registrations.length, 1);
-  const { options, component } = registrations[0];
+  assert.deepEqual(injections, ['shell.overlay', 'main', 'sidebar.panellist']);
+  assert.equal(registrations.length, 3);
+  const overlay = registrations.find((entry) => entry.options.name === 'shell.overlay');
+  const { options, component } = overlay;
   assert.equal(options.name, 'shell.overlay');
   assert.equal(options.id, 'sticky-notes.overlay');
   assert.equal(options.order, 40);
@@ -630,6 +696,22 @@ test('apply registers dictionaries, the controller lifecycle, and the shell.over
   const face = options.inject();
   assert.deepEqual(Object.keys(face), ['controller']);
   assert.equal(typeof face.controller.getSnapshot, 'function');
+
+  const panel = registrations.find((entry) => entry.options.name === 'main');
+  assert.equal(panel.options.key, 'sticky-notes');
+  assert.equal(panel.options.locale, 'sticky-notes');
+  assert.equal(typeof panel.component, 'function');
+  assert.equal(panel.options.inject().controller, face.controller);
+
+  const sidebar = registrations.find((entry) => entry.options.name === 'sidebar.panellist');
+  assert.equal(sidebar.options.id, panel.options.key, 'the sidebar entry addresses the main panel');
+  assert.equal(sidebar.options.order, 40);
+  assert.equal(sidebar.options.locale, 'sticky-notes');
+  assert.equal(typeof sidebar.options.label, 'function');
+  assert.equal(sidebar.options.label(), 'launcherLabel');
+  const icon = sidebar.component({ size: 22, active: true });
+  assert.equal(typeof icon.type, 'function');
+  assert.equal(icon.props.size, 22);
 
   for (const effect of effects.reverse()) {
     if (typeof effect.cleanup === 'function') effect.cleanup();
