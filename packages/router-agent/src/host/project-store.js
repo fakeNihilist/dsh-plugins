@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { join, basename, resolve } from 'node:path';
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { readJson, readJsonLines, readJsonLinesTail, writeBuffer, writeJson, writeJsonLines, appendJsonLine } from './util/json.js';
@@ -12,6 +12,16 @@ import {
 
 const SIDECAR = '.dsh_RA';
 const DAY = 24 * 3600 * 1000;
+/** How long a Host-sent Router prompt can be matched to its task context. */
+const TASK_CONTEXT_TTL = 7 * DAY;
+/** Bound on retained Host task contexts so the sidecar cannot grow forever. */
+const TASK_CONTEXT_LIMIT = 200;
+
+/** Stable lookup key for one exact Host-sent RA prompt. */
+function promptHash(text) {
+  const normalized = String(text ?? '').replace(/\r\n?/g, '\n').trimEnd();
+  return createHash('sha256').update(normalized, 'utf8').digest('hex');
+}
 
 const TERMINAL_PROPOSAL_STATUSES = new Set([
   'confirmed',
@@ -101,6 +111,7 @@ export class ProjectStore {
     this.project = resolve(cwd);
     this.root = join(this.project, SIDECAR);
     this.statePath = join(this.root, 'state.json');
+    this.turnsPath = join(this.root, 'turns.json');
     this.envelopeSecretPath = join(this.root, '.envelope-key');
     this.envelopeSecretValue = null;
     this.envelopeSecretPromise = null;
@@ -318,9 +329,9 @@ export class ProjectStore {
   }
 
   /**
-   * Per-project HMAC key for Host-generated task envelopes. Persisted beside the
-   * sidecar so a queued prompt still verifies after a Host restart, but never
-   * shown to the model or included in session logs.
+   * Legacy per-project HMAC key for signed task envelopes emitted by older
+   * versions. Retained so queued prompts written before the out-of-band
+   * context store still verify after a Host restart.
    */
   async envelopeSecret() {
     if (this.envelopeSecretValue !== null) return this.envelopeSecretValue;
@@ -358,6 +369,98 @@ export class ProjectStore {
     } finally {
       if (this.envelopeSecretPromise === pending) this.envelopeSecretPromise = null;
     }
+  }
+
+  /**
+   * Remember the Host-owned metadata behind one outgoing RA prompt, keyed by
+   * the exact prompt text. The visible user message stays free of internal
+   * markers; `ra_propose` looks this record up by the RA session's latest
+   * message instead of parsing anything from the conversation.
+   *
+   * @param {{ sessionId: string, prompt: string, task: string, composer?: object, attachmentIds?: string[] }} input
+   * @returns {Promise<object | null>} the stored record.
+   */
+  async rememberTaskContext({ sessionId, prompt, task, composer, attachmentIds = [] } = {}) {
+    await this.ensure();
+    const session = String(sessionId ?? '');
+    const text = String(prompt ?? '');
+    if (!session || !text) return null;
+    const createdAt = Date.now();
+    const entry = {
+      sessionId: session,
+      promptHash: promptHash(text),
+      task: String(task ?? ''),
+      composer: {
+        mode: composer?.mode === 'plan' ? 'plan' : 'standard',
+        permissions: ['read-only', 'workspace-write', 'danger-full-access'].includes(composer?.permissions)
+          ? composer.permissions
+          : 'workspace-write',
+        auto: composer?.auto === true,
+      },
+      attachmentIds: Array.isArray(attachmentIds)
+        ? attachmentIds
+            .map((id) => (typeof id === 'string' ? id : id?.id))
+            .filter((id) => typeof id === 'string' && id)
+            .slice(0, 32)
+        : [],
+      createdAt,
+      expiresAt: createdAt + TASK_CONTEXT_TTL,
+    };
+    return withLock(this.root, () =>
+      withFileLock(this.root, async () => {
+        const stored = await readJson(this.turnsPath, null);
+        const current = Array.isArray(stored?.entries) ? stored.entries : [];
+        const entries = current.filter((item) =>
+          item &&
+          typeof item.promptHash === 'string' &&
+          Number(item.expiresAt) > createdAt &&
+          !(item.sessionId === entry.sessionId && item.promptHash === entry.promptHash),
+        );
+        entries.push(entry);
+        await writeJson(this.turnsPath, { version: 1, entries: entries.slice(-TASK_CONTEXT_LIMIT) });
+        return entry;
+      }),
+    );
+  }
+
+  /**
+   * Recover the Host-owned context for one exact user message in an RA
+   * session. Returns null for manual messages and expired entries.
+   *
+   * @param {string} sessionId RA session id.
+   * @param {string} prompt Visible user message text.
+   * @returns {Promise<{ task: string, composer: object, attachmentIds: string[] } | null>}
+   */
+  async taskContextFor(sessionId, prompt) {
+    await this.ensure();
+    const session = String(sessionId ?? '');
+    const text = String(prompt ?? '');
+    if (!session || !text) return null;
+    const hash = promptHash(text);
+    const stored = await readJson(this.turnsPath, null);
+    const entries = Array.isArray(stored?.entries) ? stored.entries : [];
+    const now = Date.now();
+    for (let index = entries.length - 1; index >= 0; index -= 1) {
+      const item = entries[index];
+      if (!item || item.sessionId !== session || item.promptHash !== hash) continue;
+      if (!(Number(item.expiresAt) > now)) return null;
+      const task = typeof item.task === 'string' ? item.task : '';
+      if (!task) return null;
+      return {
+        task,
+        composer: {
+          mode: item.composer?.mode === 'plan' ? 'plan' : 'standard',
+          permissions: ['read-only', 'workspace-write', 'danger-full-access'].includes(item.composer?.permissions)
+            ? item.composer.permissions
+            : 'workspace-write',
+          auto: item.composer?.auto === true,
+        },
+        attachmentIds: Array.isArray(item.attachmentIds)
+          ? item.attachmentIds.filter((id) => typeof id === 'string' && id).slice(0, 32)
+          : [],
+      };
+    }
+    return null;
   }
 
   /**

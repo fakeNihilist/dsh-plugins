@@ -857,15 +857,18 @@ export class RouterService {
   }
 
   /**
-   * The task context of the RA session's latest user message.
+   * The Host-owned task context of the RA session's latest user message.
    *
-   * `found` distinguishes "no user message yet" (fall back to the panel's
-   * active slot) from "a user message without a Host envelope" (a manual chat;
-   * its tool-argument task is more authoritative than a stale active slot).
+   * New prompts are stored out of band in the project sidecar keyed by their
+   * exact text, so the visible conversation contains no marker. Signed
+   * envelopes are still parsed as a compatibility path for prompts emitted by
+   * older versions. `found` distinguishes "no user message yet" (fall back to
+   * the panel's active slot) from a manual RA message without Host context
+   * (its tool-argument task is more authoritative than a stale active slot).
    */
   async latestTaskContext(agent, store) {
     const sessionId = agent?.id ?? agent?.session?.header?.id;
-    if (!sessionId) return { found: false, envelope: null };
+    if (!sessionId) return { found: false, context: null };
     let live = null;
     try {
       live = this.ctx.sessions.get(sessionId);
@@ -876,20 +879,34 @@ export class RouterService {
     try {
       record = await this.reader.read(sessionId, Number(live?.seq) || 0);
     } catch {
-      return { found: false, envelope: null };
+      return { found: false, context: null };
     }
     for (let index = record.events.length - 1; index >= 0; index -= 1) {
       const event = record.events[index];
       if (event.type !== 'user/message' || event.data?.source?.kind !== 'user') continue;
-      const secret = await store?.envelopeSecret?.().catch(() => null) ?? null;
-      return {
-        found: true,
-        envelope: secret
-          ? parseTaskEnvelope(messageText(event.data), { secret, requireSignature: true })
-          : null,
-      };
+      const text = messageText(event.data);
+      let context = null;
+      try {
+        context = await store?.taskContextFor?.(sessionId, text);
+      } catch {
+        context = null;
+      }
+      if (context) return { found: true, context };
+      if (text.includes(ENVELOPE_PREFIX)) {
+        let secret = null;
+        try {
+          secret = await store?.envelopeSecret?.();
+        } catch {
+          secret = null;
+        }
+        const legacy = secret
+          ? parseTaskEnvelope(text, { secret, requireSignature: true })
+          : null;
+        if (legacy) return { found: true, context: legacy };
+      }
+      return { found: true, context: null };
     }
-    return { found: false, envelope: null };
+    return { found: false, context: null };
   }
 
   async pendingFor(store) {
@@ -1238,7 +1255,6 @@ export class RouterService {
           : nextComposer.auto
             ? ['自动执行已开启：可以追问（ask），但追问仍需要用户回答；其余动作会直接执行。']
             : [];
-    const envelopeSecret = await store.envelopeSecret();
     const wrapper = [
       `项目：${store.project}`,
       `用户任务：${text}`,
@@ -1250,8 +1266,14 @@ export class RouterService {
       ...autoLines,
       '',
       '请先用 ra_tree 查看会话；需要时用 ra_brief 看候选会话的分叉边界；然后用 ra_propose 提交提议（分点派发开启且任务确为多点时，每个分点各调用一次）。不要直接回答任务内容。',
-      formatTaskEnvelope({ task: text, composer: nextComposer, attachments, secret: envelopeSecret }),
     ].filter((line) => line !== null).join('\n');
+    await store.rememberTaskContext({
+      sessionId: ra.sessionId,
+      prompt: wrapper,
+      task: text,
+      composer: nextComposer,
+      attachmentIds: attachments,
+    });
     this.activeTasks.set(this.taskKey(store.project), {
       task: text,
       composer: nextComposer,
@@ -1348,18 +1370,18 @@ export class RouterService {
     const policy = autoAskPolicy(state.settings);
     const active = this.activeTask(project);
     const latest = await this.latestTaskContext(agent, store);
-    const envelope = latest.envelope;
+    const hostContext = latest.context;
     const action = args?.action;
     if (!['route', 'fork', 'new', 'ask'].includes(action)) {
       throw new Error('ra_propose.action must be route, fork, new, or ask.');
     }
-    // The delivered message is the user's original task. A Host envelope on
-    // the latest user message wins (it survives queued answers and newer
-    // tasks); a manual RA chat has no envelope, so its tool argument is more
-    // authoritative than a stale panel slot.
-    if (latest.found && !envelope) this.activeTasks.delete(this.taskKey(project));
+    // The delivered message is the user's original task. Host context matched
+    // to the latest user message wins (it survives queued answers and newer
+    // tasks); a manual RA chat has no Host context, so its tool argument is
+    // more authoritative than a stale panel slot.
+    if (latest.found && !hostContext) this.activeTasks.delete(this.taskKey(project));
     const originalTask = String(
-      envelope?.task ?? (latest.found ? args?.task : active?.task) ?? args?.task ?? '',
+      hostContext?.task ?? (latest.found ? args?.task : active?.task) ?? args?.task ?? '',
     ).trim();
     if (action !== 'ask' && !originalTask) throw new Error('ra_propose.task is required for route, fork, and new.');
     let task = originalTask;
@@ -1389,14 +1411,14 @@ export class RouterService {
       splitPoint = true;
     }
     const composer =
-      envelope?.composer ??
+      hostContext?.composer ??
       (latest.found ? state.settings.composer : active?.composer) ??
       state.settings.composer;
-    // The latest Host envelope is durable and wins over a newer/older active
-    // slot; a manual RA chat has no envelope, so only pre-message races fall
-    // back to the active task's attachments.
-    const attachments = envelope
-      ? await this.resolveAttachments(store, envelope.attachmentIds ?? [])
+    // The latest Host-sent context is durable and wins over a newer/older
+    // active slot; a manual RA chat has no Host context, so only pre-message
+    // races fall back to the active task's attachments.
+    const attachments = hostContext
+      ? await this.resolveAttachments(store, hostContext.attachmentIds ?? [])
       : latest.found
         ? []
         : active?.attachments ?? [];
@@ -1873,7 +1895,6 @@ export class RouterService {
     const effectiveTask = String(task ?? current?.task ?? '').trim() || '（沿用当前任务）';
     const effectiveComposer = composer ?? current?.composer ?? state.settings.composer;
     const effectiveAttachments = Array.isArray(attachments) ? attachments : current?.attachments ?? [];
-    const envelopeSecret = await store.envelopeSecret();
     const prompt = [
       `项目：${store.project}`,
       `用户任务：${effectiveTask}`,
@@ -1883,8 +1904,14 @@ export class RouterService {
       line,
       '',
       '请据此继续判断，并用 ra_propose 提交恰好一个提议。',
-      formatTaskEnvelope({ task: effectiveTask, composer: effectiveComposer, attachments: effectiveAttachments, secret: envelopeSecret }),
     ].filter((entry) => entry !== null).join('\n');
+    await store.rememberTaskContext({
+      sessionId: ra.sessionId,
+      prompt,
+      task: effectiveTask,
+      composer: effectiveComposer,
+      attachmentIds: effectiveAttachments,
+    });
     await this.ctx.sessionController.prompt(
       {
         requestId: randomUUID(),
@@ -1922,10 +1949,9 @@ export class RouterService {
       current.status === 'pending' ? { ...current, status: 'executing', claimedAt: Date.now() } : null,
     );
     if (!claimed) throw new HttpError(409, 'proposal-not-pending', '该提议已处理。');
-    // Keep the task the user is answering in the envelope. The RA's latest
-    // user message is the durable source `ra_propose` uses, so answering an
-    // older question cannot silently pick up a newer queued task.
-    const envelopeSecret = await store.envelopeSecret();
+    // Keep the task the user is answering in Host-side turn context. The RA's
+    // latest user message is the durable source `ra_propose` uses, so answering
+    // an older question cannot silently pick up a newer queued task.
     const prompt = [
       `项目：${store.project}`,
       `用户任务：${claimed.task}`,
@@ -1935,9 +1961,15 @@ export class RouterService {
       `用户回答：${value}`,
       '',
       '请据此继续判断，并用 ra_propose 提交恰好一个提议。',
-      formatTaskEnvelope({ task: claimed.task, composer, attachments: claimed.attachments ?? [], secret: envelopeSecret }),
     ].filter((entry) => entry !== null).join('\n');
     try {
+      await store.rememberTaskContext({
+        sessionId: ra.sessionId,
+        prompt,
+        task: claimed.task,
+        composer,
+        attachmentIds: claimed.attachments ?? [],
+      });
       await this.ctx.sessionController.prompt(
         {
           requestId: randomUUID(),
@@ -3016,7 +3048,10 @@ const ENVELOPE_MODES = new Set(['plan', 'standard']);
 const ENVELOPE_PERMISSIONS = new Set(['read-only', 'workspace-write', 'danger-full-access']);
 
 /**
- * Encode one Host-owned task envelope as a single final-looking line.
+ * Encode one legacy Host-owned task envelope as a single final-looking line.
+ *
+ * New prompts no longer emit this marker; task context is stored out of band.
+ * This encoder remains for compatibility tests of old signed envelopes.
  *
  * JSON.stringify escapes newlines, so untrusted task text placed elsewhere in
  * the message cannot create or split this line. Parsing scans from the bottom,
@@ -3053,10 +3088,11 @@ export function formatTaskEnvelope({ task, composer, attachments, secret } = {})
 }
 
 /**
- * Parse and optionally authenticate the last Host-owned task envelope in one
- * RA user message. Production callers pass the project's HMAC secret and
- * `requireSignature`, so pasted text or a manual RA chat message cannot forge
- * auto-execution or permission settings.
+ * Parse and optionally authenticate the last legacy Host-owned task envelope
+ * in one RA user message. Only used to read prompts queued by older versions;
+ * new prompts are matched through the Host sidecar. Callers pass the project's
+ * HMAC secret and `requireSignature`, so pasted text or a manual RA chat
+ * message cannot forge auto-execution or permission settings.
  *
  * @param {string} text Full user message text.
  * @param {{ secret?: string | null, requireSignature?: boolean }} [options]
