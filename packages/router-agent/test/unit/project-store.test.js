@@ -346,3 +346,24 @@ test('uploads round-trip as binary metadata and prune by age', async () => {
     assert.ok(await store.getUploadMeta('fresh'));
   });
 });
+
+test('out-of-band task contexts match exact prompts and survive a store reload', async () => {
+  await withStore(async (store, dir) => {
+    const prompt = 'project: demo\nuser task: Fix login flow\nsettings: workspace-write';
+    const composer = { mode: 'plan', permissions: 'read-only', auto: true };
+    await store.rememberTaskContext({
+      sessionId: 'ra-1',
+      prompt,
+      task: 'Fix login flow',
+      composer,
+      attachmentIds: ['upload-1'],
+    });
+    const expected = { task: 'Fix login flow', composer, attachmentIds: ['upload-1'] };
+    assert.deepEqual(await store.taskContextFor('ra-1', prompt), expected);
+    assert.equal(await store.taskContextFor('ra-1', `${prompt}\ntampered`), null);
+    assert.equal(await store.taskContextFor('ra-2', prompt), null);
+
+    const reloaded = new ProjectStore(dir);
+    assert.deepEqual(await reloaded.taskContextFor('ra-1', prompt), expected);
+  });
+});

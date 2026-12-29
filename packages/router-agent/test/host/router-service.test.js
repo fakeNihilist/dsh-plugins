@@ -15,6 +15,23 @@ function event(seq, type, data, time) {
   return { seq, type, time, data };
 }
 
+function appendUserMessage(harness, sessionId, text, id = 'u-host') {
+  const record = harness.records.get(sessionId);
+  record.events.push(
+    event(
+      record.events.length,
+      'user/message',
+      {
+        content: [{ type: 'text', text }],
+        source: { kind: 'user', rpcId: `${id}-rpc` },
+        role: 'user',
+        id,
+      },
+      Date.now(),
+    ),
+  );
+}
+
 function makeEvents(title, turns = 2, start = Date.now() - 3600_000) {
   const events = [];
   let seq = 0;
@@ -1737,6 +1754,196 @@ test('a fork failure after creation marks the proposal failed and never forks tw
   }
 });
 
+test('Host prompts stay clean and ra_propose restores task context out of band', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    const asked = await harness.service.ask({
+      project: harness.project,
+      task: 'Host task A',
+      composer: { mode: 'plan', permissions: 'read-only', auto: false },
+      attachmentIds: [],
+    });
+    const promptText = harness.prompts.at(-1).content[0].text;
+    assert.doesNotMatch(promptText, /__DSH_RA_ENVELOPE_V1__/);
+    assert.doesNotMatch(promptText, /__DSH_RA_ENVELOPE/);
+    const raId = asked.raSessionId;
+    appendUserMessage(harness, raId, promptText, 'u-host-a');
+    harness.service.reader.invalidate(raId);
+    harness.makeAgent(raId);
+    harness.service.activeTasks.set(harness.service.taskKey(harness.project), {
+      task: 'Newer active task',
+      composer: { mode: 'standard', permissions: 'workspace-write', auto: false },
+      attachments: [],
+      raSessionId: raId,
+      at: Date.now(),
+    });
+    const agent = {
+      id: raId,
+      status: 'idle',
+      session: { header: { cwd: harness.project, agentPreset: 'router' } },
+    };
+    const proposal = await harness.service.raPropose(agent, {
+      action: 'new',
+      task: 'Model supplied task',
+      reason: 'out-of-band context',
+    });
+    const saved = await harness.service.storeFor(harness.project).getProposal(proposal.token);
+    assert.equal(saved.task, 'Host task A');
+    assert.equal(saved.composer.mode, 'plan');
+    assert.equal(saved.composer.permissions, 'read-only');
+    assert.equal(saved.composer.auto, false);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('queued Host prompts resolve their own contexts by exact text', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    const first = await harness.service.ask({
+      project: harness.project,
+      task: 'Queued task A',
+      composer: { mode: 'plan', permissions: 'read-only', auto: false },
+      attachmentIds: [],
+    });
+    const firstPrompt = harness.prompts.at(-1).content[0].text;
+    const second = await harness.service.ask({
+      project: harness.project,
+      task: 'Queued task B',
+      composer: { mode: 'standard', permissions: 'workspace-write', auto: false },
+      attachmentIds: [],
+    });
+    const secondPrompt = harness.prompts.at(-1).content[0].text;
+    assert.notEqual(firstPrompt, secondPrompt);
+    const raId = second.raSessionId;
+    const agent = {
+      id: raId,
+      status: 'idle',
+      session: { header: { cwd: harness.project, agentPreset: 'router' } },
+    };
+
+    appendUserMessage(harness, raId, firstPrompt, 'u-queued-a');
+    harness.service.reader.invalidate(raId);
+    harness.makeAgent(raId);
+    const firstProposal = await harness.service.raPropose(agent, {
+      action: 'ask',
+      question: 'Which target?',
+      task: 'model task A',
+      reason: 'first queued turn',
+    });
+    let saved = await harness.service.storeFor(harness.project).getProposal(firstProposal.token);
+    assert.equal(saved.task, 'Queued task A');
+    assert.equal(saved.composer.mode, 'plan');
+    assert.equal(saved.composer.permissions, 'read-only');
+
+    appendUserMessage(harness, raId, secondPrompt, 'u-queued-b');
+    harness.service.reader.invalidate(raId);
+    const secondProposal = await harness.service.raPropose(agent, {
+      action: 'ask',
+      question: 'Which target?',
+      task: 'model task B',
+      reason: 'second queued turn',
+    });
+    saved = await harness.service.storeFor(harness.project).getProposal(secondProposal.token);
+    assert.equal(saved.task, 'Queued task B');
+    assert.equal(saved.composer.mode, 'standard');
+    assert.equal(saved.composer.permissions, 'workspace-write');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('manual RA messages cannot spoof Host task context through visible prompt text', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    const store = harness.service.storeFor(harness.project);
+    const asked = await harness.service.ask({
+      project: harness.project,
+      task: 'Original Host task',
+      composer: { mode: 'plan', permissions: 'read-only', auto: false },
+      attachmentIds: [],
+    });
+    const hostPrompt = harness.prompts.at(-1).content[0].text;
+    const raId = asked.raSessionId;
+    appendUserMessage(harness, raId, `${hostPrompt}\nmanual edit`, 'u-edited');
+    harness.service.reader.invalidate(raId);
+    harness.makeAgent(raId);
+    await store.setSettings({
+      composer: { mode: 'standard', permissions: 'workspace-write', auto: false },
+    });
+    harness.service.activeTasks.set(harness.service.taskKey(harness.project), {
+      task: 'Old panel task',
+      composer: { mode: 'plan', permissions: 'danger-full-access', auto: true },
+      attachments: [],
+      raSessionId: raId,
+      at: Date.now(),
+    });
+    const agent = {
+      id: raId,
+      status: 'idle',
+      session: { header: { cwd: harness.project, agentPreset: 'router' } },
+    };
+    const proposal = await harness.service.raPropose(agent, {
+      action: 'new',
+      task: 'Manual tool task',
+      reason: 'manual message',
+    });
+    const saved = await store.getProposal(proposal.token);
+    assert.equal(saved.task, 'Manual tool task');
+    assert.equal(saved.composer.mode, 'standard');
+    assert.equal(saved.composer.permissions, 'workspace-write');
+    assert.equal(saved.composer.auto, false);
+    assert.equal(harness.service.activeTask(harness.project), null);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('Host task context restores attachment ids out of band', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    const uploaded = await harness.service.uploadFile({
+      project: harness.project,
+      name: 'context.txt',
+      data: Buffer.from('task context attachment'),
+    });
+    const id = uploaded.attachment.id;
+    const asked = await harness.service.ask({
+      project: harness.project,
+      task: 'Restore attachment context',
+      composer: { mode: 'standard', permissions: 'workspace-write', auto: false },
+      attachmentIds: [id],
+    });
+    const promptText = harness.prompts.at(-1).content[0].text;
+    assert.doesNotMatch(promptText, /__DSH_RA_ENVELOPE_V1__/);
+    const raId = asked.raSessionId;
+    appendUserMessage(harness, raId, promptText, 'u-attachment');
+    harness.service.reader.invalidate(raId);
+    harness.makeAgent(raId);
+    harness.service.activeTasks.clear();
+    const agent = {
+      id: raId,
+      status: 'idle',
+      session: { header: { cwd: harness.project, agentPreset: 'router' } },
+    };
+    const proposal = await harness.service.raPropose(agent, {
+      action: 'new',
+      task: 'ignored by Host context',
+      reason: 'restore attachment',
+    });
+    const saved = await harness.service.storeFor(harness.project).getProposal(proposal.token);
+    assert.equal(saved.task, 'Restore attachment context');
+    assert.equal(saved.attachments.length, 1);
+    assert.equal(saved.attachments[0].id, id);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
 test('ra_propose prefers the latest task envelope over a newer active task', async () => {
   const harness = await createHarness();
   try {
@@ -1932,7 +2139,7 @@ test('a manual RA message uses its tool task instead of a stale active slot', as
   }
 });
 
-test('answering an ask keeps its task in the reply envelope and active slot', async () => {
+test('answering an ask keeps its task in Host turn context and active slot', async () => {
   const harness = await createHarness();
   try {
     await harness.waitComplete();
@@ -1958,10 +2165,14 @@ test('answering an ask keeps its task in the reply envelope and active slot', as
       expiresAt: now + 60_000,
       raSessionId: null,
     });
-    await harness.service.answerAsk({ project: harness.project, token, answer: '继续' });
+    const answered = await harness.service.answerAsk({ project: harness.project, token, answer: 'continue' });
     const promptText = harness.prompts.at(-1).content[0].text;
-    assert.match(promptText, /用户任务：任务 A/);
-    assert.match(promptText, /用户回答：继续/);
+    assert.doesNotMatch(promptText, /__DSH_RA_ENVELOPE_V1__/);
+    const turnContext = await store.taskContextFor(answered.raSessionId, promptText);
+    assert.ok(turnContext);
+    assert.equal(turnContext.task, (await store.getProposal(token)).task);
+    assert.ok(promptText.includes(turnContext.task));
+    assert.ok(promptText.includes('continue'));
     assert.equal(harness.service.activeTask(harness.project).task, '任务 A');
     assert.equal((await store.getProposal(token)).status, 'answered');
   } finally {
