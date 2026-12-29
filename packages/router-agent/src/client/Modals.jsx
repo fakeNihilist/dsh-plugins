@@ -945,17 +945,16 @@ export function HistoryModal({ ra, history, onOpenRA, onClose }) {
   );
 }
 export function CompressModal({ session, onConfirm, onClose }) {
-  const [busy, setBusy] = useState(false);
   const percent = session.context?.percent;
-  const confirm = async () => {
-    setBusy(true);
+  const confirm = () => {
+    if (session.running) return;
+    // Close immediately; the panel tracks per-session loading and locks the
+    // node while the compression request runs in the background.
+    onClose?.();
     try {
-      await onConfirm(session);
-      onClose?.();
+      Promise.resolve(onConfirm?.(session)).catch(() => {});
     } catch {
-      // Parent surfaces the error; keep the dialog open so the user can retry.
-    } finally {
-      setBusy(false);
+      // Parent surfaces the error after the dialog has closed.
     }
   };
   return (
@@ -974,8 +973,8 @@ export function CompressModal({ session, onConfirm, onClose }) {
       <div className="dra-modal-foot">
         <span className="dra-spacer" />
         <button className="dra-btn" type="button" onClick={onClose}>取消</button>
-        <button className="dra-btn dra-btn-primary" type="button" disabled={busy || session.running} onClick={confirm}>
-          {busy ? '压缩中…' : '压缩'}
+        <button className="dra-btn dra-btn-primary" type="button" disabled={session.running} onClick={confirm}>
+          压缩
         </button>
       </div>
     </Mask>

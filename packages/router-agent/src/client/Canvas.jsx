@@ -13,6 +13,7 @@ export function Canvas({
   setView,
   selectedId,
   pendingIds,
+  compactingIds = EMPTY_SET,
   newIds,
   search,
   showTurns = false,
@@ -193,6 +194,7 @@ export function Canvas({
                 node={node}
                 active={active}
                 dim={dimmed(node)}
+                locked={compactingIds.has(node.sessionId)}
                 onActivate={() => onActivateTurn?.(node.sessionId, Number(node.turn))}
               />
             );
@@ -206,6 +208,7 @@ export function Canvas({
               y={node.y}
               selected={selectedId === node.sessionId}
               pending={pendingIds.has(node.sessionId)}
+              compacting={compactingIds.has(node.sessionId)}
               isNew={newIds.has(node.sessionId)}
               dim={dimmed(node)}
               zoom={view.z}

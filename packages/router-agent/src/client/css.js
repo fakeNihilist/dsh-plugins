@@ -228,6 +228,17 @@ export const CSS = `
   box-shadow: 0 8px 20px rgba(0,0,0,.14);
   transition: none;
 }
+.dra-node[data-compacting="true"],
+.dra-node[data-compacting="true"]:hover {
+  cursor: progress;
+  border-color: color-mix(in srgb, var(--dra-accent) 45%, var(--dra-border));
+  box-shadow: 0 1px 3px rgba(0,0,0,.05);
+}
+.dra-node[data-compacting="true"][data-selected="true"],
+.dra-node[data-compacting="true"][data-selected="true"]:hover {
+  border-color: color-mix(in srgb, var(--dra-accent) 55%, var(--dra-border));
+  box-shadow: 0 0 0 2px var(--dra-accent-soft);
+}
 @keyframes dra-flash {
   0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--dra-ok) 55%, transparent); }
   70% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--dra-ok) 0%, transparent); }
@@ -245,6 +256,17 @@ export const CSS = `
   font-weight: 600;
   line-height: 1.35;
   letter-spacing: .1px;
+}
+.dra-node-loading {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 1px;
+  color: var(--dra-accent);
+  font-size: 11.5px;
+  font-weight: 550;
+  white-space: nowrap;
 }
 .dra-node-dot {
   flex: 0 0 auto;
@@ -382,6 +404,13 @@ export const CSS = `
   box-shadow: 0 0 0 2px var(--dra-accent-soft);
 }
 .dra-turn[data-dim="true"] { opacity: .32; }
+.dra-turn[data-locked="true"],
+.dra-turn[data-locked="true"]:hover {
+  cursor: progress;
+  opacity: .55;
+  border-color: var(--dra-border);
+  box-shadow: none;
+}
 .dra-turn-badge {
   flex: 0 0 auto;
   padding: 1px 5px;

@@ -24,6 +24,7 @@ export function Detail({
   onRename,
   onClose,
   canCompress = true,
+  compacting = false,
 }) {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(session.title);
@@ -45,6 +46,7 @@ export function Detail({
             className="dra-input dra-grow"
             value={title}
             autoFocus
+            disabled={compacting}
             onChange={(event) => setTitle(event.target.value)}
             onBlur={commit}
             onKeyDown={(event) => {
@@ -58,7 +60,12 @@ export function Detail({
           />
         ) : (
           <Tip asChild label="双击重命名">
-            <div className="dra-detail-title" onDoubleClick={() => setEditing(true)}>
+            <div
+              className="dra-detail-title"
+              onDoubleClick={() => {
+                if (!compacting) setEditing(true);
+              }}
+            >
               {session.title}
             </div>
           </Tip>
@@ -70,7 +77,7 @@ export function Detail({
         </Tip>
       </div>
       <div className="dra-detail-meta">
-        {session.running ? '运行中' : '空闲'} · {session.turns} 轮 · {session.lastActiveLabel}
+        {compacting ? '压缩中…' : session.running ? '运行中' : '空闲'} · {session.turns} 轮 · {session.lastActiveLabel}
       </div>
       {session.dispatchBlocked ? (
         <div className="dra-detail-blocked" data-dispatch-blocked>
@@ -79,11 +86,11 @@ export function Detail({
       ) : null}
 
       <div className="dra-detail-row">
-        <button className="dra-btn dra-btn-primary dra-grow" type="button" onClick={() => onOpen?.(session.sessionId)}>
+        <button className="dra-btn dra-btn-primary dra-grow" type="button" disabled={compacting} onClick={() => onOpen?.(session.sessionId)}>
           打开会话
         </button>
         {!editing ? (
-          <button className="dra-btn" type="button" onClick={() => setEditing(true)}>
+          <button className="dra-btn" type="button" disabled={compacting} onClick={() => setEditing(true)}>
             重命名
           </button>
         ) : null}
@@ -105,11 +112,15 @@ export function Detail({
             <button
               className="dra-btn dra-btn-sm"
               type="button"
-              disabled={!canCompress || percent === null || percent === undefined}
+              disabled={!canCompress || compacting || percent === null || percent === undefined}
               onClick={() => onCompress?.(session)}
             >
-              <CompressIcon width={12} height={12} />
-              压缩
+              {compacting ? (
+                <span className="dra-spin dra-spin-sm" aria-hidden="true" />
+              ) : (
+                <CompressIcon width={12} height={12} />
+              )}
+              {compacting ? '压缩中…' : '压缩'}
             </button>
           </Tip>
         </div>
@@ -120,6 +131,7 @@ export function Detail({
           <button
             className="dra-btn dra-btn-danger"
             type="button"
+            disabled={compacting}
             onClick={() => onStop?.(session)}
           >
             <StopIcon width={13} height={13} />

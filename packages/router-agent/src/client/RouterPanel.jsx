@@ -18,6 +18,14 @@ import {
 } from './Modals.jsx';
 import { boundsOf, buildLayout, centerOn, clamp, fitSelection } from './layout.js';
 import { collectWorkspaceGroups } from './workspaces.js';
+import {
+  ATTACHMENT_DRAFT_KEY,
+  readAttachmentDrafts,
+  readTaskDrafts,
+  TASK_DRAFT_KEY,
+  writeAttachmentDrafts,
+  writeTaskDrafts,
+} from './drafts.js';
 
 const POLL_MS = 2200;
 const MAX_FILES = 8;
@@ -35,7 +43,23 @@ export function RouterPanel({ openSession }) {
   const [error, setError] = useState(null);
   const [project, setProject] = useState(null);
   const [search, setSearch] = useState('');
-  const [task, setTask] = useState('');
+  const [taskDrafts, setTaskDrafts] = useState(() => readTaskDrafts());
+  const [attachmentDrafts, setAttachmentDrafts] = useState(() => readAttachmentDrafts());
+  const activeProject = data?.selectedProject?.project ?? null;
+  const task = activeProject ? taskDrafts[activeProject] ?? '' : '';
+  const attachments = activeProject ? attachmentDrafts[activeProject] ?? [] : [];
+  const setTaskFor = (projectKey, value) => {
+    if (!projectKey) return;
+    setTaskDrafts((current) => {
+      const next = { ...current };
+      const text = String(value ?? '');
+      if (text) next[projectKey] = text;
+      else delete next[projectKey];
+      writeTaskDrafts(next);
+      return next;
+    });
+  };
+  const setTask = (value) => setTaskFor(activeProject, value);
   const [mode, setMode] = useState('standard');
   const [permissions, setPermissions] = useState('workspace-write');
   const [auto, setAuto] = useState(false);
@@ -48,8 +72,8 @@ export function RouterPanel({ openSession }) {
   const [viewport, setViewport] = useState({ width: 900, height: 700 });
   const [newIds, setNewIds] = useState(() => new Set());
   const [composerTop, setComposerTop] = useState(0);
-  const [attachments, setAttachments] = useState([]);
   const [uploads, setUploads] = useState([]);
+  const [compactingIds, setCompactingIds] = useState(() => new Set());
   const [collapsedTurns, setCollapsedTurns] = useState(() => new Set());
   const [positionDrafts, setPositionDrafts] = useState({});
   const [resetProject, setResetProject] = useState(null);
@@ -60,8 +84,10 @@ export function RouterPanel({ openSession }) {
   const uploadSeq = useRef(0);
   const uploadsRef = useRef(uploads);
   uploadsRef.current = uploads;
-  const attachmentsRef = useRef(attachments);
-  attachmentsRef.current = attachments;
+  const attachmentDraftsRef = useRef(attachmentDrafts);
+  attachmentDraftsRef.current = attachmentDrafts;
+  const compactingRef = useRef(new Set());
+  const activeUploads = uploads.filter((item) => item.project === activeProject);
   const viewportRef = useRef(viewport);
   viewportRef.current = viewport;
   const positionSeq = useRef(new Map());
@@ -85,6 +111,19 @@ export function RouterPanel({ openSession }) {
   const settledTokens = useRef(new Set());
   const modeTouched = useRef(false);
   const permissionsTouched = useRef(false);
+
+  const changeAttachments = useCallback((projectKey, updater) => {
+    if (!projectKey) return;
+    const current = attachmentDraftsRef.current;
+    const previous = current[projectKey] ?? [];
+    const updated = typeof updater === 'function' ? updater(previous) : updater;
+    const next = { ...current };
+    if (Array.isArray(updated) && updated.length > 0) next[projectKey] = updated;
+    else delete next[projectKey];
+    attachmentDraftsRef.current = next;
+    writeAttachmentDrafts(next);
+    setAttachmentDrafts(next);
+  }, []);
 
   const refresh = useCallback(
     async (silent = false) => {
@@ -140,6 +179,17 @@ export function RouterPanel({ openSession }) {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
+  useEffect(() => {
+    const sync = (event) => {
+      if (event.key === TASK_DRAFT_KEY || event.key === null) setTaskDrafts(readTaskDrafts());
+      if (event.key === ATTACHMENT_DRAFT_KEY || event.key === null) {
+        setAttachmentDrafts(readAttachmentDrafts());
+      }
+    };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, []);
+
   // Sync composer defaults once per project. Later polls must not overwrite
   // what the user is typing or selecting.
   useEffect(() => {
@@ -189,7 +239,6 @@ export function RouterPanel({ openSession }) {
   const tree = data?.tree ?? { sessions: [], edges: [], roots: [], trackedCount: 0 };
   const layoutMode = data?.settings?.layout === 'horizontal' ? 'horizontal' : 'vertical';
   const showTurns = !!data?.settings?.showTurns;
-  const activeProject = data?.selectedProject?.project ?? null;
   const positions = useMemo(() => {
     if (resetProject && resetProject === activeProject) return {};
     const merged = { ...(data?.positions ?? {}) };
@@ -252,7 +301,9 @@ export function RouterPanel({ openSession }) {
   const addFiles = useCallback(async (files) => {
     const project = dataRef.current?.selectedProject?.project;
     if (!project || !Array.isArray(files) || files.length === 0) return;
-    const room = Math.max(0, MAX_FILES - attachmentsRef.current.length - uploadsRef.current.length);
+    const savedCount = attachmentDraftsRef.current[project]?.length ?? 0;
+    const pendingCount = uploadsRef.current.filter((item) => item.project === project).length;
+    const room = Math.max(0, MAX_FILES - savedCount - pendingCount);
     if (room === 0) {
       setToast(`最多 ${MAX_FILES} 个附件。`);
       return;
@@ -273,6 +324,7 @@ export function RouterPanel({ openSession }) {
     const pending = picked.map((file) => ({
       key: `upload-${(uploadSeq.current += 1)}`,
       name: file.name,
+      project,
     }));
     setUploads((current) => [...current, ...pending]);
     for (let index = 0; index < picked.length; index += 1) {
@@ -280,19 +332,25 @@ export function RouterPanel({ openSession }) {
       const marker = pending[index];
       try {
         const result = await apiUpload(project, file);
-        if (dataRef.current?.selectedProject?.project === project) {
-          setAttachments((current) => [...current, result.attachment]);
-        }
+        changeAttachments(project, (current) => {
+          if (!result?.attachment?.id || current.some((item) => item.id === result.attachment.id)) {
+            return current;
+          }
+          return current.length >= MAX_FILES ? current : [...current, result.attachment];
+        });
       } catch (reason) {
-        setToast(reason?.message ?? '附件上传失败。');
+        if (dataRef.current?.selectedProject?.project === project) {
+          setToast(reason?.message ?? '附件上传失败。');
+        }
       } finally {
         setUploads((current) => current.filter((item) => item.key !== marker.key));
       }
     }
-  }, []);
+  }, [changeAttachments]);
   const removeAttachment = useCallback((id) => {
-    setAttachments((current) => current.filter((item) => item.id !== id));
-  }, []);
+    const project = dataRef.current?.selectedProject?.project;
+    changeAttachments(project, (current) => current.filter((item) => item.id !== id));
+  }, [changeAttachments]);
   const selected = useMemo(
     () => tree.sessions.find((row) => row.sessionId === selectedId) ?? null,
     [tree.sessions, selectedId],
@@ -476,7 +534,7 @@ export function RouterPanel({ openSession }) {
   // Files can be dropped anywhere on the panel; the drag depth counter keeps
   // the overlay visible while the pointer crosses child elements.
   const filesAvailable = data?.probe?.fileUploads !== false;
-  const canAcceptDrop = filesAvailable && !disabled && !busy && uploads.length === 0;
+  const canAcceptDrop = filesAvailable && !disabled && !busy && activeUploads.length === 0;
   const dropAllowed = useRef(false);
   dropAllowed.current = canAcceptDrop;
   const hasDraggedFiles = (event) =>
@@ -666,13 +724,14 @@ export function RouterPanel({ openSession }) {
   };
 
   const send = async () => {
+    const sourceProject = data?.selectedProject?.project;
     const text = task.trim();
     const attachmentIds = attachments.map((item) => item.id);
-    if ((!text && attachmentIds.length === 0) || disabled || uploads.length > 0) return;
+    if (!sourceProject || (!text && attachmentIds.length === 0) || disabled || activeUploads.length > 0) return;
     try {
       await run(
         () => apiOp('ask', {
-          project: data.selectedProject.project,
+          project: sourceProject,
           task: text,
           attachmentIds,
           composer: { mode, permissions, auto },
@@ -681,21 +740,22 @@ export function RouterPanel({ openSession }) {
       );
       // Only drop the draft once the Host accepted it; a failed send keeps
       // the user's text and attachments for a retry.
-      setTask('');
-      setAttachments([]);
+      setTaskFor(sourceProject, '');
+      changeAttachments(sourceProject, []);
     } catch {
       // run() already surfaced the error.
     }
   };
 
   const manualSend = async (action, atSeq) => {
+    const sourceProject = data?.selectedProject?.project;
     const text = task.trim();
     const attachmentIds = attachments.map((item) => item.id);
-    if ((!text && attachmentIds.length === 0) || !selected || disabled || uploads.length > 0) return;
+    if (!sourceProject || (!text && attachmentIds.length === 0) || !selected || disabled || activeUploads.length > 0) return;
     try {
       await run(async () => {
         const response = await apiOp('manual', {
-          project: data.selectedProject.project,
+          project: sourceProject,
           task: text,
           attachmentIds,
           action,
@@ -718,8 +778,8 @@ export function RouterPanel({ openSession }) {
         }
         return response;
       }, action === 'fork' ? '已分叉' : action === 'new' ? '已新建' : '已发送');
-      setTask('');
-      setAttachments([]);
+      setTaskFor(sourceProject, '');
+      changeAttachments(sourceProject, []);
     } catch {
       // run() already surfaced the error and the task stays in the composer
       // because the dispatch did not happen.
@@ -856,10 +916,30 @@ export function RouterPanel({ openSession }) {
   };
 
   const compress = async (session) => {
-    await run(
-      () => apiOp('compress', { project: data.selectedProject.project, sessionId: session.sessionId }),
-      '上下文压缩完成。',
-    );
+    const projectKey = data?.selectedProject?.project;
+    const sessionId = session?.sessionId;
+    if (!projectKey || !sessionId || compactingRef.current.has(sessionId)) return;
+    compactingRef.current.add(sessionId);
+    setCompactingIds((current) => new Set(current).add(sessionId));
+    try {
+      // Compression can be slow; unlike run(), it must not hold the global
+      // busy flag (which would disable the composer and label it "sending").
+      await apiOp('compress', { project: projectKey, sessionId });
+      setToast('上下文压缩完成。');
+      await refresh(true);
+    } catch (reason) {
+      setError(reason);
+      setToast(reason?.message ?? '压缩失败。');
+      await refresh(true);
+    } finally {
+      compactingRef.current.delete(sessionId);
+      setCompactingIds((current) => {
+        if (!current.has(sessionId)) return current;
+        const next = new Set(current);
+        next.delete(sessionId);
+        return next;
+      });
+    }
   };
 
   const stop = async (session) => {
@@ -1066,6 +1146,7 @@ export function RouterPanel({ openSession }) {
             setView={setView}
             selectedId={selectedId}
             pendingIds={pendingIds}
+            compactingIds={compactingIds}
             newIds={newIds}
             search={search}
             showTurns={showTurns}
@@ -1108,10 +1189,13 @@ export function RouterPanel({ openSession }) {
           <Detail
             session={selected}
             onOpen={(id) => openSession?.(id)}
-            onCompress={(session) => setModal({ type: 'compress', session })}
+            onCompress={(session) => {
+              if (!compactingRef.current.has(session.sessionId)) setModal({ type: 'compress', session });
+            }}
             onStop={(session) => setModal({ type: 'stop', session })}
             onRename={rename}
             onClose={() => selectSession(null)}
+            compacting={compactingIds.has(selected.sessionId)}
             canCompress={data?.probe?.compact !== false}
           />
         ) : null}
@@ -1188,7 +1272,6 @@ export function RouterPanel({ openSession }) {
                 onChange={(next) => {
                   setProject(next);
                   selectSession(null);
-                  setAttachments([]);
                   setCollapsedTurns(new Set());
                   fitKey.current = '';
                 }}
@@ -1227,7 +1310,7 @@ export function RouterPanel({ openSession }) {
             planAvailable={data?.probe?.planMode !== false}
             permissionAvailable={data?.probe?.permissionPresets !== false}
             attachments={attachments}
-            uploads={uploads}
+            uploads={activeUploads}
             onAddFiles={addFiles}
             onRemoveAttachment={removeAttachment}
             filesAvailable={filesAvailable}
