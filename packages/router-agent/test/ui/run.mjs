@@ -2458,6 +2458,9 @@ async function main() {
       { viewBox: '0 0 1024 1024', paths: 2 },
       'detail compress icon comes from the supplied SVG',
     );
+    const compressNodeId = await evaluate(`(() => [...document.querySelectorAll('.dra-node')]
+      .find((item) => item.querySelector('.dra-node-title')?.textContent === '登录页表单校验')?.dataset.sessionId ?? '')()`);
+    assert.ok(compressNodeId, 'the selected Session for compression is addressable');
     await evaluate(`(() => {
       const button = [...document.querySelectorAll('.dra-detail button')].find((item) => item.textContent.includes('压缩'));
       button?.click();
@@ -2467,7 +2470,120 @@ async function main() {
     assert.match(compressText, /200k/);
     assert.match(compressText, /压缩上下文/);
     await screenshot('08-compress');
-    await evaluate("document.querySelector('.dra-modal-head button[aria-label=\\\"关闭\\\"]')?.click()");
+    // Confirming closes the dialog immediately. The host request is held open
+    // here so the node must already show its loading lock before completion.
+    await evaluate(`(() => {
+      const nativeFetch = window.fetch.bind(window);
+      window.__raCompressCalls = 0;
+      window.__raRestoreFetch = () => { window.fetch = nativeFetch; };
+      window.fetch = (...args) => {
+        const [url, init] = args;
+        let op = '';
+        if (String(url).includes('/api/router/api') && typeof init?.body === 'string') {
+          try { op = JSON.parse(init.body).op; } catch {}
+        }
+        if (op === 'compress') {
+          window.__raCompressHeld = true;
+          window.__raCompressCalls += 1;
+          return new Promise((resolve) => {
+            window.__raReleaseCompress = () => resolve(new Response(JSON.stringify({ ok: true, context: null }), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            }));
+          });
+        }
+        return nativeFetch(...args);
+      };
+    })()`);
+    await evaluate(`(() => {
+      const button = [...document.querySelectorAll('.dra-modal-foot button')]
+        .find((item) => item.textContent.trim() === '压缩');
+      button?.click();
+    })()`);
+    await waitFor(evaluate, "!document.querySelector('.dra-modal') && window.__raCompressHeld === true", 1500);
+    const compactingState = await evaluate(`(() => {
+      const node = document.querySelector('.dra-node[data-session-id=${JSON.stringify(compressNodeId)}]');
+      const detail = document.querySelector('.dra-detail');
+      const buttons = [...(detail?.querySelectorAll('button') ?? [])];
+      return {
+        calls: window.__raCompressCalls,
+        compacting: node?.dataset.compacting,
+        busy: node?.getAttribute('aria-busy'),
+        disabled: node?.getAttribute('aria-disabled'),
+        tabIndex: node?.tabIndex,
+        loadingText: node?.querySelector('.dra-node-loading')?.textContent ?? '',
+        spinner: !!node?.querySelector('.dra-node-loading .dra-spin'),
+        detailText: detail?.innerText ?? '',
+        compressDisabled: buttons.find((item) => item.textContent.includes('压缩'))?.disabled,
+        openDisabled: buttons.find((item) => item.textContent.trim() === '打开会话')?.disabled,
+        renameDisabled: buttons.find((item) => item.textContent.trim() === '重命名')?.disabled,
+        stopDisabled: buttons.find((item) => item.textContent.trim() === '不再跟踪')?.disabled,
+        sendLabel: document.querySelector('[data-send]')?.textContent.trim() ?? '',
+        attachDisabled: document.querySelector('[data-attach]')?.disabled,
+        left: node?.style.left ?? '',
+        top: node?.style.top ?? '',
+      };
+    })()`);
+    assert.equal(compactingState.calls, 1, 'confirming requests compression once');
+    assert.equal(compactingState.compacting, 'true', 'the node enters loading before compression completes');
+    assert.equal(compactingState.busy, 'true');
+    assert.equal(compactingState.disabled, 'true');
+    assert.equal(compactingState.tabIndex, -1);
+    assert.match(compactingState.loadingText, /压缩中/);
+    assert.equal(compactingState.spinner, true, 'the node shows a loading spinner');
+    assert.match(compactingState.detailText, /压缩中/);
+    assert.equal(compactingState.compressDisabled, true, 'compression cannot be requested again while pending');
+    assert.equal(compactingState.openDisabled, true);
+    assert.equal(compactingState.renameDisabled, true);
+    assert.equal(compactingState.stopDisabled, true);
+    assert.equal(compactingState.sendLabel, '发送', 'compression does not hold the global busy state');
+    assert.equal(compactingState.attachDisabled, false, 'the composer stays usable while one node is compacting');
+    await screenshot('08-compress-pending');
+
+    const compactNodeBox = await evaluate(`(() => {
+      const rect = document.querySelector('.dra-node[data-session-id=${JSON.stringify(compressNodeId)}]')?.getBoundingClientRect();
+      return rect ? { x: rect.x + rect.width / 2, y: rect.y + 24 } : null;
+    })()`);
+    assert.ok(compactNodeBox, 'the compacting node is visible');
+    await browser.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: compactNodeBox.x, y: compactNodeBox.y, button: 'left', buttons: 1, clickCount: 1 });
+    await browser.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: compactNodeBox.x + 56, y: compactNodeBox.y + 42, button: 'left', buttons: 1 });
+    await browser.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: compactNodeBox.x + 56, y: compactNodeBox.y + 42, button: 'left', buttons: 0, clickCount: 1 });
+    await sleep(160);
+    const afterLockedDrag = await evaluate(`(() => {
+      const node = document.querySelector('.dra-node[data-session-id=${JSON.stringify(compressNodeId)}]');
+      return {
+        left: node?.style.left ?? '',
+        top: node?.style.top ?? '',
+        loading: node?.dataset.compacting,
+      };
+    })()`);
+    assert.equal(afterLockedDrag.loading, 'true', 'the node stays loading after an attempted drag');
+    assert.equal(afterLockedDrag.left, compactingState.left, 'a compacting node cannot be dragged horizontally');
+    assert.equal(afterLockedDrag.top, compactingState.top, 'a compacting node cannot be dragged vertically');
+    const otherCompressCandidate = await evaluate(`(() => [...document.querySelectorAll('.dra-node')]
+      .find((item) => item.dataset.sessionId !== ${JSON.stringify(compressNodeId)} && item.dataset.compacting !== 'true')
+      ?.dataset.sessionId ?? '')()`);
+    assert.ok(otherCompressCandidate, 'another node stays operable during compression');
+    await evaluate(`document.querySelector('.dra-node[data-session-id=${JSON.stringify(otherCompressCandidate)}]')?.click()`);
+    await waitFor(evaluate, `document.querySelector('.dra-node[data-selected="true"]')?.dataset.sessionId === ${JSON.stringify(otherCompressCandidate)}`, 2000);
+    await evaluate(`(() => {
+      const node = document.querySelector('.dra-node[data-session-id=${JSON.stringify(compressNodeId)}]');
+      node?.click();
+      node?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    })()`);
+    await sleep(100);
+    assert.equal(
+      await evaluate("document.querySelector('.dra-node[data-selected=\"true\"]')?.dataset.sessionId ?? ''"),
+      otherCompressCandidate,
+      'a compacting node ignores click and keyboard selection',
+    );
+    await evaluate("window.__raReleaseCompress?.(); window.__raRestoreFetch?.();");
+    await waitFor(evaluate, "!document.querySelector('.dra-node[data-compacting=\"true\"]')", 5000);
+    assert.equal(
+      await evaluate(`document.querySelector('.dra-node[data-session-id=${JSON.stringify(compressNodeId)}]')?.dataset.compacting`),
+      'false',
+      'the node unlocks after the compression request settles',
+    );
     // Compressing selected the node; clear the manual target so auto mode is
     // enabled again for the next check.
     await evaluate("document.querySelector('.dra-manual-clear')?.click()");
@@ -3023,6 +3139,165 @@ async function main() {
       await evaluate("document.querySelector('[data-composer-input]')?.value ?? ''"),
       seedTask,
       'cancelling a proposal restores its original task to the composer',
+    );
+
+    // Composer text is a per-workspace draft. Switching workspaces swaps the
+    // restored text; leaving and reopening the Router panel keeps both drafts.
+    const pickWorkspace = async (label) => {
+      await evaluate("document.querySelector('.dra-project .dra-select-trigger')?.click()");
+      await waitFor(evaluate, "!!document.querySelector('.dra-select-pop [role=\"option\"]')", 4000);
+      await evaluate(`(() => {
+        const option = [...document.querySelectorAll('.dra-select-pop [role="option"]')]
+          .find((item) => item.querySelector('.dra-select-option-label')?.textContent === ${JSON.stringify(label)});
+        option?.click();
+      })()`);
+    };
+    const otherDraft = '   另一个工作区的草稿\n第二行保持原样 ';
+    await pickWorkspace('dsh-ra-ui-other');
+    await waitFor(evaluate, "document.querySelectorAll('.dra-node').length === 1", 8000);
+    assert.equal(await evaluate("document.querySelector('[data-composer-input]')?.value ?? ''"), '', 'a workspace without a draft starts empty');
+    await evaluate(`(() => {
+      const input = document.querySelector('[data-composer-input]');
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(input, ${JSON.stringify(otherDraft)});
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await sleep(180);
+    const storedDrafts = await evaluate(`(() => {
+      const raw = localStorage.getItem('dsh-router-agent:task-drafts:v1');
+      if (!raw) return null;
+      try { return JSON.parse(raw); } catch { return null; }
+    })()`);
+    assert.equal(storedDrafts?.version, 1);
+    const storedByProject = Object.fromEntries(
+      Object.entries(storedDrafts?.drafts ?? {}).map(([key, value]) => [String(key).replaceAll('\\', '/').toLowerCase(), value]),
+    );
+    assert.equal(storedByProject[PROJECT.toLowerCase()], seedTask, 'first workspace draft is stored');
+    assert.equal(storedByProject[OTHER.toLowerCase()], otherDraft, 'other workspace draft is stored separately');
+
+    await pickWorkspace('dsh-ra-ui-test');
+    await waitFor(evaluate, "document.querySelectorAll('.dra-node').length >= 13", 8000);
+    await sleep(180);
+    assert.equal(await evaluate("document.querySelector('[data-composer-input]')?.value ?? ''"), seedTask, 'switching back restores the first workspace draft');
+    await pickWorkspace('dsh-ra-ui-other');
+    await waitFor(evaluate, "document.querySelectorAll('.dra-node').length === 1", 8000);
+    await sleep(180);
+    assert.equal(await evaluate("document.querySelector('[data-composer-input]')?.value ?? ''"), otherDraft, 'switching to the other workspace restores its own draft');
+
+    // Uploaded attachments are draft state too: each workspace keeps its own
+    // chips and both restore after switching or leaving the panel.
+    const uploadDraftFile = async (name, content) => {
+      const started = await evaluate(`(() => {
+        const input = document.querySelector('[data-file-input]');
+        if (!input) return false;
+        const file = new File([${JSON.stringify(content)}], ${JSON.stringify(name)}, { type: 'text/plain' });
+        const transfer = new DataTransfer();
+        transfer.items.add(file);
+        input.files = transfer.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      })()`);
+      assert.equal(started, true, 'the attachment input is available');
+      await waitFor(
+        evaluate,
+        "document.querySelectorAll('.dra-composer-files .dra-file-chip[data-file-id]').length === 1 && !document.querySelector('.dra-composer-files [data-uploading=\"true\"]')",
+        8000,
+      );
+    };
+    const visibleAttachmentDrafts = async () => evaluate(`(() => [...document.querySelectorAll('.dra-composer-files .dra-file-chip[data-file-id]')]
+      .map((chip) => ({
+        id: chip.dataset.fileId ?? '',
+        name: chip.querySelector('.dra-file-name')?.textContent ?? '',
+      })))()`);
+    assert.deepEqual(await visibleAttachmentDrafts(), [], 'the other workspace starts without attachments');
+    await uploadDraftFile('另一个附件.txt', 'other attachment');
+    const otherFiles = await visibleAttachmentDrafts();
+    assert.equal(otherFiles.length, 1);
+    assert.equal(otherFiles[0].name, '另一个附件.txt');
+
+    await pickWorkspace('dsh-ra-ui-test');
+    await waitFor(evaluate, "document.querySelectorAll('.dra-node').length >= 13", 8000);
+    await sleep(180);
+    assert.equal(await evaluate("document.querySelector('[data-composer-input]')?.value ?? ''"), seedTask, 'the first workspace text is unchanged by the attachment draft');
+    assert.deepEqual(await visibleAttachmentDrafts(), [], 'the first workspace does not show the other workspace attachment');
+    await uploadDraftFile('草稿附件.txt', 'first attachment');
+    const firstFiles = await visibleAttachmentDrafts();
+    assert.equal(firstFiles.length, 1);
+    assert.equal(firstFiles[0].name, '草稿附件.txt');
+    const storedAttachmentDrafts = await evaluate(`(() => {
+      const raw = localStorage.getItem('dsh-router-agent:attachment-drafts:v1');
+      if (!raw) return null;
+      try { return JSON.parse(raw); } catch { return null; }
+    })()`);
+    assert.equal(storedAttachmentDrafts?.version, 1);
+    const attachmentsByProject = Object.fromEntries(
+      Object.entries(storedAttachmentDrafts?.drafts ?? {}).map(([key, value]) => [String(key).replaceAll('\\', '/').toLowerCase(), value]),
+    );
+    assert.deepEqual(attachmentsByProject[PROJECT.toLowerCase()]?.map((item) => item.name), ['草稿附件.txt']);
+    assert.deepEqual(attachmentsByProject[OTHER.toLowerCase()]?.map((item) => item.name), ['另一个附件.txt']);
+    assert.equal(attachmentsByProject[PROJECT.toLowerCase()]?.[0]?.id, firstFiles[0].id);
+    assert.deepEqual(
+      Object.keys(attachmentsByProject[PROJECT.toLowerCase()]?.[0] ?? {}).sort(),
+      ['id', 'name', 'size', 'type'],
+      'only attachment references and display metadata are stored',
+    );
+
+    await pickWorkspace('dsh-ra-ui-other');
+    await waitFor(evaluate, "document.querySelectorAll('.dra-node').length === 1", 8000);
+    await sleep(180);
+    assert.deepEqual(
+      (await visibleAttachmentDrafts()).map((item) => item.id),
+      [otherFiles[0].id],
+      'switching workspaces restores the other workspace attachment',
+    );
+    await pickWorkspace('dsh-ra-ui-test');
+    await waitFor(evaluate, "document.querySelectorAll('.dra-node').length >= 13", 8000);
+    await sleep(180);
+    assert.deepEqual(
+      (await visibleAttachmentDrafts()).map((item) => item.id),
+      [firstFiles[0].id],
+      'switching back restores the first workspace attachment',
+    );
+    await pickWorkspace('dsh-ra-ui-other');
+    await waitFor(evaluate, "document.querySelectorAll('.dra-node').length === 1", 8000);
+    await sleep(180);
+
+    const leftPanel = await evaluate(`(() => {
+      const target = [...document.querySelectorAll('button, [role="button"], [role="tab"], a')]
+        .find((item) => (item.getAttribute('aria-label') || item.textContent || '').trim() === '插件');
+      if (!target) return false;
+      target.click();
+      return true;
+    })()`);
+    assert.equal(leftPanel, true, 'can navigate away from the Router panel');
+    await waitFor(evaluate, "!document.querySelector('.dra')", 5000);
+    const returned = await evaluate(`(() => {
+      const target = [...document.querySelectorAll('button, [role="button"], [role="tab"], a')]
+        .find((item) => (item.getAttribute('aria-label') || item.textContent || '').trim() === 'Router');
+      if (!target) return false;
+      target.click();
+      return true;
+    })()`);
+    assert.equal(returned, true, 'can return to the Router panel');
+    await waitFor(evaluate, "!!document.querySelector('[data-composer-input]')", 10000);
+    await waitFor(evaluate, "(document.querySelector('.dra-project .dra-select-value')?.textContent ?? '').startsWith('dsh-ra-ui-')", 10000);
+    await sleep(200);
+    const reopenedDraftState = await evaluate(`(() => ({
+      workspace: document.querySelector('.dra-project .dra-select-value')?.textContent ?? '',
+      text: document.querySelector('[data-composer-input]')?.value ?? '',
+    }))()`);
+    assert.ok(['dsh-ra-ui-test', 'dsh-ra-ui-other'].includes(reopenedDraftState.workspace));
+    assert.equal(
+      reopenedDraftState.text,
+      reopenedDraftState.workspace === 'dsh-ra-ui-other' ? otherDraft : seedTask,
+      'reopening the panel restores the draft of its selected workspace',
+    );
+    const reopenedFiles = await visibleAttachmentDrafts();
+    const expectedReopenedFiles = reopenedDraftState.workspace === 'dsh-ra-ui-other' ? otherFiles : firstFiles;
+    assert.deepEqual(
+      reopenedFiles.map((item) => item.id),
+      expectedReopenedFiles.map((item) => item.id),
+      'reopening the panel restores the attachments of its selected workspace',
     );
 
     assert.deepEqual(errors, [], `console errors: ${JSON.stringify(errors)}`);
