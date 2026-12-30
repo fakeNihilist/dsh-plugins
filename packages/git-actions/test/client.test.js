@@ -123,6 +123,16 @@ async function openController() {
   return { controller, ...deferred, api: loadClient().api };
 }
 
+function memoryStorage(initial = {}) {
+  const values = new Map(Object.entries(initial));
+  return {
+    values,
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, String(value)),
+    removeItem: (key) => values.delete(key),
+  };
+}
+
 test('dictionaries cover every key in both languages and name the three required parameter pairs', () => {
   const { api, definition } = loadClient();
   assert.equal(definition.id, 'dsh-plugin-git-actions');
@@ -162,6 +172,71 @@ test('errorMessage localizes new planning/upload errors and keeps technical deta
   assert.equal(api.errorMessage(enT, { code: 'llm_failed', detail: 'rate limited' }), 'Could not generate commit information: rate limited');
   assert.equal(api.errorMessage(enT, { code: 'session_busy', detail: 'ignored' }), 'The current session is busy; try again shortly');
   assert.equal(api.errorMessage(enT, { code: 'timeout' }), 'The operation timed out; try again shortly');
+});
+
+test('parameter choices persist to storage, seed new Sessions, and survive controller recreation', async () => {
+  const { api } = loadClient();
+  const storage = memoryStorage();
+  const first = makeDeferredFetch();
+  const controller = api.createController({ fetchImpl: first.fetchImpl, storage });
+  controller.mountSession('s1');
+  controller.togglePanel('s1');
+  first.calls[0].resolve(STATUS);
+  await settle();
+
+  controller.setParams('s1', { mode: 'upload', grouping: 'batch', language: 'en' });
+  const expected = { mode: 'upload', grouping: 'batch', language: 'en' };
+  assert.deepEqual(stateOf(controller).params, expected);
+  assert.deepEqual(JSON.parse(storage.getItem(api.PARAMS_STORAGE_KEY)), expected, 'all three choices are stored using valid enum values');
+
+  controller.mountSession('s2');
+  controller.togglePanel('s2');
+  assert.deepEqual(stateOf(controller, 's2').params, expected, 'another Session started by the same controller inherits the remembered choices');
+  first.calls[1].resolve(STATUS);
+  await settle();
+  controller.dispose();
+
+  const second = makeDeferredFetch();
+  const recreated = api.createController({ fetchImpl: second.fetchImpl, storage });
+  recreated.mountSession('s1');
+  recreated.togglePanel('s1');
+  assert.deepEqual(stateOf(recreated).params, expected, 'a recreated controller restores the choices after reload');
+  second.calls[0].resolve(STATUS);
+  await settle();
+  recreated.dispose();
+});
+
+test('stored parameters validate field by field and storage failures never block the current choice', async () => {
+  const { api } = loadClient();
+  const storage = memoryStorage({
+    [api.PARAMS_STORAGE_KEY]: JSON.stringify({ mode: 'upload', grouping: 'rerun', language: 'en' }),
+  });
+  const deferred = makeDeferredFetch();
+  const controller = api.createController({ fetchImpl: deferred.fetchImpl, storage });
+  controller.mountSession('s1');
+  controller.togglePanel('s1');
+  deferred.calls[0].resolve(STATUS);
+  await settle();
+  assert.deepEqual(stateOf(controller).params, { mode: 'upload', grouping: 'single', language: 'en' }, 'valid remembered fields survive while an invalid field falls back');
+
+  controller.setParams('s1', { grouping: 'single', mode: 'commit', language: 'zh' });
+  assert.deepEqual(JSON.parse(storage.getItem(api.PARAMS_STORAGE_KEY)), { mode: 'commit', grouping: 'single', language: 'zh' });
+  controller.dispose();
+
+  const broken = {
+    getItem() { throw new Error('storage unavailable'); },
+    setItem() { throw new Error('storage full'); },
+  };
+  const fallbackFetch = makeDeferredFetch();
+  const fallback = api.createController({ fetchImpl: fallbackFetch.fetchImpl, storage: broken });
+  fallback.mountSession('s1');
+  fallback.togglePanel('s1');
+  fallbackFetch.calls[0].resolve(STATUS);
+  await settle();
+  assert.deepEqual(stateOf(fallback).params, api.DEFAULT_PARAMS);
+  assert.doesNotThrow(() => fallback.setParams('s1', { mode: 'upload', grouping: 'batch', language: 'en' }));
+  assert.deepEqual(stateOf(fallback).params, { mode: 'upload', grouping: 'batch', language: 'en' }, 'the in-memory preference still changes when storage is unavailable');
+  fallback.dispose();
 });
 
 test('entry toggles one panel at a time, refreshes branch status, and keeps mounted sessions alive', async () => {

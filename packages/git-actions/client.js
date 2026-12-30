@@ -31,12 +31,17 @@ window.__ModuleLoader__.load({
       upload: 200_000,
     });
 
-    const DEFAULT_PARAMS = Object.freeze({ mode: "commit", grouping: "single", language: "zh" });
+    const DEFAULT_PARAMS = Object.freeze({
+      mode: "commit",
+      grouping: "single",
+      language: "zh",
+    });
     const VALID_PARAMS = Object.freeze({
       mode: new Set(["commit", "upload"]),
       grouping: new Set(["single", "batch"]),
       language: new Set(["zh", "en"]),
     });
+    const PARAMS_STORAGE_KEY = "dsh.git-actions.params";
 
     //#region dictionaries
 
@@ -69,12 +74,11 @@ window.__ModuleLoader__.load({
       executingUploadTitle: "正在提交并上传当前分支…",
       uploadingBranchTitle: "正在上传当前分支…",
       planNoChangesInfo: "无待提交更改；确认后上传当前分支。",
+      previewBatchCount: "共 {count} 批",
       batchTitle: "第 {index} 批",
       singleTitle: "提交文案",
-      fileCount: "共 {count} 个文件",
-      filesSummary: "涉及 {count} 个文件",
-      messageLabel: "提交信息",
-      messagePlaceholder: "输入提交信息",
+      filesSummary: "{count}个文件",
+      messagePlaceholder: "输入提交文案",
       regenerateButton: "重新生成",
       regenerateTitle: "重新生成提交文案",
       regenerateConfirmTitle: "再次点击将覆盖手动修改的文案",
@@ -91,7 +95,8 @@ window.__ModuleLoader__.load({
       resultUploadOnlyFailedTitle: "上传失败",
       resultUploadOnlyTitle: "上传完成",
       resultOnlyCommittedLocal: "共 {count} 个提交仅在本地，尚未上传。",
-      resultOnlyUploadedNew: "已上传分支 {branch} 至 {remote}，上游 {upstream}。",
+      resultOnlyUploadedNew:
+        "已上传分支 {branch} 至 {remote}，上游 {upstream}。",
       resultOnlyUploadedExisting: "已上传至 {upstream}。",
       resultUpToDate: "远程 {upstream} 已是最新。",
       pushRetryHint: "本地提交已完成；关闭后重试上传。",
@@ -114,7 +119,8 @@ window.__ModuleLoader__.load({
       errorNoCommits: "当前分支还没有可上传的提交",
       errorDetachedHead: "当前处于分离 HEAD 状态，请先切换到分支",
       errorNoRemote: "当前仓库没有配置远程仓库",
-      errorNoUpstream: "当前分支没有配置上游，且存在多个远程仓库，请先手动设置上游分支",
+      errorNoUpstream:
+        "当前分支没有配置上游，且存在多个远程仓库，请先手动设置上游分支",
       errorInvalidMessage: "提交信息不能为空，且不能超过长度限制",
       errorCommitFailed: "提交失败",
       errorPushFailed: "上传失败",
@@ -124,13 +130,15 @@ window.__ModuleLoader__.load({
       errorPlanInvalid: "模型没有返回有效的分批方案，请重新生成",
       errorTooManyFiles: "变更文件过多，无法分批生成，请改用「一批」",
       errorPlanStale: "仓库的更改或分支已发生变化，请重新生成提交信息",
-      errorStagedOnly: "检测到改动只存在于暂存区、工作区已与 HEAD 相同的文件；无法安全分批提交。请恢复这些文件的工作区改动或取消暂存后重试",
+      errorStagedOnly:
+        "检测到改动只存在于暂存区、工作区已与 HEAD 相同的文件；无法安全分批提交。请恢复这些文件的工作区改动或取消暂存后重试",
       errorTimeout: "操作超时，请稍后重试",
       errorUnavailable: "插件正在重载，请稍后重试",
       errorCancelled: "操作已取消",
       errorNetwork: "无法连接插件服务，请确认插件已启用并刷新页面后重试",
       errorHostUnavailable: "插件 Host 服务尚未加载，请确认插件已启用",
-      errorForbidden: "当前页面没有执行此操作的权限，请在已登录的 DSH 界面中重试",
+      errorForbidden:
+        "当前页面没有执行此操作的权限，请在已登录的 DSH 界面中重试",
       errorUnknown: "操作失败，请稍后重试",
     };
 
@@ -159,21 +167,24 @@ window.__ModuleLoader__.load({
       regeneratingTitle: "Regenerating commit information…",
       executingCommitTitle: "Committing local changes…",
       executingBatchTitle: "Committing batches, {count} in total…",
-      executingContinueTitle: "Committed {done} of {total} batches; continuing…",
+      executingContinueTitle:
+        "Committed {done} of {total} batches; continuing…",
       executingUploadTitle: "Committing and pushing the current branch…",
       uploadingBranchTitle: "Pushing the current branch…",
-      planNoChangesInfo: "No pending changes; confirming pushes the current branch.",
+      planNoChangesInfo:
+        "No pending changes; confirming pushes the current branch.",
+      previewBatchCount: "{count} batches",
       batchTitle: "Batch {index}",
       singleTitle: "Commit message",
-      fileCount: "{count} files",
-      filesSummary: "Touches {count} files",
-      messageLabel: "Commit message",
-      messagePlaceholder: "Enter a commit message",
+      filesSummary: "{count} files",
+      messagePlaceholder: "Enter commit message",
       regenerateButton: "Regenerate",
       regenerateTitle: "Regenerate the commit message",
-      regenerateConfirmTitle: "Click again to overwrite manually edited messages",
+      regenerateConfirmTitle:
+        "Click again to overwrite manually edited messages",
       regenerateConfirmNotice: "Click Regenerate again to replace your edits.",
-      regeneratePartialTitle: "Earlier batches are already committed; the remaining plan cannot be regenerated",
+      regeneratePartialTitle:
+        "Earlier batches are already committed; the remaining plan cannot be regenerated",
       cancelButton: "Cancel",
       confirmButton: "Confirm",
       committedSoFarTitle: "{count} commits already created",
@@ -184,8 +195,10 @@ window.__ModuleLoader__.load({
       resultUploadFailedTitle: "Committed, but upload failed",
       resultUploadOnlyFailedTitle: "Upload failed",
       resultUploadOnlyTitle: "Upload complete",
-      resultOnlyCommittedLocal: "{count} commits are local only and not uploaded.",
-      resultOnlyUploadedNew: "Pushed {branch} to {remote}; upstream {upstream}.",
+      resultOnlyCommittedLocal:
+        "{count} commits are local only and not uploaded.",
+      resultOnlyUploadedNew:
+        "Pushed {branch} to {remote}; upstream {upstream}.",
       resultOnlyUploadedExisting: "Pushed to {upstream}.",
       resultUpToDate: "Remote {upstream} is up to date.",
       pushRetryHint: "Local commits are complete; reopen and retry upload.",
@@ -197,34 +210,49 @@ window.__ModuleLoader__.load({
       statusRetryHint: "Click to retry",
       withDetail: "{base}: {detail}",
       errorInvalidRequest: "Invalid request",
-      errorSessionNotFound: "The current session could not be found; switch back to it and try again",
+      errorSessionNotFound:
+        "The current session could not be found; switch back to it and try again",
       errorSessionBusy: "The current session is busy; try again shortly",
-      errorRemoteUnsupported: "Sessions on remote execution hosts are not supported",
-      errorNotRepo: "The current session directory is not inside a Git repository",
-      errorGitMissing: "Git was not found; install Git and make sure it is on PATH",
+      errorRemoteUnsupported:
+        "Sessions on remote execution hosts are not supported",
+      errorNotRepo:
+        "The current session directory is not inside a Git repository",
+      errorGitMissing:
+        "Git was not found; install Git and make sure it is on PATH",
       errorGitUnavailable: "Git is temporarily unavailable",
       errorNoChanges: "There is nothing to commit",
-      errorNoModel: "No model is available for this session; choose a model first",
+      errorNoModel:
+        "No model is available for this session; choose a model first",
       errorNoCommits: "The current branch has no commits to upload",
       errorDetachedHead: "HEAD is detached; switch to a branch first",
       errorNoRemote: "This repository has no remote configured",
-      errorNoUpstream: "This branch has no upstream and multiple remotes exist; set an upstream branch first",
-      errorInvalidMessage: "The commit message must be non-empty and within the length limit",
+      errorNoUpstream:
+        "This branch has no upstream and multiple remotes exist; set an upstream branch first",
+      errorInvalidMessage:
+        "The commit message must be non-empty and within the length limit",
       errorCommitFailed: "Commit failed",
       errorPushFailed: "Push failed",
       errorGenerateFailed: "Could not generate commit information",
-      errorEmptyGeneration: "The model returned no usable commit message; try again",
+      errorEmptyGeneration:
+        "The model returned no usable commit message; try again",
       errorRepoTooLarge: "Too many changes to read safely",
-      errorPlanInvalid: "The model did not return a valid batch plan; regenerate and try again",
-      errorTooManyFiles: "Too many changed files for batch planning; switch to Single",
-      errorPlanStale: "Repository changes or the branch changed; regenerate commit information",
-      errorStagedOnly: "Some changes exist only in the index while the working tree matches HEAD; they cannot be committed safely in a batch. Restore their working-tree changes or unstage them, then try again",
+      errorPlanInvalid:
+        "The model did not return a valid batch plan; regenerate and try again",
+      errorTooManyFiles:
+        "Too many changed files for batch planning; switch to Single",
+      errorPlanStale:
+        "Repository changes or the branch changed; regenerate commit information",
+      errorStagedOnly:
+        "Some changes exist only in the index while the working tree matches HEAD; they cannot be committed safely in a batch. Restore their working-tree changes or unstage them, then try again",
       errorTimeout: "The operation timed out; try again shortly",
       errorUnavailable: "The plugin is reloading; try again shortly",
       errorCancelled: "The operation was cancelled",
-      errorNetwork: "Could not reach the plugin service; make sure the plugin is enabled and refresh the page",
-      errorHostUnavailable: "The plugin Host half is not loaded; make sure the plugin is enabled",
-      errorForbidden: "This page is not allowed to perform this action; use the signed-in DSH interface",
+      errorNetwork:
+        "Could not reach the plugin service; make sure the plugin is enabled and refresh the page",
+      errorHostUnavailable:
+        "The plugin Host half is not loaded; make sure the plugin is enabled",
+      errorForbidden:
+        "This page is not allowed to perform this action; use the signed-in DSH interface",
       errorUnknown: "The operation failed; try again shortly",
     };
 
@@ -281,7 +309,9 @@ window.__ModuleLoader__.load({
 
     function fill(template, params) {
       return String(template).replace(/\{(\w+)\}/gu, (match, name) =>
-        params !== undefined && params !== null && Object.prototype.hasOwnProperty.call(params, name)
+        params !== undefined &&
+        params !== null &&
+        Object.prototype.hasOwnProperty.call(params, name)
           ? String(params[name])
           : match,
       );
@@ -301,16 +331,80 @@ window.__ModuleLoader__.load({
         if (typeof value !== "string" || value.length === 0 || value === key) {
           value = zh[key] ?? en[key] ?? key;
         }
-        return params !== undefined && params !== null ? fill(value, params) : value;
+        return params !== undefined && params !== null
+          ? fill(value, params)
+          : value;
       };
+    }
+
+    function parameterStorage(options) {
+      if (Object.prototype.hasOwnProperty.call(options, "storage"))
+        return options.storage ?? null;
+      try {
+        return globalThis.window?.localStorage ?? null;
+      } catch {
+        return null;
+      }
+    }
+
+    function readStoredParams(storage) {
+      const params = { ...DEFAULT_PARAMS };
+      if (
+        storage === null ||
+        storage === undefined ||
+        typeof storage.getItem !== "function"
+      )
+        return params;
+      let saved;
+      try {
+        const raw = storage.getItem(PARAMS_STORAGE_KEY);
+        if (raw === null || raw === undefined) return params;
+        saved = JSON.parse(raw);
+      } catch {
+        return params;
+      }
+      if (saved === null || typeof saved !== "object" || Array.isArray(saved))
+        return params;
+      for (const name of ["mode", "grouping", "language"]) {
+        if (VALID_PARAMS[name].has(saved[name])) params[name] = saved[name];
+      }
+      return params;
+    }
+
+    function writeStoredParams(storage, params) {
+      if (
+        storage === null ||
+        storage === undefined ||
+        typeof storage.setItem !== "function"
+      )
+        return;
+      try {
+        storage.setItem(
+          PARAMS_STORAGE_KEY,
+          JSON.stringify({
+            mode: params.mode,
+            grouping: params.grouping,
+            language: params.language,
+          }),
+        );
+      } catch {
+        // Storage may be unavailable or full; the in-memory preference still applies.
+      }
     }
 
     function errorMessage(translate, error) {
       const code = typeof error?.code === "string" ? error.code : "unknown";
-      const key = Object.prototype.hasOwnProperty.call(ERROR_KEYS, code) ? ERROR_KEYS[code] : "errorUnknown";
+      const key = Object.prototype.hasOwnProperty.call(ERROR_KEYS, code)
+        ? ERROR_KEYS[code]
+        : "errorUnknown";
       const base = translate(key);
-      const detail = DETAIL_CODES.has(code) && typeof error?.detail === "string" ? error.detail.trim() : "";
-      return detail.length > 0 ? translate("withDetail", { base, detail }) : base;
+      const detail =
+        DETAIL_CODES.has(code) && typeof error?.detail === "string"
+          ? error.detail.trim()
+          : "";
+      return detail.length > 0
+        ? translate("withDetail", { base, detail })
+        : base;
     }
 
     function normalizeError(error) {
@@ -328,7 +422,10 @@ window.__ModuleLoader__.load({
       try {
         response = await fetchImpl(API, {
           method: "POST",
-          headers: { accept: "application/json", "content-type": "application/json" },
+          headers: {
+            accept: "application/json",
+            "content-type": "application/json",
+          },
           credentials: "same-origin",
           cache: "no-store",
           body: JSON.stringify(payload),
@@ -343,38 +440,68 @@ window.__ModuleLoader__.load({
         data = await response.json();
       } catch {
         if (signal.aborted) throw { code: "aborted", detail: "" };
-        if (response.status === 404) throw { code: "host_unavailable", detail: "" };
+        if (response.status === 404)
+          throw { code: "host_unavailable", detail: "" };
         if (response.status === 403) throw { code: "forbidden", detail: "" };
         throw { code: "network", detail: "" };
       }
-      if (response.ok && data !== null && typeof data === "object" && data.ok === true) return data;
-      if (data !== null && typeof data === "object" && data.ok === false && data.error !== null
-        && typeof data.error === "object" && typeof data.error.code === "string") {
+      if (
+        response.ok &&
+        data !== null &&
+        typeof data === "object" &&
+        data.ok === true
+      )
+        return data;
+      if (
+        data !== null &&
+        typeof data === "object" &&
+        data.ok === false &&
+        data.error !== null &&
+        typeof data.error === "object" &&
+        typeof data.error.code === "string"
+      ) {
         throw {
           code: data.error.code,
-          detail: typeof data.error.message === "string" ? data.error.message : "",
+          detail:
+            typeof data.error.message === "string" ? data.error.message : "",
         };
       }
-      if (response.status === 404) throw { code: "host_unavailable", detail: "" };
+      if (response.status === 404)
+        throw { code: "host_unavailable", detail: "" };
       if (response.status === 403) throw { code: "forbidden", detail: "" };
       throw { code: "network", detail: "" };
     }
 
     function isInFlight(state) {
-      return state !== null && state !== undefined
-        && (state.phase === "generating" || state.busy === "regenerate" || state.busy === "execute");
+      return (
+        state !== null &&
+        state !== undefined &&
+        (state.phase === "generating" ||
+          state.busy === "regenerate" ||
+          state.busy === "execute")
+      );
     }
 
     function draftDirty(plan) {
       if (plan === null || !Array.isArray(plan.batches)) return false;
-      return plan.batches.some((batch) => batch.message !== batch.generatedMessage);
+      return plan.batches.some(
+        (batch) => batch.message !== batch.generatedMessage,
+      );
     }
 
     function attachGeneratedMessages(plan) {
-      if (plan === null || typeof plan !== "object" || !Array.isArray(plan.batches)) return plan;
+      if (
+        plan === null ||
+        typeof plan !== "object" ||
+        !Array.isArray(plan.batches)
+      )
+        return plan;
       return {
         ...plan,
-        batches: plan.batches.map((batch) => ({ ...batch, generatedMessage: batch.message })),
+        batches: plan.batches.map((batch) => ({
+          ...batch,
+          generatedMessage: batch.message,
+        })),
       };
     }
 
@@ -385,12 +512,15 @@ window.__ModuleLoader__.load({
      */
     function createController(options = {}) {
       const fetchImpl = options.fetchImpl;
-      if (typeof fetchImpl !== "function") throw new TypeError("createController requires fetchImpl");
+      if (typeof fetchImpl !== "function")
+        throw new TypeError("createController requires fetchImpl");
       const timeouts = { ...REQUEST_TIMEOUTS, ...(options.timeouts ?? {}) };
       const timers = options.timers ?? {
         setTimeout: (callback, ms) => globalThis.setTimeout(callback, ms),
         clearTimeout: (handle) => globalThis.clearTimeout(handle),
       };
+      const storage = parameterStorage(options);
+      let persistedParams = readStoredParams(storage);
 
       let snapshot = { openSessionId: null, states: {} };
       const listeners = new Set();
@@ -419,9 +549,15 @@ window.__ModuleLoader__.load({
       const setState = (sessionId, updater) => {
         const previous = getState(sessionId);
         if (previous === undefined) return undefined;
-        const next = typeof updater === "function" ? updater(previous) : { ...previous, ...updater };
+        const next =
+          typeof updater === "function"
+            ? updater(previous)
+            : { ...previous, ...updater };
         if (next === previous) return previous;
-        commit({ ...snapshot, states: { ...snapshot.states, [sessionId]: next } });
+        commit({
+          ...snapshot,
+          states: { ...snapshot.states, [sessionId]: next },
+        });
         return next;
       };
 
@@ -429,13 +565,21 @@ window.__ModuleLoader__.load({
         if (getState(sessionId) === undefined) return;
         const states = { ...snapshot.states };
         delete states[sessionId];
-        commit({ ...snapshot, openSessionId: snapshot.openSessionId === sessionId ? null : snapshot.openSessionId, states });
+        commit({
+          ...snapshot,
+          openSessionId:
+            snapshot.openSessionId === sessionId
+              ? null
+              : snapshot.openSessionId,
+          states,
+        });
       };
 
       const cleanupIfAway = (sessionId) => {
         const state = getState(sessionId);
         if (state === undefined) return;
-        if (!state.open && !mounted.has(sessionId) && !isInFlight(state)) removeState(sessionId);
+        if (!state.open && !mounted.has(sessionId) && !isInFlight(state))
+          removeState(sessionId);
       };
 
       const requestWithBudget = async (payload, budgetMs) => {
@@ -447,7 +591,12 @@ window.__ModuleLoader__.load({
           timedOut = true;
           controller.abort();
         }, budgetMs);
-        if (handle !== null && typeof handle === "object" && typeof handle.unref === "function") handle.unref();
+        if (
+          handle !== null &&
+          typeof handle === "object" &&
+          typeof handle.unref === "function"
+        )
+          handle.unref();
         try {
           return await requestJson(fetchImpl, payload, controller.signal);
         } catch (error) {
@@ -472,18 +621,28 @@ window.__ModuleLoader__.load({
         }));
         if (current === undefined) return;
         try {
-          const data = await requestWithBudget({ action: "status", sessionId }, timeouts.status);
+          const data = await requestWithBudget(
+            { action: "status", sessionId },
+            timeouts.status,
+          );
           const state = getState(sessionId);
           if (state === undefined || state.statusToken !== token) return;
-          setState(sessionId, { status: { loading: false, data: data.status, error: null } });
+          setState(sessionId, {
+            status: { loading: false, data: data.status, error: null },
+          });
           cleanupIfAway(sessionId);
         } catch (error) {
-          if (error?.code === "aborted" || error?.code === "unavailable") return;
+          if (error?.code === "aborted" || error?.code === "unavailable")
+            return;
           const state = getState(sessionId);
           if (state === undefined || state.statusToken !== token) return;
           setState(sessionId, (previous) => ({
             ...previous,
-            status: { loading: false, data: previous.status.data, error: normalizeError(error) },
+            status: {
+              loading: false,
+              data: previous.status.data,
+              error: normalizeError(error),
+            },
           }));
           cleanupIfAway(sessionId);
         }
@@ -495,18 +654,27 @@ window.__ModuleLoader__.load({
         const existing = getState(sessionId);
         if (existing?.open === true) {
           setState(sessionId, { open: false });
-          commit({ ...snapshot, openSessionId: snapshot.openSessionId === sessionId ? null : snapshot.openSessionId });
+          commit({
+            ...snapshot,
+            openSessionId:
+              snapshot.openSessionId === sessionId
+                ? null
+                : snapshot.openSessionId,
+          });
           cleanupIfAway(sessionId);
           return;
         }
         const states = { ...snapshot.states };
-        if (snapshot.openSessionId !== null && states[snapshot.openSessionId]?.open === true) {
+        if (
+          snapshot.openSessionId !== null &&
+          states[snapshot.openSessionId]?.open === true
+        ) {
           const old = states[snapshot.openSessionId];
           states[snapshot.openSessionId] = { ...old, open: false };
         }
         const base = existing ?? {
           open: false,
-          params: { ...DEFAULT_PARAMS },
+          params: { ...persistedParams },
           phase: "idle",
           busy: null,
           status: { loading: false, data: null, error: null },
@@ -528,11 +696,18 @@ window.__ModuleLoader__.load({
         if (state === undefined || !state.open) return;
         commit({
           ...snapshot,
-          openSessionId: snapshot.openSessionId === sessionId ? null : snapshot.openSessionId,
-          states: { ...snapshot.states, [sessionId]: { ...state, open: false } },
+          openSessionId:
+            snapshot.openSessionId === sessionId
+              ? null
+              : snapshot.openSessionId,
+          states: {
+            ...snapshot.states,
+            [sessionId]: { ...state, open: false },
+          },
         });
         const closed = getState(sessionId);
-        if (closed !== undefined && !isInFlight(closed)) cleanupIfAway(sessionId);
+        if (closed !== undefined && !isInFlight(closed))
+          cleanupIfAway(sessionId);
       };
 
       const openSection = (sessionId) => {
@@ -543,7 +718,8 @@ window.__ModuleLoader__.load({
       const triggerBySession = new Map();
 
       const mountSession = (sessionId) => {
-        if (typeof sessionId === "string" && sessionId.length > 0) mounted.add(sessionId);
+        if (typeof sessionId === "string" && sessionId.length > 0)
+          mounted.add(sessionId);
       };
 
       const unmountSession = (sessionId) => {
@@ -555,8 +731,14 @@ window.__ModuleLoader__.load({
           if (state.open) {
             commit({
               ...snapshot,
-              openSessionId: snapshot.openSessionId === sessionId ? null : snapshot.openSessionId,
-              states: { ...snapshot.states, [sessionId]: { ...state, open: false } },
+              openSessionId:
+                snapshot.openSessionId === sessionId
+                  ? null
+                  : snapshot.openSessionId,
+              states: {
+                ...snapshot.states,
+                [sessionId]: { ...state, open: false },
+              },
             });
           }
           return;
@@ -564,7 +746,13 @@ window.__ModuleLoader__.load({
         if (state.open) {
           const states = { ...snapshot.states };
           delete states[sessionId];
-          commit({ openSessionId: snapshot.openSessionId === sessionId ? null : snapshot.openSessionId, states });
+          commit({
+            openSessionId:
+              snapshot.openSessionId === sessionId
+                ? null
+                : snapshot.openSessionId,
+            states,
+          });
         } else {
           removeState(sessionId);
         }
@@ -572,16 +760,33 @@ window.__ModuleLoader__.load({
 
       const setParams = (sessionId, patch) => {
         const state = getState(sessionId);
-        if (state === undefined || state.busy !== null || state.phase === "generating" || state.phase === "preview") return;
+        if (
+          state === undefined ||
+          state.busy !== null ||
+          state.phase === "generating" ||
+          state.phase === "preview"
+        )
+          return;
         if (patch === null || typeof patch !== "object") return;
         const params = { ...state.params };
         for (const name of ["mode", "grouping", "language"]) {
-          if (Object.prototype.hasOwnProperty.call(patch, name) && VALID_PARAMS[name].has(patch[name])) {
+          if (
+            Object.prototype.hasOwnProperty.call(patch, name) &&
+            VALID_PARAMS[name].has(patch[name])
+          ) {
             params[name] = patch[name];
           }
         }
-        if (params.mode === state.params.mode && params.grouping === state.params.grouping && params.language === state.params.language && state.phase === "idle") {
+        const changed =
+          params.mode !== state.params.mode ||
+          params.grouping !== state.params.grouping ||
+          params.language !== state.params.language;
+        if (!changed && state.phase === "idle") {
           return;
+        }
+        if (changed) {
+          persistedParams = { ...params };
+          writeStoredParams(storage, persistedParams);
         }
         setState(sessionId, (previous) => ({
           ...previous,
@@ -597,7 +802,12 @@ window.__ModuleLoader__.load({
 
       const startGenerate = async (sessionId) => {
         const state = getState(sessionId);
-        if (state === undefined || state.phase !== "idle" || state.busy !== null) return;
+        if (
+          state === undefined ||
+          state.phase !== "idle" ||
+          state.busy !== null
+        )
+          return;
         if (disposed) return;
         const params = { ...state.params };
         const token = ++sequence;
@@ -612,13 +822,16 @@ window.__ModuleLoader__.load({
           mainToken: token,
         }));
         try {
-          const data = await requestWithBudget({
-            action: "generate",
-            sessionId,
-            mode: params.mode,
-            grouping: params.grouping,
-            language: params.language,
-          }, timeouts.generate);
+          const data = await requestWithBudget(
+            {
+              action: "generate",
+              sessionId,
+              mode: params.mode,
+              grouping: params.grouping,
+              language: params.language,
+            },
+            timeouts.generate,
+          );
           const current = getState(sessionId);
           if (current === undefined || current.mainToken !== token) return;
           setState(sessionId, (previous) => ({
@@ -633,18 +846,35 @@ window.__ModuleLoader__.load({
           void refreshStatus(sessionId);
           cleanupIfAway(sessionId);
         } catch (error) {
-          if (error?.code === "aborted" || error?.code === "unavailable") return;
+          if (error?.code === "aborted" || error?.code === "unavailable")
+            return;
           const current = getState(sessionId);
           if (current === undefined || current.mainToken !== token) return;
-          setState(sessionId, { phase: "idle", busy: null, error: normalizeError(error), confirmRegenerate: false });
+          setState(sessionId, {
+            phase: "idle",
+            busy: null,
+            error: normalizeError(error),
+            confirmRegenerate: false,
+          });
           cleanupIfAway(sessionId);
         }
       };
 
       const regenerate = async (sessionId) => {
         const state = getState(sessionId);
-        if (state === undefined || state.phase !== "preview" || state.busy !== null || state.plan === null) return;
-        if (state.plan.noChanges === true || !Array.isArray(state.plan.batches) || state.plan.batches.length === 0) return;
+        if (
+          state === undefined ||
+          state.phase !== "preview" ||
+          state.busy !== null ||
+          state.plan === null
+        )
+          return;
+        if (
+          state.plan.noChanges === true ||
+          !Array.isArray(state.plan.batches) ||
+          state.plan.batches.length === 0
+        )
+          return;
         if ((state.execution?.commits?.length ?? 0) > 0) return;
         if (state.confirmRegenerate !== true && draftDirty(state.plan)) {
           setState(sessionId, { confirmRegenerate: true });
@@ -663,13 +893,16 @@ window.__ModuleLoader__.load({
           mainToken: token,
         }));
         try {
-          const data = await requestWithBudget({
-            action: "generate",
-            sessionId,
-            mode: params.mode,
-            grouping: params.grouping,
-            language: params.language,
-          }, timeouts.generate);
+          const data = await requestWithBudget(
+            {
+              action: "generate",
+              sessionId,
+              mode: params.mode,
+              grouping: params.grouping,
+              language: params.language,
+            },
+            timeouts.generate,
+          );
           const current = getState(sessionId);
           if (current === undefined || current.mainToken !== token) return;
           setState(sessionId, {
@@ -683,7 +916,8 @@ window.__ModuleLoader__.load({
           void refreshStatus(sessionId);
           cleanupIfAway(sessionId);
         } catch (error) {
-          if (error?.code === "aborted" || error?.code === "unavailable") return;
+          if (error?.code === "aborted" || error?.code === "unavailable")
+            return;
           const current = getState(sessionId);
           if (current === undefined || current.mainToken !== token) return;
           setState(sessionId, {
@@ -700,15 +934,31 @@ window.__ModuleLoader__.load({
 
       const setMessage = (sessionId, batchId, message) => {
         const state = getState(sessionId);
-        if (state === undefined || state.phase !== "preview" || state.busy !== null || state.plan === null) return;
+        if (
+          state === undefined ||
+          state.phase !== "preview" ||
+          state.busy !== null ||
+          state.plan === null
+        )
+          return;
         if (typeof message !== "string") return;
-        const nextBatches = state.plan.batches.map((batch) => (batch.id === batchId ? { ...batch, message } : batch));
-        setState(sessionId, { plan: { ...state.plan, batches: nextBatches }, confirmRegenerate: false });
+        const nextBatches = state.plan.batches.map((batch) =>
+          batch.id === batchId ? { ...batch, message } : batch,
+        );
+        setState(sessionId, {
+          plan: { ...state.plan, batches: nextBatches },
+          confirmRegenerate: false,
+        });
       };
 
       const cancelPreview = (sessionId) => {
         const state = getState(sessionId);
-        if (state === undefined || state.phase !== "preview" || state.busy !== null) return;
+        if (
+          state === undefined ||
+          state.phase !== "preview" ||
+          state.busy !== null
+        )
+          return;
         setState(sessionId, {
           phase: "idle",
           plan: null,
@@ -720,7 +970,12 @@ window.__ModuleLoader__.load({
 
       const finishResult = (sessionId) => {
         const state = getState(sessionId);
-        if (state === undefined || state.phase !== "result" || state.busy !== null) return;
+        if (
+          state === undefined ||
+          state.phase !== "result" ||
+          state.busy !== null
+        )
+          return;
         setState(sessionId, {
           phase: "idle",
           plan: null,
@@ -734,30 +989,54 @@ window.__ModuleLoader__.load({
 
       const confirm = async (sessionId) => {
         const state = getState(sessionId);
-        if (state === undefined || state.phase !== "preview" || state.busy !== null || state.plan === null) return;
+        if (
+          state === undefined ||
+          state.phase !== "preview" ||
+          state.busy !== null ||
+          state.plan === null
+        )
+          return;
         if (disposed) return;
         const plan = state.plan;
         const token = ++sequence;
-        setState(sessionId, { busy: "execute", error: null, confirmRegenerate: false, mainToken: token });
+        setState(sessionId, {
+          busy: "execute",
+          error: null,
+          confirmRegenerate: false,
+          mainToken: token,
+        });
         try {
-          const data = await requestWithBudget({
-            action: "execute",
-            sessionId,
-            mode: plan.mode,
-            branch: plan.branch,
-            fingerprints: plan.fingerprints ?? {},
-            batches: plan.batches.map((batch) => ({ id: batch.id, files: batch.files, message: batch.message })),
-          }, plan.mode === "upload" ? timeouts.upload : timeouts.commit);
+          const data = await requestWithBudget(
+            {
+              action: "execute",
+              sessionId,
+              mode: plan.mode,
+              branch: plan.branch,
+              fingerprints: plan.fingerprints ?? {},
+              batches: plan.batches.map((batch) => ({
+                id: batch.id,
+                files: batch.files,
+                message: batch.message,
+              })),
+            },
+            plan.mode === "upload" ? timeouts.upload : timeouts.commit,
+          );
           const current = getState(sessionId);
           if (current === undefined || current.mainToken !== token) return;
           const rawOutcome = data.outcome;
-          const previouslyCommitted = Array.isArray(current.execution?.commits) ? current.execution.commits : [];
+          const previouslyCommitted = Array.isArray(current.execution?.commits)
+            ? current.execution.commits
+            : [];
           const outcome = {
             ...rawOutcome,
             commits: [...previouslyCommitted, ...(rawOutcome.commits ?? [])],
           };
-          const committedIds = new Set((outcome.commits ?? []).map((commit) => commit.id));
-          const remaining = plan.batches.filter((batch) => !committedIds.has(batch.id));
+          const committedIds = new Set(
+            (outcome.commits ?? []).map((commit) => commit.id),
+          );
+          const remaining = plan.batches.filter(
+            (batch) => !committedIds.has(batch.id),
+          );
           const nextPlan = { ...plan, batches: remaining };
           if (outcome.error === null || outcome.error === undefined) {
             setState(sessionId, {
@@ -799,7 +1078,8 @@ window.__ModuleLoader__.load({
           void refreshStatus(sessionId);
           cleanupIfAway(sessionId);
         } catch (error) {
-          if (error?.code === "aborted" || error?.code === "unavailable") return;
+          if (error?.code === "aborted" || error?.code === "unavailable")
+            return;
           const current = getState(sessionId);
           if (current === undefined || current.mainToken !== token) return;
           setState(sessionId, { busy: null, error: normalizeError(error) });
@@ -849,18 +1129,55 @@ window.__ModuleLoader__.load({
     function GitBranchIcon({ size = 16 }) {
       return h(
         "svg",
-        { viewBox: "0 0 16 16", width: size, height: size, fill: "none", "aria-hidden": "true", focusable: "false" },
-        h("circle", { cx: 4, cy: 3.3, r: 1.9, stroke: "currentColor", strokeWidth: 1.4 }),
-        h("circle", { cx: 4, cy: 12.7, r: 1.9, stroke: "currentColor", strokeWidth: 1.4 }),
-        h("circle", { cx: 12, cy: 5.5, r: 1.9, stroke: "currentColor", strokeWidth: 1.4 }),
-        h("path", { d: "M4 5.2v5.6M12 7.4c0 2.6-3.6 2.4-6.1 3.7", stroke: "currentColor", strokeWidth: 1.4, strokeLinecap: "round" }),
+        {
+          viewBox: "0 0 16 16",
+          width: size,
+          height: size,
+          fill: "none",
+          "aria-hidden": "true",
+          focusable: "false",
+        },
+        h("circle", {
+          cx: 4,
+          cy: 3.3,
+          r: 1.9,
+          stroke: "currentColor",
+          strokeWidth: 1.4,
+        }),
+        h("circle", {
+          cx: 4,
+          cy: 12.7,
+          r: 1.9,
+          stroke: "currentColor",
+          strokeWidth: 1.4,
+        }),
+        h("circle", {
+          cx: 12,
+          cy: 5.5,
+          r: 1.9,
+          stroke: "currentColor",
+          strokeWidth: 1.4,
+        }),
+        h("path", {
+          d: "M4 5.2v5.6M12 7.4c0 2.6-3.6 2.4-6.1 3.7",
+          stroke: "currentColor",
+          strokeWidth: 1.4,
+          strokeLinecap: "round",
+        }),
       );
     }
 
     function RegenerateIcon() {
       return h(
         "svg",
-        { viewBox: "0 0 16 16", width: 14, height: 14, fill: "none", "aria-hidden": "true", focusable: "false" },
+        {
+          viewBox: "0 0 16 16",
+          width: 14,
+          height: 14,
+          fill: "none",
+          "aria-hidden": "true",
+          focusable: "false",
+        },
         h("path", {
           d: "M13 6.2A5.3 5.3 0 1 0 13.2 9M13 2.8v3.6H9.4",
           stroke: "currentColor",
@@ -874,17 +1191,51 @@ window.__ModuleLoader__.load({
     function SpinnerIcon({ size = 15 }) {
       return h(
         "svg",
-        { className: "dga-spinner", viewBox: "0 0 16 16", width: size, height: size, fill: "none", "aria-hidden": "true", focusable: "false" },
-        h("circle", { cx: 8, cy: 8, r: 6, stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeDasharray: "27 11" }),
+        {
+          className: "dga-spinner",
+          viewBox: "0 0 16 16",
+          width: size,
+          height: size,
+          fill: "none",
+          "aria-hidden": "true",
+          focusable: "false",
+        },
+        h("circle", {
+          cx: 8,
+          cy: 8,
+          r: 6,
+          stroke: "currentColor",
+          strokeWidth: 1.8,
+          strokeLinecap: "round",
+          strokeDasharray: "27 11",
+        }),
       );
     }
 
     function AlertIcon() {
       return h(
         "svg",
-        { viewBox: "0 0 16 16", width: 15, height: 15, fill: "none", "aria-hidden": "true", focusable: "false" },
-        h("circle", { cx: 8, cy: 8, r: 6.2, stroke: "currentColor", strokeWidth: 1.4 }),
-        h("path", { d: "M8 4.7v3.8", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round" }),
+        {
+          viewBox: "0 0 16 16",
+          width: 15,
+          height: 15,
+          fill: "none",
+          "aria-hidden": "true",
+          focusable: "false",
+        },
+        h("circle", {
+          cx: 8,
+          cy: 8,
+          r: 6.2,
+          stroke: "currentColor",
+          strokeWidth: 1.4,
+        }),
+        h("path", {
+          d: "M8 4.7v3.8",
+          stroke: "currentColor",
+          strokeWidth: 1.6,
+          strokeLinecap: "round",
+        }),
         h("circle", { cx: 8, cy: 11.1, r: 0.9, fill: "currentColor" }),
       );
     }
@@ -892,90 +1243,196 @@ window.__ModuleLoader__.load({
     function CheckIcon() {
       return h(
         "svg",
-        { viewBox: "0 0 16 16", width: 15, height: 15, fill: "none", "aria-hidden": "true", focusable: "false" },
-        h("circle", { cx: 8, cy: 8, r: 6.2, stroke: "currentColor", strokeWidth: 1.4 }),
-        h("path", { d: "m5 8.2 2.1 2.1 4-4.4", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round" }),
+        {
+          viewBox: "0 0 16 16",
+          width: 15,
+          height: 15,
+          fill: "none",
+          "aria-hidden": "true",
+          focusable: "false",
+        },
+        h("circle", {
+          cx: 8,
+          cy: 8,
+          r: 6.2,
+          stroke: "currentColor",
+          strokeWidth: 1.4,
+        }),
+        h("path", {
+          d: "m5 8.2 2.1 2.1 4-4.4",
+          stroke: "currentColor",
+          strokeWidth: 1.6,
+          strokeLinecap: "round",
+          strokeLinejoin: "round",
+        }),
       );
     }
 
     function strokeIcon(children, size = 15) {
       return h(
         "svg",
-        { viewBox: "0 0 16 16", width: size, height: size, fill: "none", "aria-hidden": "true", focusable: "false" },
+        {
+          viewBox: "0 0 16 16",
+          width: size,
+          height: size,
+          fill: "none",
+          "aria-hidden": "true",
+          focusable: "false",
+        },
         children,
       );
     }
 
     function CommitModeIcon() {
       return strokeIcon([
-        h("circle", { key: "node", cx: 8, cy: 8, r: 2.5, stroke: "currentColor", strokeWidth: 1.4 }),
-        h("path", { key: "line", d: "M1.8 8h3.7M10.5 8h3.7", stroke: "currentColor", strokeWidth: 1.4, strokeLinecap: "round" }),
+        h("circle", {
+          key: "node",
+          cx: 8,
+          cy: 8,
+          r: 2.5,
+          stroke: "currentColor",
+          strokeWidth: 1.4,
+        }),
+        h("path", {
+          key: "line",
+          d: "M1.8 8h3.7M10.5 8h3.7",
+          stroke: "currentColor",
+          strokeWidth: 1.4,
+          strokeLinecap: "round",
+        }),
       ]);
     }
 
     function UploadModeIcon() {
-      return strokeIcon(h("path", {
-        d: "M8 10.4V2.6M5 5.5l3-2.9 3 2.9M2.8 10.2v2.2c0 .5.3.8.8.8h8.8c.5 0 .8-.3.8-.8v-2.2",
-        stroke: "currentColor",
-        strokeWidth: 1.4,
-        strokeLinecap: "round",
-        strokeLinejoin: "round",
-      }));
+      return strokeIcon(
+        h("path", {
+          d: "M8 10.4V2.6M5 5.5l3-2.9 3 2.9M2.8 10.2v2.2c0 .5.3.8.8.8h8.8c.5 0 .8-.3.8-.8v-2.2",
+          stroke: "currentColor",
+          strokeWidth: 1.4,
+          strokeLinecap: "round",
+          strokeLinejoin: "round",
+        }),
+      );
     }
 
     function BatchIcon() {
       return strokeIcon([
-        h("rect", { key: "1", x: 2.2, y: 2.6, width: 11.6, height: 3, rx: 1, stroke: "currentColor", strokeWidth: 1.3 }),
-        h("rect", { key: "2", x: 2.2, y: 6.5, width: 11.6, height: 3, rx: 1, stroke: "currentColor", strokeWidth: 1.3 }),
-        h("rect", { key: "3", x: 2.2, y: 10.4, width: 11.6, height: 3, rx: 1, stroke: "currentColor", strokeWidth: 1.3 }),
+        h("rect", {
+          key: "1",
+          x: 2.2,
+          y: 2.6,
+          width: 11.6,
+          height: 3,
+          rx: 1,
+          stroke: "currentColor",
+          strokeWidth: 1.3,
+        }),
+        h("rect", {
+          key: "2",
+          x: 2.2,
+          y: 6.5,
+          width: 11.6,
+          height: 3,
+          rx: 1,
+          stroke: "currentColor",
+          strokeWidth: 1.3,
+        }),
+        h("rect", {
+          key: "3",
+          x: 2.2,
+          y: 10.4,
+          width: 11.6,
+          height: 3,
+          rx: 1,
+          stroke: "currentColor",
+          strokeWidth: 1.3,
+        }),
       ]);
     }
 
     function SingleIcon() {
       return strokeIcon([
-        h("rect", { key: "box", x: 2.2, y: 4.9, width: 11.6, height: 6.2, rx: 1.6, stroke: "currentColor", strokeWidth: 1.4 }),
-        h("path", { key: "line", d: "M5.2 8h5.6", stroke: "currentColor", strokeWidth: 1.4, strokeLinecap: "round" }),
+        h("rect", {
+          key: "box",
+          x: 2.2,
+          y: 4.9,
+          width: 11.6,
+          height: 6.2,
+          rx: 1.6,
+          stroke: "currentColor",
+          strokeWidth: 1.4,
+        }),
+        h("path", {
+          key: "line",
+          d: "M5.2 8h5.6",
+          stroke: "currentColor",
+          strokeWidth: 1.4,
+          strokeLinecap: "round",
+        }),
       ]);
     }
 
     function ChineseIcon() {
       return strokeIcon([
-        h("rect", { key: "box", x: 2.7, y: 3.5, width: 10.6, height: 6.3, rx: 1.1, stroke: "currentColor", strokeWidth: 1.4 }),
-        h("path", { key: "stem", d: "M8 1.8v12.4", stroke: "currentColor", strokeWidth: 1.4, strokeLinecap: "round" }),
+        h("rect", {
+          key: "box",
+          x: 2.7,
+          y: 3.5,
+          width: 10.6,
+          height: 6.3,
+          rx: 1.1,
+          stroke: "currentColor",
+          strokeWidth: 1.4,
+        }),
+        h("path", {
+          key: "stem",
+          d: "M8 1.8v12.4",
+          stroke: "currentColor",
+          strokeWidth: 1.4,
+          strokeLinecap: "round",
+        }),
       ]);
     }
 
     function EnglishIcon() {
-      return strokeIcon(h("path", {
-        d: "M3.5 13 8 2.9 12.5 13M5.5 9.2h5",
-        stroke: "currentColor",
-        strokeWidth: 1.4,
-        strokeLinecap: "round",
-        strokeLinejoin: "round",
-      }));
+      return strokeIcon(
+        h("path", {
+          d: "M3.5 13 8 2.9 12.5 13M5.5 9.2h5",
+          stroke: "currentColor",
+          strokeWidth: 1.4,
+          strokeLinecap: "round",
+          strokeLinejoin: "round",
+        }),
+      );
     }
 
     function CancelIcon() {
-      return strokeIcon(h("path", {
-        d: "m4.2 4.2 7.6 7.6M11.8 4.2l-7.6 7.6",
-        stroke: "currentColor",
-        strokeWidth: 1.5,
-        strokeLinecap: "round",
-      }));
+      return strokeIcon(
+        h("path", {
+          d: "m4.2 4.2 7.6 7.6M11.8 4.2l-7.6 7.6",
+          stroke: "currentColor",
+          strokeWidth: 1.5,
+          strokeLinecap: "round",
+        }),
+      );
     }
 
     function CheckMarkIcon() {
-      return strokeIcon(h("path", {
-        d: "m3.2 8.3 3.2 3.2 6.4-7",
-        stroke: "currentColor",
-        strokeWidth: 1.6,
-        strokeLinecap: "round",
-        strokeLinejoin: "round",
-      }));
+      return strokeIcon(
+        h("path", {
+          d: "m3.2 8.3 3.2 3.2 6.4-7",
+          stroke: "currentColor",
+          strokeWidth: 1.6,
+          strokeLinecap: "round",
+          strokeLinejoin: "round",
+        }),
+      );
     }
 
     function BranchLabel(translate, branch) {
-      return branch === null || branch === undefined ? translate("statusDetached") : branch;
+      return branch === null || branch === undefined
+        ? translate("statusDetached")
+        : branch;
     }
 
     function batchNumber(id, fallback) {
@@ -989,7 +1446,11 @@ window.__ModuleLoader__.load({
 
     /** Custom section inside DSH's own Session panel (no separate floating card). */
     function GitActionsSection({ t, controller, sessionId }) {
-      const snapshot = React.useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
+      const snapshot = React.useSyncExternalStore(
+        controller.subscribe,
+        controller.getSnapshot,
+        controller.getSnapshot,
+      );
       const state = snapshot.states[sessionId];
 
       React.useEffect(() => {
@@ -1005,7 +1466,10 @@ window.__ModuleLoader__.load({
     function GitPanel({ sessionId, state, controller, t }) {
       const translate = translatorFor(t);
       const panelRef = React.useRef(null);
-      const previousPhase = React.useRef({ phase: state.phase, busy: state.busy });
+      const previousPhase = React.useRef({
+        phase: state.phase,
+        busy: state.busy,
+      });
 
       // Async work replaces the control that started it. Move focus to the
       // new editable text, result heading, or panel itself so keyboard users
@@ -1013,19 +1477,31 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         const previous = previousPhase.current;
         previousPhase.current = { phase: state.phase, busy: state.busy };
-        if (previous.phase === state.phase && previous.busy === state.busy) return;
+        if (previous.phase === state.phase && previous.busy === state.busy)
+          return;
         const panel = panelRef.current;
         if (panel === null) return;
         const focusTarget = (target) => {
-          if (target !== null && target !== undefined && typeof target.focus === "function") {
+          if (
+            target !== null &&
+            target !== undefined &&
+            typeof target.focus === "function"
+          ) {
             target.focus({ preventScroll: true });
           }
         };
         if (state.phase === "preview" && state.busy === null) {
-          focusTarget(panel.querySelector(".dga-textarea") ?? panel.querySelector(".dga-foot .dga-btn-primary") ?? panel);
+          focusTarget(
+            panel.querySelector(".dga-textarea") ??
+              panel.querySelector(".dga-foot .dga-btn-primary") ??
+              panel,
+          );
         } else if (state.phase === "result" && state.busy === null) {
           focusTarget(panel.querySelector(".dga-result-title") ?? panel);
-        } else if (state.phase === "idle" && (previous.phase !== "idle" || previous.busy !== null)) {
+        } else if (
+          state.phase === "idle" &&
+          (previous.phase !== "idle" || previous.busy !== null)
+        ) {
           focusTarget(panel);
         }
       }, [state.phase, state.busy]);
@@ -1070,19 +1546,39 @@ window.__ModuleLoader__.load({
           { className: "dga-branch-main" },
           status.error !== null
             ? h(ErrorTip, {
-              message: errorMessage(translate, status.error),
-              translate,
-              className: "dga-branch-retry",
-              action: retry,
-              hint: translate("statusRetryHint"),
-              label: translate("statusRetryLabel"),
-            })
-            : h("span", { className: "dga-branch-glyph" }, h(GitBranchIcon, { size: 14 })),
-          h("span", { className: "dga-branch-name", title: data.branch ?? translate("statusDetached") }, branch),
-          h("span", { className: "dga-branch-files" }, translate("statusFiles", { count: data.fileCount })),
+                message: errorMessage(translate, status.error),
+                translate,
+                className: "dga-branch-retry",
+                action: retry,
+                hint: translate("statusRetryHint"),
+                label: translate("statusRetryLabel"),
+              })
+            : h(
+                "span",
+                { className: "dga-branch-glyph" },
+                h(GitBranchIcon, { size: 14 }),
+              ),
+          h(
+            "span",
+            {
+              className: "dga-branch-name",
+              title: data.branch ?? translate("statusDetached"),
+            },
+            branch,
+          ),
+          h(
+            "span",
+            { className: "dga-branch-files" },
+            translate("statusFiles", { count: data.fileCount }),
+          ),
         );
       } else if (status.loading) {
-        content = h("div", { className: "dga-branch-loading" }, h(SpinnerIcon, { size: 13 }), h("span", null, translate("statusLoading")));
+        content = h(
+          "div",
+          { className: "dga-branch-loading" },
+          h(SpinnerIcon, { size: 13 }),
+          h("span", null, translate("statusLoading")),
+        );
       } else if (status.error !== null) {
         content = h(
           "div",
@@ -1102,9 +1598,22 @@ window.__ModuleLoader__.load({
           ),
         );
       } else {
-        content = h("div", { className: "dga-branch-loading" }, h(SpinnerIcon, { size: 13 }), h("span", null, translate("statusLoading")));
+        content = h(
+          "div",
+          { className: "dga-branch-loading" },
+          h(SpinnerIcon, { size: 13 }),
+          h("span", null, translate("statusLoading")),
+        );
       }
-      return h("div", { className: "dga-branchbar", "aria-busy": status.loading ? "true" : undefined, "data-loading": status.loading ? "true" : undefined }, content);
+      return h(
+        "div",
+        {
+          className: "dga-branchbar",
+          "aria-busy": status.loading ? "true" : undefined,
+          "data-loading": status.loading ? "true" : undefined,
+        },
+        content,
+      );
     }
 
     /**
@@ -1114,7 +1623,15 @@ window.__ModuleLoader__.load({
      * The bubble is portalled to the body and positioned in viewport
      * coordinates so narrow or scrolling host panels cannot clip it.
      */
-    function ErrorTip({ message, translate, className, children, action, hint, label }) {
+    function ErrorTip({
+      message,
+      translate,
+      className,
+      children,
+      action,
+      hint,
+      label,
+    }) {
       const [open, setOpen] = React.useState(false);
       const [placement, setPlacement] = React.useState(null);
       const triggerRef = React.useRef(null);
@@ -1124,7 +1641,8 @@ window.__ModuleLoader__.load({
       const touchRef = React.useRef(false);
       const touchShownRef = React.useRef(false);
       const tipId = `dga-tip-${React.useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
-      const text = typeof message === "string" ? message : String(message ?? "");
+      const text =
+        typeof message === "string" ? message : String(message ?? "");
       const show = React.useCallback(() => {
         if (text.length > 0) setOpen(true);
       }, [text]);
@@ -1137,7 +1655,13 @@ window.__ModuleLoader__.load({
         if (!open) return undefined;
         const closeOutside = (event) => {
           const trigger = triggerRef.current;
-          if (trigger !== null && event.target !== null && typeof event.target === "object" && trigger.contains(event.target)) return;
+          if (
+            trigger !== null &&
+            event.target !== null &&
+            typeof event.target === "object" &&
+            trigger.contains(event.target)
+          )
+            return;
           touchShownRef.current = false;
           hide();
         };
@@ -1160,8 +1684,10 @@ window.__ModuleLoader__.load({
         const rect = trigger.getBoundingClientRect();
         const tipRect = tip.getBoundingClientRect();
         const view = globalThis.window;
-        const viewportWidth = view?.innerWidth || document.documentElement?.clientWidth || 0;
-        const viewportHeight = view?.innerHeight || document.documentElement?.clientHeight || 0;
+        const viewportWidth =
+          view?.innerWidth || document.documentElement?.clientWidth || 0;
+        const viewportHeight =
+          view?.innerHeight || document.documentElement?.clientHeight || 0;
         const tipWidth = tipRect.width || tip.offsetWidth || 0;
         const tipHeight = tipRect.height || tip.offsetHeight || 0;
         const margin = 8;
@@ -1171,10 +1697,23 @@ window.__ModuleLoader__.load({
         const left = Math.max(margin, Math.min(center - tipWidth / 2, maxLeft));
         const spaceAbove = rect.top - gap - margin;
         const spaceBelow = viewportHeight - rect.bottom - gap - margin;
-        const side = spaceAbove >= tipHeight || spaceAbove >= spaceBelow ? "top" : "bottom";
-        const preferredTop = side === "top" ? rect.top - gap - tipHeight : rect.bottom + gap;
-        const top = Math.max(margin, Math.min(preferredTop, Math.max(margin, viewportHeight - margin - tipHeight)));
-        const arrow = Math.max(10, Math.min(center - left, Math.max(10, tipWidth - 10)));
+        const side =
+          spaceAbove >= tipHeight || spaceAbove >= spaceBelow
+            ? "top"
+            : "bottom";
+        const preferredTop =
+          side === "top" ? rect.top - gap - tipHeight : rect.bottom + gap;
+        const top = Math.max(
+          margin,
+          Math.min(
+            preferredTop,
+            Math.max(margin, viewportHeight - margin - tipHeight),
+          ),
+        );
+        const arrow = Math.max(
+          10,
+          Math.min(center - left, Math.max(10, tipWidth - 10)),
+        );
         setPlacement({
           left: Math.round(left),
           top: Math.round(top),
@@ -1245,23 +1784,28 @@ window.__ModuleLoader__.load({
         ),
         open && typeof document !== "undefined" && document.body !== null
           ? createPortal(
-            h(
-              "div",
-              {
-                ref: tipRef,
-                id: tipId,
-                role: "tooltip",
-                className: "dga-tip",
-                "data-side": placement?.side ?? "top",
-                style: placement === null
-                  ? { left: 0, top: 0, visibility: "hidden" }
-                  : { left: placement.left, top: placement.top, "--dga-tip-arrow": placement.arrow },
-              },
-              h("span", { className: "dga-tip-message" }, text),
-              hint ? h("span", { className: "dga-tip-hint" }, hint) : null,
-            ),
-            document.body,
-          )
+              h(
+                "div",
+                {
+                  ref: tipRef,
+                  id: tipId,
+                  role: "tooltip",
+                  className: "dga-tip",
+                  "data-side": placement?.side ?? "top",
+                  style:
+                    placement === null
+                      ? { left: 0, top: 0, visibility: "hidden" }
+                      : {
+                          left: placement.left,
+                          top: placement.top,
+                          "--dga-tip-arrow": placement.arrow,
+                        },
+                },
+                h("span", { className: "dga-tip-message" }, text),
+                hint ? h("span", { className: "dga-tip-hint" }, hint) : null,
+              ),
+              document.body,
+            )
           : null,
       );
     }
@@ -1271,7 +1815,9 @@ window.__ModuleLoader__.load({
       return h(
         "div",
         { className: "dga-errors" },
-        messages.map((item) => h(ErrorTip, { key: item.key, message: item.message, translate })),
+        messages.map((item) =>
+          h(ErrorTip, { key: item.key, message: item.message, translate }),
+        ),
       );
     }
 
@@ -1285,44 +1831,79 @@ window.__ModuleLoader__.load({
     }
 
     function Params({ sessionId, state, controller, translate }) {
-      const locked = state.phase === "generating" || state.phase === "preview" || state.busy !== null;
+      const locked =
+        state.phase === "generating" ||
+        state.phase === "preview" ||
+        state.busy !== null;
       const groups = [
-        { key: "mode", label: translate("modeLabel"), options: [["commit", "modeCommit", CommitModeIcon], ["upload", "modeUpload", UploadModeIcon]] },
-        { key: "grouping", label: translate("groupingLabel"), options: [["batch", "groupingBatch", BatchIcon], ["single", "groupingSingle", SingleIcon]] },
-        { key: "language", label: translate("languageLabel"), options: [["zh", "languageZh", ChineseIcon], ["en", "languageEn", EnglishIcon]] },
+        {
+          key: "mode",
+          label: translate("modeLabel"),
+          options: [
+            ["commit", "modeCommit", CommitModeIcon],
+            ["upload", "modeUpload", UploadModeIcon],
+          ],
+        },
+        {
+          key: "grouping",
+          label: translate("groupingLabel"),
+          options: [
+            ["batch", "groupingBatch", BatchIcon],
+            ["single", "groupingSingle", SingleIcon],
+          ],
+        },
+        {
+          key: "language",
+          label: translate("languageLabel"),
+          options: [
+            ["zh", "languageZh", ChineseIcon],
+            ["en", "languageEn", EnglishIcon],
+          ],
+        },
       ];
       return h(
         "div",
-        { className: "dga-params", role: "group", "aria-label": translate("paramsLabel"), "data-locked": locked ? "true" : undefined },
-        groups.map((group) => h(
-          "div",
-          {
-            key: group.key,
-            className: "dga-segmented",
-            role: "group",
-            "aria-label": group.label,
-            "data-param": group.key,
-          },
-          group.options.map(([value, key, Icon]) => {
-            const label = translate(key);
-            return h(
-              "button",
-              {
-                key: value,
-                type: "button",
-                className: "dga-seg",
-                "aria-label": label,
-                title: translate("withDetail", { base: group.label, detail: label }),
-                "aria-pressed": state.params[group.key] === value,
-                disabled: locked,
-                onClick: () => {
-                  if (state.params[group.key] !== value) controller.setParams(sessionId, { [group.key]: value });
+        {
+          className: "dga-params",
+          role: "group",
+          "aria-label": translate("paramsLabel"),
+          "data-locked": locked ? "true" : undefined,
+        },
+        groups.map((group) =>
+          h(
+            "div",
+            {
+              key: group.key,
+              className: "dga-segmented",
+              role: "group",
+              "aria-label": group.label,
+              "data-param": group.key,
+            },
+            group.options.map(([value, key, Icon]) => {
+              const label = translate(key);
+              return h(
+                "button",
+                {
+                  key: value,
+                  type: "button",
+                  className: "dga-seg",
+                  "aria-label": label,
+                  title: translate("withDetail", {
+                    base: group.label,
+                    detail: label,
+                  }),
+                  "aria-pressed": state.params[group.key] === value,
+                  disabled: locked,
+                  onClick: () => {
+                    if (state.params[group.key] !== value)
+                      controller.setParams(sessionId, { [group.key]: value });
+                  },
                 },
-              },
-              h(Icon),
-            );
-          }),
-        )),
+                h(Icon),
+              );
+            }),
+          ),
+        ),
       );
     }
 
@@ -1330,7 +1911,11 @@ window.__ModuleLoader__.load({
       return h(
         "div",
         { className: "dga-loading", role: "status", "aria-live": "polite" },
-        h("div", { className: "dga-loading-spinner" }, h(SpinnerIcon, { size: 20 })),
+        h(
+          "div",
+          { className: "dga-loading-spinner" },
+          h(SpinnerIcon, { size: 20 }),
+        ),
         h("p", { className: "dga-loading-title" }, title),
       );
     }
@@ -1344,7 +1929,10 @@ window.__ModuleLoader__.load({
         commits.map((commit, index) =>
           h(
             "div",
-            { className: "dga-commit-card", key: commit.id ?? `${commit.hash}-${index}` },
+            {
+              className: "dga-commit-card",
+              key: commit.id ?? `${commit.hash}-${index}`,
+            },
             h(
               "div",
               { className: "dga-commit-head" },
@@ -1352,7 +1940,11 @@ window.__ModuleLoader__.load({
               h(
                 "span",
                 { className: "dga-commit-meta" },
-                grouped ? translate("batchTitle", { index: batchNumber(commit.id, index + 1) }) : translate("singleTitle"),
+                grouped
+                  ? translate("batchTitle", {
+                      index: batchNumber(commit.id, index + 1),
+                    })
+                  : translate("singleTitle"),
                 " · ",
                 translate("resultFiles", { count: commit.files }),
               ),
@@ -1365,24 +1957,34 @@ window.__ModuleLoader__.load({
 
     function outcomeErrorText(translate, error) {
       if (error === null || error === undefined) return "";
-      const base = errorMessage(translate, { code: error.code, detail: error.message ?? "" });
+      const base = errorMessage(translate, {
+        code: error.code,
+        detail: error.message ?? "",
+      });
       if (error.stage === "commit" && typeof error.batchId === "string") {
         const number = batchNumber(error.batchId, 0);
-        if (number > 0) return translate("batchCommitError", { batch: number, message: base });
+        if (number > 0)
+          return translate("batchCommitError", {
+            batch: number,
+            message: base,
+          });
       }
       return base;
     }
 
     function actionLabel(translate, state) {
       if (state.params.mode === "commit") return translate("actionCommit");
-      if (state.status.data !== null && state.status.data.fileCount === 0) return translate("actionUploadClean");
+      if (state.status.data !== null && state.status.data.fileCount === 0)
+        return translate("actionUploadClean");
       return translate("actionUploadDirty");
     }
 
     function IdleBody({ state, translate }) {
       if (state.error === null) return null;
       return h(ErrorRow, {
-        messages: [{ key: "request", message: errorMessage(translate, state.error) }],
+        messages: [
+          { key: "request", message: errorMessage(translate, state.error) },
+        ],
         translate,
       });
     }
@@ -1404,38 +2006,64 @@ window.__ModuleLoader__.load({
 
     function executionLoadingText(plan, execution, translate) {
       if (plan.mode === "upload") {
-        if (!plan.noChanges && plan.grouping === "single") return translate("executingUploadTitle");
-        if (!plan.noChanges && plan.grouping === "batch") return translate("executingUploadTitle");
+        if (!plan.noChanges && plan.grouping === "single")
+          return translate("executingUploadTitle");
+        if (!plan.noChanges && plan.grouping === "batch")
+          return translate("executingUploadTitle");
         return translate("uploadingBranchTitle");
       }
       if (plan.grouping === "batch") {
         const done = execution?.commits?.length ?? 0;
         const remaining = plan.batches.length;
         const total = done + remaining;
-        if (remaining === 0) return translate("executingBatchTitle", { count: total });
-        if (done > 0) return translate("executingContinueTitle", { done, total });
+        if (remaining === 0)
+          return translate("executingBatchTitle", { count: total });
+        if (done > 0)
+          return translate("executingContinueTitle", { done, total });
         return translate("executingBatchTitle", { count: total });
       }
       return translate("executingCommitTitle");
     }
 
-    function BatchFiles({ files, translate }) {
-      const [open, setOpen] = React.useState(files.length <= 3);
+    function BatchFiles({ number, files, translate }) {
+      const hasFiles = Array.isArray(files) && files.length > 0;
+      const [open, setOpen] = React.useState(false);
       return h(
-        "div",
-        { className: "dga-files" },
+        React.Fragment,
+        null,
         h(
-          "button",
-          {
-            type: "button",
-            className: "dga-files-toggle",
-            "aria-expanded": open,
-            onClick: () => setOpen((value) => !value),
-          },
-          h("span", { className: "dga-caret", "aria-hidden": "true" }),
-          h("span", null, translate("filesSummary", { count: files.length })),
+          "div",
+          { className: "dga-batch-head" },
+          h(
+            "span",
+            { className: "dga-batch-index", "aria-hidden": "true" },
+            `第${number}批`,
+          ),
+          hasFiles
+            ? h(
+                "button",
+                {
+                  type: "button",
+                  className: "dga-files-toggle",
+                  "aria-expanded": open,
+                  onClick: () => setOpen((value) => !value),
+                },
+                h("span", { className: "dga-caret", "aria-hidden": "true" }),
+                h(
+                  "span",
+                  null,
+                  translate("filesSummary", { count: files.length }),
+                ),
+              )
+            : null,
         ),
-        open ? h("ul", { className: "dga-filelist" }, files.map((file) => h("li", { key: file }, file))) : null,
+        hasFiles && open
+          ? h(
+              "ul",
+              { className: "dga-filelist" },
+              files.map((file) => h("li", { key: file }, file)),
+            )
+          : null,
       );
     }
 
@@ -1443,7 +2071,9 @@ window.__ModuleLoader__.load({
       const plan = state.plan;
       const busy = state.busy;
       const execution = state.execution;
-      const committed = Array.isArray(execution?.commits) ? execution.commits : [];
+      const committed = Array.isArray(execution?.commits)
+        ? execution.commits
+        : [];
       const hasPartialCommits = committed.length > 0;
 
       if (busy === "regenerate") {
@@ -1452,70 +2082,128 @@ window.__ModuleLoader__.load({
       if (busy === "execute") {
         return [
           hasPartialCommits
-            ? h("div", { className: "dga-partial", key: "partial" }, h("div", { className: "dga-partial-title" }, translate("committedSoFarTitle", { count: committed.length })), h(CommitCards, { commits: committed, plan, translate, compact: true }))
+            ? h(
+                "div",
+                { className: "dga-partial", key: "partial" },
+                h(
+                  "div",
+                  { className: "dga-partial-title" },
+                  translate("committedSoFarTitle", { count: committed.length }),
+                ),
+                h(CommitCards, {
+                  commits: committed,
+                  plan,
+                  translate,
+                  compact: true,
+                }),
+              )
             : null,
-          h(LoadingBlock, { title: executionLoadingText(plan, execution, translate), key: "loading" }),
+          h(LoadingBlock, {
+            title: executionLoadingText(plan, execution, translate),
+            key: "loading",
+          }),
         ];
       }
 
       const content = [];
       const errors = [];
-      if (state.error !== null) errors.push({ key: "request", message: errorMessage(translate, state.error) });
-      if (execution?.error) errors.push({ key: "execute", message: outcomeErrorText(translate, execution.error) });
-      if (errors.length > 0) content.push(h(ErrorRow, { key: "errors", messages: errors, translate }));
+      if (state.error !== null)
+        errors.push({
+          key: "request",
+          message: errorMessage(translate, state.error),
+        });
+      if (execution?.error)
+        errors.push({
+          key: "execute",
+          message: outcomeErrorText(translate, execution.error),
+        });
+      if (errors.length > 0)
+        content.push(
+          h(ErrorRow, { key: "errors", messages: errors, translate }),
+        );
       if (hasPartialCommits) {
         content.push(
           h(
             "div",
             { className: "dga-partial", key: "partial" },
-            h("div", { className: "dga-partial-title" }, translate("committedSoFarTitle", { count: committed.length })),
-            h(CommitCards, { commits: committed, plan, translate, compact: true }),
+            h(
+              "div",
+              { className: "dga-partial-title" },
+              translate("committedSoFarTitle", { count: committed.length }),
+            ),
+            h(CommitCards, {
+              commits: committed,
+              plan,
+              translate,
+              compact: true,
+            }),
           ),
         );
       }
       if (state.confirmRegenerate === true) {
-        content.push(h(Banner, { tone: "warn", key: "regenerate-warning" }, translate("regenerateConfirmNotice")));
+        content.push(
+          h(
+            Banner,
+            { tone: "warn", key: "regenerate-warning" },
+            translate("regenerateConfirmNotice"),
+          ),
+        );
       }
 
       if (plan.noChanges === true) {
-        content.push(h(Banner, { tone: "info", key: "clean" }, translate("planNoChangesInfo")));
+        content.push(
+          h(
+            Banner,
+            { tone: "info", key: "clean" },
+            translate("planNoChangesInfo"),
+          ),
+        );
         return content;
       }
 
+      content.unshift(
+        h(
+          "div",
+          { className: "dga-preview-count", key: "preview-count" },
+          translate("previewBatchCount", { count: plan.batches.length }),
+        ),
+      );
       content.push(
         h(
           "div",
           { className: "dga-batches", key: "batches" },
           plan.batches.map((batch, index) => {
             const number = batchNumber(batch.id, index + 1);
-            const title = plan.grouping === "batch" ? translate("batchTitle", { index: number }) : translate("singleTitle");
-            const rows = Math.min(8, Math.max(2, batch.message.split("\n").length + (batch.message.length > 62 ? 1 : 0)));
+            const label =
+              plan.grouping === "batch"
+                ? translate("batchTitle", { index: number })
+                : translate("singleTitle");
+            const rows = Math.min(
+              8,
+              Math.max(
+                2,
+                batch.message.split("\n").length +
+                  (batch.message.length > 62 ? 1 : 0),
+              ),
+            );
             return h(
               "section",
-              { className: "dga-batch", key: batch.id, "aria-label": title },
-              h(
-                "div",
-                { className: "dga-batch-head" },
-                h("span", { className: "dga-batch-title" }, title),
-                h("span", { className: "dga-batch-count" }, translate("fileCount", { count: batch.fileCount })),
-              ),
-              Array.isArray(batch.files) && batch.files.length > 0
-                ? h(BatchFiles, { files: batch.files, translate })
-                : null,
-              h(
-                "label",
-                { className: "dga-field" },
-                h("span", { className: "dga-field-label" }, translate("messageLabel")),
-                h("textarea", {
-                  className: "dga-textarea",
-                  value: batch.message,
-                  rows,
-                  spellCheck: false,
-                  placeholder: translate("messagePlaceholder"),
-                  "aria-label": `${title} · ${translate("messageLabel")}`,
-                  onChange: (event) => controller.setMessage(sessionId, batch.id, event.target.value),
-                }),
-              ),
+              { className: "dga-batch", key: batch.id, "aria-label": label },
+              h(BatchFiles, { number, files: batch.files, translate }),
+              h("textarea", {
+                className: "dga-textarea",
+                value: batch.message,
+                rows,
+                spellCheck: false,
+                placeholder: translate("messagePlaceholder"),
+                "aria-label": label,
+                onChange: (event) =>
+                  controller.setMessage(
+                    sessionId,
+                    batch.id,
+                    event.target.value,
+                  ),
+              }),
             );
           }),
         ),
@@ -1531,7 +2219,8 @@ window.__ModuleLoader__.load({
       const commits = Array.isArray(outcome.commits) ? outcome.commits : [];
       const push = outcome.push;
       const plan = state.plan;
-      const pushFailed = error !== null && error !== undefined && error.stage === "push";
+      const pushFailed =
+        error !== null && error !== undefined && error.stage === "push";
       const failed = error !== null && error !== undefined;
 
       let title;
@@ -1539,7 +2228,11 @@ window.__ModuleLoader__.load({
       if (failed) {
         tone = "error";
         title = pushFailed
-          ? translate(commits.length > 0 ? "resultUploadFailedTitle" : "resultUploadOnlyFailedTitle")
+          ? translate(
+              commits.length > 0
+                ? "resultUploadFailedTitle"
+                : "resultUploadOnlyFailedTitle",
+            )
           : translate("errorUnknown");
       } else if (outcome.mode === "commit") {
         tone = "success";
@@ -1557,13 +2250,31 @@ window.__ModuleLoader__.load({
 
       let description = "";
       if (failed) {
-        description = commits.length > 0 ? translate("pushRetryHint") : translate("pushOnlyRetryHint");
+        description =
+          commits.length > 0
+            ? translate("pushRetryHint")
+            : translate("pushOnlyRetryHint");
       } else if (outcome.mode === "commit") {
-        description = translate("resultOnlyCommittedLocal", { count: commits.length });
+        description = translate("resultOnlyCommittedLocal", {
+          count: commits.length,
+        });
       } else if (push !== null && push !== undefined) {
-        if (push.pushed === false) description = translate("resultUpToDate", { upstream: push.upstream ?? "" });
-        else if (push.newUpstream) description = translate("resultOnlyUploadedNew", { branch: outcome.branch ?? "", remote: push.remote, upstream: push.upstream ?? "", commits: push.commits });
-        else description = translate("resultOnlyUploadedExisting", { commits: push.commits, upstream: push.upstream ?? "" });
+        if (push.pushed === false)
+          description = translate("resultUpToDate", {
+            upstream: push.upstream ?? "",
+          });
+        else if (push.newUpstream)
+          description = translate("resultOnlyUploadedNew", {
+            branch: outcome.branch ?? "",
+            remote: push.remote,
+            upstream: push.upstream ?? "",
+            commits: push.commits,
+          });
+        else
+          description = translate("resultOnlyUploadedExisting", {
+            commits: push.commits,
+            upstream: push.upstream ?? "",
+          });
       }
 
       const content = [
@@ -1575,33 +2286,63 @@ window.__ModuleLoader__.load({
             { className: "dga-result-head" },
             failed
               ? h(ErrorTip, {
-                message: outcomeErrorText(translate, error),
-                translate,
-                className: "dga-result-glyph",
-              })
+                  message: outcomeErrorText(translate, error),
+                  translate,
+                  className: "dga-result-glyph",
+                })
               : h("span", { className: "dga-result-glyph" }, h(CheckIcon)),
             h(
               "div",
               { className: "dga-result-titles" },
-              h("h3", { className: "dga-result-title", "data-tone": tone, tabIndex: -1 }, title),
-              description ? h("p", { className: "dga-result-desc" }, description) : null,
+              h(
+                "h3",
+                {
+                  className: "dga-result-title",
+                  "data-tone": tone,
+                  tabIndex: -1,
+                },
+                title,
+              ),
+              description
+                ? h("p", { className: "dga-result-desc" }, description)
+                : null,
             ),
           ),
         ),
       ];
       if (commits.length > 0) {
-        content.push(h(CommitCards, { commits, plan, translate, compact: false, key: "commits" }));
-      } else if (!failed && outcome.mode === "upload" && push?.pushed === false) {
+        content.push(
+          h(CommitCards, {
+            commits,
+            plan,
+            translate,
+            compact: false,
+            key: "commits",
+          }),
+        );
+      } else if (
+        !failed &&
+        outcome.mode === "upload" &&
+        push?.pushed === false
+      ) {
         // Up-to-date upload with no new commits: the result description already states it.
       }
       return content;
     }
 
     function PanelBody({ sessionId, state, controller, translate }) {
+      const bodyRef = React.useRef(null);
+      React.useEffect(() => {
+        if (bodyRef.current !== null) bodyRef.current.scrollTop = 0;
+      }, [state.phase, state.busy]);
       let children;
       if (state.phase === "generating") {
         children = h(LoadingBlock, {
-          title: translate(state.params.grouping === "batch" ? "generatingTitleBatch" : "generatingTitleCommit"),
+          title: translate(
+            state.params.grouping === "batch"
+              ? "generatingTitleBatch"
+              : "generatingTitleCommit",
+          ),
         });
       } else if (state.phase === "preview") {
         children = h(PreviewBody, { sessionId, state, controller, translate });
@@ -1610,7 +2351,19 @@ window.__ModuleLoader__.load({
       } else {
         children = h(IdleBody, { state, translate });
       }
-      return h("div", { className: "dga-body", "data-phase": state.phase, "aria-busy": state.phase === "generating" || state.busy !== null ? "true" : undefined }, children);
+      return h(
+        "div",
+        {
+          ref: bodyRef,
+          className: "dga-body",
+          "data-phase": state.phase,
+          "aria-busy":
+            state.phase === "generating" || state.busy !== null
+              ? "true"
+              : undefined,
+        },
+        children,
+      );
     }
 
     function PanelFooter({ sessionId, state, controller, translate }) {
@@ -1645,18 +2398,26 @@ window.__ModuleLoader__.load({
         noChanges
           ? null
           : h(
-            "button",
-            {
-              type: "button",
-              className: "dga-btn dga-btn-secondary dga-btn--icon dga-btn-regenerate",
-              "aria-label": translate("regenerateButton"),
-              disabled: regenerateDisabled,
-              title: committedCount > 0 ? translate("regeneratePartialTitle") : state.confirmRegenerate ? translate("regenerateConfirmTitle") : translate("regenerateTitle"),
-              "aria-busy": busy === "regenerate" ? "true" : undefined,
-              onClick: () => void controller.regenerate(sessionId),
-            },
-            busy === "regenerate" ? h(SpinnerIcon, { size: 13 }) : h(RegenerateIcon),
-          ),
+              "button",
+              {
+                type: "button",
+                className:
+                  "dga-btn dga-btn-secondary dga-btn--icon dga-btn-regenerate",
+                "aria-label": translate("regenerateButton"),
+                disabled: regenerateDisabled,
+                title:
+                  committedCount > 0
+                    ? translate("regeneratePartialTitle")
+                    : state.confirmRegenerate
+                      ? translate("regenerateConfirmTitle")
+                      : translate("regenerateTitle"),
+                "aria-busy": busy === "regenerate" ? "true" : undefined,
+                onClick: () => void controller.regenerate(sessionId),
+              },
+              busy === "regenerate"
+                ? h(SpinnerIcon, { size: 13 })
+                : h(RegenerateIcon),
+            ),
         h(
           "button",
           {
@@ -1689,7 +2450,7 @@ window.__ModuleLoader__.load({
 
     //#region styles
 
-    const STYLES = `.dga-embed{display:flex;flex-direction:column;gap:7px;box-sizing:border-box;min-width:0;padding:2px 6px 4px;color:var(--dsw-alias-label-primary,#15171b);font-family:var(--dsw-font-family,system-ui,-apple-system,"Segoe UI",sans-serif);font-size:12.5px;line-height:1.5;outline:none}
+    const STYLES = `.dga-embed{display:flex;flex-direction:column;gap:4px;box-sizing:border-box;min-width:0;max-height:550px;overflow:clip;padding:2px 2px 4px 6px;color:var(--dsw-alias-label-primary,#15171b);font-family:var(--dsw-font-family,system-ui,-apple-system,"Segoe UI",sans-serif);font-size:12.5px;line-height:1.5;outline:none;--dsh-scrollbar-track-margin:0}
 .dga-embed:focus{outline:none}
 .dga-branchbar{display:flex;flex-direction:column;justify-content:center;box-sizing:border-box;min-width:0;height:100%;margin:0;padding:6px 8px;border:1px solid var(--dsw-alias-border-l2,rgba(128,131,140,.22));border-radius:8px;background:color-mix(in srgb,var(--dsw-alias-label-primary,#15171b) 4%,var(--dsw-alias-bg-layer-2,#fff));font-size:11.5px;line-height:17px}
 .dga-branch-main{display:flex;align-items:center;gap:6px;min-width:0}
@@ -1706,16 +2467,16 @@ window.__ModuleLoader__.load({
 .dga-err.dga-branch-retry>svg{color:var(--dsw-alias-state-error-primary,#d92d20)}
 .dga-err.dga-branch-retry>span{white-space:nowrap}
 .dga-err:focus-visible,.dga-seg:focus-visible,.dga-btn:focus-visible,.dga-files-toggle:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary,#15171b));outline-offset:1px}
-.dga-params{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:center;gap:6px;min-width:0;padding:0}
+.dga-params{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:center;flex:none;gap:6px;min-width:0;padding:0}
 .dga-segmented{display:flex;box-sizing:border-box;min-width:0;width:100%;gap:1px;padding:2px;border-radius:8px;background:var(--dsw-alias-interactive-bg-hover,rgba(127,131,140,.12))}
 .dga-seg{flex:1 1 0;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;min-width:0;width:auto;height:24px;padding:0;border:0;border-radius:6px;outline:none;background:transparent;color:var(--dsw-alias-label-secondary,#61666d);cursor:pointer;touch-action:manipulation;transition:background-color .12s ease,color .12s ease,opacity .12s ease}
 .dga-seg>svg{display:block;flex:none}
 @media(hover:hover){.dga-seg:hover:not(:disabled):not([aria-pressed="true"]){background:color-mix(in srgb,var(--dsw-alias-label-primary,#15171b) 7%,transparent);color:var(--dsw-alias-label-primary,#15171b)}}
 .dga-seg[aria-pressed="true"]{background:color-mix(in srgb,var(--dsw-alias-label-primary,#15171b) 14%,transparent);color:var(--dsw-alias-label-primary,#15171b)}
 .dga-seg:disabled{opacity:.55;cursor:default}
-.dga-primary-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;gap:6px;min-width:0}
+.dga-primary-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;flex:none;gap:6px;min-width:0}
 .dga-primary-row.is-solo{grid-template-columns:minmax(0,1fr)}
-.dga-body{display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0;padding:0}
+.dga-body{display:flex;flex:1 1 auto;flex-direction:column;gap:4px;min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-right: 4px;}
 .dga-errors{display:flex;align-items:center;flex-wrap:wrap;gap:2px;min-width:0}
 .dga-action{align-self:stretch;width:100%;min-width:0}
 .dga-banner{display:flex;align-items:flex-start;gap:6px;box-sizing:border-box;padding:7px 8px;border:1px solid var(--dsw-alias-border-l2,rgba(128,131,140,.22));border-radius:8px;background:var(--dsw-alias-bg-overlay,#f4f5f7);font-size:11.5px;font-weight:500;line-height:1.55}
@@ -1728,23 +2489,19 @@ window.__ModuleLoader__.load({
 .dga-loading{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;box-sizing:border-box;min-height:78px;padding:12px 4px;text-align:center;color:var(--dsw-alias-label-secondary,#61666d)}
 .dga-loading-spinner{display:inline-flex;color:var(--dsw-alias-label-primary,#15171b)}
 .dga-loading-title{margin:0;color:var(--dsw-alias-label-primary,#15171b);font-size:12px;font-weight:600;line-height:1.5;overflow-wrap:anywhere}
-.dga-batches{display:flex;flex-direction:column;gap:7px}
-.dga-batch{display:flex;flex-direction:column;gap:6px;box-sizing:border-box;padding:8px;border:1px solid var(--dsw-alias-border-l2,rgba(128,131,140,.22));border-radius:10px;background:var(--dsw-alias-bg-base,#fff)}
-.dga-batch-head{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
-.dga-batch-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary,#15171b);font-size:12px;font-weight:650;line-height:17px}
-.dga-batch-count{flex:none;color:var(--dsw-alias-label-secondary,#61666d);font-size:11px;line-height:17px;white-space:nowrap}
-.dga-files{display:flex;flex-direction:column;align-items:flex-start;min-width:0;margin:0;color:var(--dsw-alias-label-secondary,#61666d);font-size:11px;line-height:16px}
-.dga-files-toggle{display:inline-flex;align-items:center;gap:4px;min-height:21px;padding:1px 2px;border:0;border-radius:4px;outline:none;background:transparent;color:inherit;font:inherit;cursor:pointer;user-select:none}
+.dga-preview-count{flex:none;color:var(--dsw-alias-label-secondary,#61666d);font-size:11.5px;line-height:17px}
+.dga-batches{display:flex;flex:none;flex-direction:column;gap:7px}
+.dga-batch-head{display:flex;align-items:center;}
+.dga-batch-index{min-width:0;color:var(--dsw-alias-label-primary,#15171b);font-size:12px;font-weight:650;line-height:17px;margin-right:6px}
+.dga-files-toggle{display:inline-flex;align-items:center;gap:6px;min-height:21px;padding:1px 2px;border:0;border-radius:4px;outline:none;background:transparent;color:var(--dsw-alias-label-secondary,#61666d);font:inherit;font-size:11px;line-height:16px;cursor:pointer;user-select:none}
 .dga-files-toggle:hover{color:var(--dsw-alias-label-primary,#15171b)}
 .dga-caret{display:inline-block;flex:none;width:0;height:0;border-top:4px solid transparent;border-bottom:4px solid transparent;border-left:5px solid currentColor;transform-origin:35% 50%;transition:transform .12s ease}
 .dga-files-toggle[aria-expanded="true"] .dga-caret{transform:rotate(90deg)}
-.dga-filelist{display:flex;flex-direction:column;gap:1px;margin:2px 0 0;padding:0 0 0 2px;max-height:72px;overflow-y:auto;list-style:none;font-family:var(--dsw-font-family-mono,ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace);font-size:10.5px;line-height:1.5;color:var(--dsw-alias-label-secondary,#61666d)}
+.dga-filelist{display:flex;flex-direction:column;gap:1px;margin:4px;padding:0 0 0 2px;max-height:72px;overflow-y:auto;list-style:none;font-family:var(--dsw-font-family-mono,ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace);font-size:10.5px;line-height:1.5;color:var(--dsw-alias-label-secondary,#61666d)}
 .dga-filelist>li{min-width:0;overflow-wrap:anywhere;white-space:normal}
-.dga-field{display:flex;flex-direction:column;gap:3px;min-width:0;margin:0}
-.dga-field-label{color:var(--dsw-alias-label-secondary,#61666d);font-size:11px;font-weight:550;line-height:15px}
-.dga-textarea{display:block;box-sizing:border-box;width:100%;min-height:64px;max-height:180px;resize:vertical;padding:7px 8px;border:1px solid var(--dsw-alias-border-l2,rgba(128,131,140,.28));border-radius:8px;outline:none;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#15171b);font-family:var(--dsw-font-family,system-ui,-apple-system,"Segoe UI",sans-serif);font-size:12px;font-weight:450;line-height:1.6;letter-spacing:0;caret-color:var(--dsw-alias-brand-primary,#15171b);transition:border-color .12s ease,box-shadow .12s ease}
+.dga-textarea{display:block;box-sizing:border-box;width:100%;min-height:36px;max-height:120px;field-sizing:content;overflow-y:auto;resize:vertical;padding:7px 8px;border:1px solid var(--dsw-alias-border-l2,rgba(128,131,140,.28));border-radius:8px;outline:none;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#15171b);font-family:var(--dsw-font-family,system-ui,-apple-system,"Segoe UI",sans-serif);font-size:12px;font-weight:450;line-height:1.6;letter-spacing:0;caret-color:var(--dsw-alias-brand-primary,#15171b);transition:border-color .12s ease}
 .dga-textarea::placeholder{color:var(--dsw-alias-label-secondary,#61666d);opacity:1}
-.dga-textarea:focus{border-color:var(--dsw-alias-brand-primary,#15171b);box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-border-l2,rgba(128,131,140,.3)))}
+.dga-textarea:focus{border-color:var(--dsw-alias-brand-primary,#15171b);}
 .dga-partial{display:flex;flex-direction:column;gap:5px;box-sizing:border-box;padding:7px 8px;border:1px solid color-mix(in srgb,var(--dsw-alias-state-success-primary,#16a34a) 32%,var(--dsw-alias-border-l2,rgba(128,131,140,.22)));border-radius:8px;background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#16a34a) 6%,var(--dsw-alias-bg-layer-2,#fff))}
 .dga-partial-title{color:var(--dsw-alias-label-primary,#15171b);font-size:11.5px;font-weight:650;line-height:16px}
 .dga-commit-list{display:flex;flex-direction:column;gap:6px}
@@ -1772,7 +2529,7 @@ window.__ModuleLoader__.load({
 @media(hover:hover){.dga-btn-primary:hover:not(:disabled){border-color:var(--dsw-alias-label-secondary,#61666d);background:var(--dsw-alias-label-secondary,#61666d)}}
 .dga-btn-secondary{border-color:var(--dsw-alias-border-l2,rgba(128,131,140,.28));background:transparent;color:var(--dsw-alias-label-primary,#15171b)}
 @media(hover:hover){.dga-btn-secondary:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(127,131,140,.12))}}
-.dga-btn--icon{width:28px;min-width:28px;min-height:28px;padding:0;border-radius:7px}
+.dga-btn--icon{width:40px;min-width:40px;min-height:28px;padding:0;border-radius:7px}
 .dga-btn-regenerate{margin-right:auto}
 .dga-spinner{display:block;flex:none;animation:dga-spin .8s linear infinite}
 @keyframes dga-spin{to{transform:rotate(360deg)}}
@@ -1785,7 +2542,7 @@ window.__ModuleLoader__.load({
 @keyframes dga-tip-in{from{opacity:0}to{opacity:1}}
 @media(pointer:coarse){
   .dga-btn{min-height:40px;padding:0 12px}
-  .dga-btn--icon{width:40px;min-width:40px;min-height:40px;padding:0}
+  .dga-btn--icon{width:48px;min-width:48px;min-height:40px;padding:0}
   .dga-seg{height:32px}
   .dga-err{width:32px;height:32px;border-radius:8px}
   .dga-branch-main .dga-err{width:32px;height:32px;margin:-7px 0;border-radius:7px}
@@ -1806,7 +2563,10 @@ window.__ModuleLoader__.load({
     const inject = ["slots", "locale"];
 
     function apply(ctx) {
-      ctx.effect(() => ctx.locale.register(NS, { zh, en }), "git-actions: dictionaries");
+      ctx.effect(
+        () => ctx.locale.register(NS, { zh, en }),
+        "git-actions: dictionaries",
+      );
 
       ctx.effect(() => {
         if (typeof document === "undefined" || !document.head) return () => {};
@@ -1822,10 +2582,16 @@ window.__ModuleLoader__.load({
       });
       ctx.effect(() => () => controller.dispose(), "git-actions: controller");
 
-      const localeBind = typeof ctx.locale?.bind === "function" ? ctx.locale.bind(NS) : undefined;
+      const localeBind =
+        typeof ctx.locale?.bind === "function"
+          ? ctx.locale.bind(NS)
+          : undefined;
       const sectionLabel = () => {
         try {
-          const value = typeof localeBind === "function" ? localeBind("sectionTitle") : undefined;
+          const value =
+            typeof localeBind === "function"
+              ? localeBind("sectionTitle")
+              : undefined;
           if (typeof value === "string" && value.length > 0) return value;
         } catch {
           // fall through to the source dictionary
@@ -1854,6 +2620,7 @@ window.__ModuleLoader__.load({
       PANEL_ID,
       REQUEST_TIMEOUTS,
       DEFAULT_PARAMS,
+      PARAMS_STORAGE_KEY,
       zh,
       en,
       ERROR_KEYS,
