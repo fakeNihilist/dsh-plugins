@@ -17,7 +17,20 @@ test('extractTaskPoints recognizes common bullet and numbered lists', () => {
   );
   assert.deepEqual(
     extractTaskPoints('• 主任务\n  需要兼容旧数据\n• 另一项'),
-    ['主任务 需要兼容旧数据', '另一项'],
+    ['主任务\n需要兼容旧数据', '另一项'],
+  );
+  assert.deepEqual(
+    extractTaskPoints('- 第一点\n- 在项目规范中添加并扩写以下要求：\n#1 别给每行加彩色左边框\n#2 少用描述性文案\n#3 用大白话，别写鸡汤'),
+    [
+      '第一点',
+      '在项目规范中添加并扩写以下要求：\n#1 别给每行加彩色左边框\n#2 少用描述性文案\n#3 用大白话，别写鸡汤',
+    ],
+    'unindented continuation lines belong to the current point',
+  );
+  assert.deepEqual(
+    extractTaskPoints('- 点一\n- 点二\n\n补充说明'),
+    ['点一', '点二'],
+    'a blank line ends the list item',
   );
 });
 
@@ -39,4 +52,13 @@ test('resolveTaskPoint only accepts verbatim existing points', () => {
   assert.equal(resolveTaskPoint(original, '修复登录超时和补充回归测试'), null, 'a point cannot be rewritten or merged');
   assert.equal(resolveTaskPoint('单一任务', '单一任务'), null, 'non-list tasks do not split');
   assert.equal(resolveTaskPoint(original, ''), null);
+
+  const long = '- 第一点\n- 在项目规范中添加并扩写以下要求：\n#1 别给每行加彩色左边框\n#2 少用描述性文案';
+  const fullPoint = '在项目规范中添加并扩写以下要求：\n#1 别给每行加彩色左边框\n#2 少用描述性文案';
+  assert.equal(resolveTaskPoint(long, `- ${fullPoint}`), fullPoint);
+  assert.equal(
+    resolveTaskPoint(long, '在项目规范中添加并扩写以下要求：'),
+    null,
+    'a truncated point missing its continuation lines is rejected',
+  );
 });

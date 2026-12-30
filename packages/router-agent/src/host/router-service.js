@@ -17,7 +17,7 @@ import {
   formatNewSessionTask,
   resolveNewSessionHandoff,
 } from './handoff.js';
-import { MAX_TASK_POINTS, resolveTaskPoint } from './task-points.js';
+import { extractTaskPoints, MAX_TASK_POINTS, resolveTaskPoint } from './task-points.js';
 import { readJson } from './util/json.js';
 import { redactSecrets } from './util/redact.js';
 import {
@@ -26,6 +26,11 @@ import {
   raSystemPromptTemplate,
   routerPromptTemplate,
 } from '../shared/router-prompt.js';
+import {
+  groupPendingProposals,
+  mergePointTasks,
+  proposalMergeKey,
+} from '../shared/proposal-groups.js';
 
 const DAY = 24 * 3600 * 1000;
 const TERMINAL = new Set(['confirmed', 'auto', 'abandoned', 'answered', 'target-changed', 'expired', 'failed']);
@@ -39,6 +44,7 @@ const DISPATCH_BLOCKED_MESSAGE = '该会话已不再接收新任务；可从它�
 const PROJECT_OPS = new Set([
   'ask',
   'confirm',
+  'dispatch',
   'choose',
   'abandon',
   'answer',
@@ -1401,8 +1407,17 @@ export class RouterService {
         Number(item.createdAt) >= cutoff &&
         ['pending', 'executing', 'confirmed', 'auto'].includes(item.status),
       );
-      if (recent.some((item) => item.task === resolvedPoint)) {
-        throw new Error('该分点已经提交过提议，不要重复派发。');
+      const duplicate = recent.find((item) => item.task === resolvedPoint);
+      if (duplicate) {
+        // Tool retries happen; return the original proposal instead of
+        // creating a second one or making the RA retry with a shorter point.
+        return {
+          token: duplicate.token,
+          action: duplicate.action,
+          summary: duplicate.summary,
+          confirmRequired: duplicate.status === 'pending',
+          alreadySubmitted: true,
+        };
       }
       if (recent.length >= MAX_TASK_POINTS) {
         throw new Error(`同一原始任务最多拆分为 ${MAX_TASK_POINTS} 个分点。`);
@@ -1640,6 +1655,17 @@ export class RouterService {
     if ((tokenOp || body.token !== undefined) && !/^[A-Za-z0-9_-]{1,80}$/.test(tokenValue)) {
       throw new HttpError(400, 'bad-token', '提议 token 格式不正确。');
     }
+    if (
+      body.tokens !== undefined &&
+      (!Array.isArray(body.tokens) ||
+        body.tokens.length === 0 ||
+        body.tokens.length > 100 ||
+        body.tokens.some(
+          (token) => typeof token !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(token),
+        ))
+    ) {
+      throw new HttpError(400, 'bad-token', '提议 token 格式不正确。');
+    }
     if (PROJECT_OPS.has(op)) {
       body = { ...body, project: await this.requireProject(body.project) };
     }
@@ -1656,6 +1682,8 @@ export class RouterService {
         return this.manual(body);
       case 'confirm':
         return this.confirm(body);
+      case 'dispatch':
+        return this.dispatchMany(body);
       case 'choose':
         return this.choose(body);
       case 'abandon':
@@ -1731,93 +1759,231 @@ export class RouterService {
     };
   }
 
-  async confirm({ project, token }) {
+  /**
+   * Validate requested tokens and expand split points that will be delivered
+   * as one task to the same Session. Sibling points are added even when the
+   * click names only one of them, so a merged delivery cannot leave a second
+   * point behind to be rejected later by the target-changed guard.
+   */
+  async prepareDispatch(project, requestedTokens) {
     const store = this.storeFor(project);
-    const proposal = await store.getProposal(token);
-    if (!proposal) throw new HttpError(404, 'proposal-not-found', '提议不存在或已过期。');
-    if (!sameProject(proposal.project, store.project)) {
-      throw new HttpError(409, 'proposal-project-mismatch', '提议不属于该项目。');
-    }
-    if (proposal.status === 'executing') {
-      throw new HttpError(409, 'proposal-executing', '该提议正在执行，请勿重复确认。');
-    }
-    if (proposal.status !== 'pending') throw new HttpError(409, 'proposal-not-pending', '该提议已处理。');
-    if (Number(proposal.expiresAt) <= Date.now()) {
-      await store.mutateProposal(token, (current) =>
-        current.status === 'pending' ? { ...current, status: 'expired' } : null,
-      );
-      throw new HttpError(409, 'proposal-expired', '提议已过期，请重新判断。');
-    }
-    // Compare-and-set the claim so two concurrent confirms (a retry, a second
-    // tab, a double click) cannot both execute the same proposal.
-    const claimed = await store.mutateProposal(token, (current) => {
-      if (current.status !== 'pending') return null;
-      if (Number(current.expiresAt) <= Date.now()) return { ...current, status: 'expired' };
-      return { ...current, status: 'executing', claimedAt: Date.now() };
-    });
-    if (!claimed) throw new HttpError(409, 'proposal-not-pending', '该提议已处理。');
-    if (claimed.status === 'expired') throw new HttpError(409, 'proposal-expired', '提议已过期，请重新判断。');
-
-    if (claimed.targetSessionId) {
-      const current = await this.currentLastSeq(claimed.targetSessionId);
-      if (current === null) {
+    const now = Date.now();
+    const tokens = [...new Set((requestedTokens ?? []).map((token) => String(token)))];
+    if (tokens.length === 0) throw new HttpError(400, 'bad-token', '没有可派发的提议。');
+    const proposals = await store.listProposals();
+    const byToken = new Map(proposals.map((proposal) => [proposal.token, proposal]));
+    const selected = new Map();
+    for (const token of tokens) {
+      const proposal = selected.get(token) ?? byToken.get(token) ?? await store.getProposal(token);
+      if (!proposal) throw new HttpError(404, 'proposal-not-found', '提议不存在或已过期。');
+      if (!sameProject(proposal.project, store.project)) {
+        throw new HttpError(409, 'proposal-project-mismatch', '提议不属于该项目。');
+      }
+      if (proposal.action === 'ask') {
+        throw new HttpError(400, 'ask-not-dispatchable', '追问需要先回答，不能直接派发。');
+      }
+      if (proposal.status === 'executing') {
+        throw new HttpError(409, 'proposal-executing', '该提议正在执行，请勿重复确认。');
+      }
+      if (proposal.status !== 'pending') throw new HttpError(409, 'proposal-not-pending', '该提议已处理。');
+      if (Number(proposal.expiresAt) <= now) {
         await store
-          .mutateProposal(token, (entry) => ({ ...entry, status: 'failed', error: 'target-unreadable' }))
+          .mutateProposal(token, (current) =>
+            current.status === 'pending' ? { ...current, status: 'expired' } : null,
+          )
           .catch(() => {});
-        await this.recordHistory(store, claimed, { result: 'failed' }, 'confirm', new Error('target-unreadable'));
+        throw new HttpError(409, 'proposal-expired', '提议已过期，请重新判断。');
+      }
+      selected.set(token, proposal);
+    }
+    for (const proposal of [...selected.values()]) {
+      if (proposal.action !== 'route' || proposal.splitPoint !== true) continue;
+      const key = proposalMergeKey(proposal);
+      if (!key) continue;
+      for (const candidate of proposals) {
+        if (selected.has(candidate.token)) continue;
+        if (candidate.status !== 'pending' || Number(candidate.expiresAt) <= now) continue;
+        if (proposalMergeKey(candidate) !== key) continue;
+        selected.set(candidate.token, candidate);
+      }
+    }
+    const ordered = [...selected.values()].sort(
+      (left, right) =>
+        (Number(left.createdAt) || 0) - (Number(right.createdAt) || 0) ||
+        String(left.token).localeCompare(String(right.token)),
+    );
+    return { store, groups: groupPendingProposals(ordered) };
+  }
+
+  /** Update every claimed proposal only while it is still executing. */
+  async settleGroup(store, claimed, mutate) {
+    for (const entry of claimed) {
+      await store
+        .mutateProposal(entry.token, (current) =>
+          current.status === 'executing' ? mutate(current) : null,
+        )
+        .catch(() => {});
+    }
+  }
+
+  /** Release composer uploads no pending or executing proposal still needs. */
+  async releaseUploads(store, ids) {
+    const unique = [...new Set((ids ?? []).filter(Boolean))];
+    if (unique.length === 0) return;
+    const now = Date.now();
+    const keep = new Set();
+    for (const proposal of await store.listProposals()) {
+      if (proposal.status !== 'pending' && proposal.status !== 'executing') continue;
+      if (proposal.status === 'pending' && Number(proposal.expiresAt) <= now) continue;
+      for (const attachment of proposal.attachments ?? []) {
+        if (attachment?.id) keep.add(attachment.id);
+      }
+    }
+    const removable = unique.filter((id) => !keep.has(id));
+    if (removable.length > 0) await store.removeUploads(removable).catch(() => {});
+  }
+
+  /**
+   * Claim and execute one dispatch group. Split points already merged by the
+   * caller become a single prompt; a failure is recorded on every member.
+   */
+  async executeDispatchGroup(store, group) {
+    const claimed = await store.claimProposals(group.tokens, Date.now());
+    if (!claimed) throw new HttpError(409, 'proposal-not-pending', '该提议已处理。');
+    const sourceOrder = new Map(
+      extractTaskPoints(claimed[0].sourceTask ?? '').map((point, index) => [point, index]),
+    );
+    claimed.sort(
+      (left, right) => {
+        const leftIndex = sourceOrder.get(left.task);
+        const rightIndex = sourceOrder.get(right.task);
+        if (leftIndex !== undefined && rightIndex !== undefined && leftIndex !== rightIndex) {
+          return leftIndex - rightIndex;
+        }
+        return (
+          (Number(left.createdAt) || 0) - (Number(right.createdAt) || 0) ||
+          String(left.token).localeCompare(String(right.token))
+        );
+      },
+    );
+    let targetLastSeq = null;
+    for (const proposal of claimed) {
+      if (proposal.targetLastSeq === null || proposal.targetLastSeq === undefined) continue;
+      const value = Number(proposal.targetLastSeq);
+      if (!Number.isFinite(value)) continue;
+      targetLastSeq = targetLastSeq === null ? value : Math.max(targetLastSeq, value);
+    }
+    const first = claimed[0];
+    const merged = claimed.length > 1;
+    const dispatch = {
+      ...first,
+      task: merged ? mergePointTasks(claimed.map((proposal) => proposal.task)) : first.task,
+      targetLastSeq,
+      attachments: first.attachments ?? [],
+    };
+    if (dispatch.targetSessionId) {
+      const current = await this.currentLastSeq(dispatch.targetSessionId);
+      if (current === null) {
+        await this.settleGroup(store, claimed, (entry) => ({
+          ...entry,
+          status: 'failed',
+          error: 'target-unreadable',
+        }));
+        await this.recordHistory(
+          store,
+          dispatch,
+          { result: 'failed' },
+          'confirm',
+          new Error('target-unreadable'),
+        );
         throw new HttpError(409, 'target-unreadable', '无法读取目标会话的最新进度，请重新判断。');
       }
-      if (claimed.targetLastSeq !== null && current !== claimed.targetLastSeq) {
-        await store
-          .mutateProposal(token, (entry) => ({ ...entry, status: 'target-changed' }))
-          .catch(() => {});
+      if (dispatch.targetLastSeq !== null && current !== dispatch.targetLastSeq) {
+        await this.settleGroup(store, claimed, (entry) => ({ ...entry, status: 'target-changed' }));
         throw new HttpError(409, 'target-changed', '目标会话在提议后又有新消息，请重新判断。', {
-          expected: claimed.targetLastSeq,
+          expected: dispatch.targetLastSeq,
           actual: current,
         });
       }
     }
-
     const progress = {};
     let result;
     try {
-      result = await this.executeProposal(claimed, progress);
+      result = await this.executeProposal(dispatch, progress);
     } catch (error) {
       const sideEffects = !!(progress.createdSessionId || progress.sent || progress.rollbackFailed);
-      await store
-        .mutateProposal(token, (entry) =>
-          entry.status === 'executing'
-            ? {
-                ...entry,
-                ...(sideEffects
-                  ? {
-                      status: 'failed',
-                      error: String(error?.message ?? error),
-                      resultSessionId: progress.createdSessionId ?? null,
-                    }
-                  : { status: 'pending', claimedAt: undefined }),
-              }
-            : null,
-        )
-        .catch(() => {});
+      await this.settleGroup(store, claimed, (entry) =>
+        sideEffects
+          ? {
+              ...entry,
+              status: 'failed',
+              error: String(error?.message ?? error),
+              resultSessionId: progress.createdSessionId ?? null,
+            }
+          : { ...entry, status: 'pending', claimedAt: undefined },
+      );
       await this.recordHistory(
         store,
-        claimed,
-        { result: 'failed', targetSessionId: progress.createdSessionId ?? claimed.targetSessionId },
+        dispatch,
+        { result: 'failed', targetSessionId: progress.createdSessionId ?? dispatch.targetSessionId },
         'confirm',
         error,
       );
       throw error;
     }
-    await store
-      .mutateProposal(token, (entry) => ({ ...entry, status: 'confirmed', result, executedAt: Date.now() }))
-      .catch(() => {});
-    await this.recordHistory(store, claimed, result, 'confirm');
-    if (claimed.attachments?.length) {
-      await store.removeUploads(claimed.attachments.map((attachment) => attachment.id)).catch(() => {});
+    await this.settleGroup(store, claimed, (entry) => ({
+      ...entry,
+      status: 'confirmed',
+      result,
+      executedAt: Date.now(),
+    }));
+    await this.recordHistory(store, dispatch, result, 'confirm');
+    if (dispatch.attachments?.length) {
+      await this.releaseUploads(store, dispatch.attachments.map((attachment) => attachment.id));
     }
-    if (!claimed.manual) this.clearActiveTask(claimed.project, claimed.sourceTask ?? claimed.task, claimed.raSessionId);
+    if (!claimed.some((entry) => entry.manual)) {
+      this.clearActiveTask(dispatch.project, dispatch.sourceTask ?? dispatch.task, dispatch.raSessionId);
+    }
+    return { result, tokens: claimed.map((entry) => entry.token) };
+  }
+
+  async confirm({ project, token }) {
+    const { store, groups } = await this.prepareDispatch(project, [token]);
+    const { result } = await this.executeDispatchGroup(store, groups[0]);
     return { ok: true, result };
+  }
+
+  /**
+   * One-click dispatch: execute the named pending proposals, merging split
+   * points that target the same Session. Each group is claimed and settled on
+   * its own, so one stale target does not block the other groups.
+   */
+  async dispatchMany({ project, tokens }) {
+    if (!Array.isArray(tokens) || tokens.length === 0 || tokens.length > 100) {
+      throw new HttpError(400, 'bad-token', '没有可派发的提议。');
+    }
+    const { store, groups } = await this.prepareDispatch(project, tokens);
+    const results = [];
+    for (const group of groups) {
+      try {
+        const outcome = await this.executeDispatchGroup(store, group);
+        results.push({
+          ok: true,
+          tokens: outcome.tokens,
+          action: group.primary.action,
+          result: outcome.result,
+        });
+      } catch (error) {
+        results.push({
+          ok: false,
+          tokens: group.tokens,
+          action: group.primary.action,
+          code: error?.code ?? 'dispatch-failed',
+          message: error?.message ?? String(error),
+        });
+      }
+    }
+    return { ok: true, results };
   }
 
   async choose({ project, token, atSeq }) {

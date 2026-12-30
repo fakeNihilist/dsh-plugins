@@ -802,6 +802,45 @@ export class ProjectStore {
   }
 
   /**
+   * Atomically claim a set of pending proposals as executing. Used when split
+   * points targeting one Session are delivered as a single task: either every
+   * token is still pending (and becomes executing), or none is touched.
+   *
+   * @param {string[]} tokens Proposal tokens.
+   * @param {number} now Claim timestamp, also compared with each expiry.
+   * @returns {Promise<object[] | null>} Claimed proposals, or null when any
+   *   token is missing, no longer pending, or expired.
+   */
+  async claimProposals(tokens, now = Date.now()) {
+    await this.ensure();
+    return withLock(this.root, () =>
+      withFileLock(this.root, async () => {
+        const current = [];
+        for (const token of tokens) {
+          const proposal = await readJson(this.proposalPath(token), null);
+          if (
+            !proposal ||
+            proposal.status !== 'pending' ||
+            Number(proposal.expiresAt) <= now
+          ) {
+            return null;
+          }
+          current.push(proposal);
+        }
+        const claimed = current.map((proposal) => ({
+          ...proposal,
+          status: 'executing',
+          claimedAt: now,
+        }));
+        for (const proposal of claimed) {
+          await writeJson(this.proposalPath(proposal.token), proposal);
+        }
+        return claimed;
+      }),
+    );
+  }
+
+  /**
    * Remove terminal proposals older than the given age. Called periodically
    * so a long-lived project does not accumulate one file per routing decision.
    *

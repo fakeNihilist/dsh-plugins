@@ -292,6 +292,22 @@ test('proposal mutation is compare-and-set and pruning keeps fresh proposals', a
     assert.ok(await store.getProposal('new'));
   });
 });
+test('claimProposals claims every pending token or none', async () => {
+  await withStore(async (store) => {
+    const now = Date.now();
+    await store.saveProposal({ token: 'a', status: 'pending', createdAt: now, expiresAt: now + 60_000 });
+    await store.saveProposal({ token: 'b', status: 'pending', createdAt: now, expiresAt: now + 60_000 });
+    await store.saveProposal({ token: 'c', status: 'abandoned', createdAt: now, expiresAt: now + 60_000 });
+    const claimed = await store.claimProposals(['a', 'b'], now);
+    assert.equal(claimed.length, 2);
+    assert.equal((await store.getProposal('a')).status, 'executing');
+    assert.equal((await store.getProposal('b')).status, 'executing');
+    assert.equal(await store.claimProposals(['a', 'b'], now), null, 'a claimed group cannot be claimed twice');
+    await store.saveProposal({ token: 'd', status: 'pending', createdAt: now, expiresAt: now + 60_000 });
+    assert.equal(await store.claimProposals(['d', 'c'], now), null);
+    assert.equal((await store.getProposal('d')).status, 'pending', 'a failed claim leaves every member untouched');
+  });
+});
 test('pruneUploads keeps an old upload referenced by a live pending proposal', async () => {
   await withStore(async (store) => {
     await store.saveUpload({ id: 'kept-old', name: 'kept.bin', data: Buffer.from('keep') });

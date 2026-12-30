@@ -1264,15 +1264,19 @@ test('point dispatch creates separately confirmable proposals and respects its s
     assert.equal(savedSecond.splitPoint, true);
     const pending = await harness.service.pendingFor(store);
     assert.deepEqual(pending.map((item) => item.task), ['修复登录超时', '补充回归测试']);
-    await assert.rejects(
-      harness.service.raPropose(harness.fakeAgent, {
-        action: 'route',
-        task: original,
-        point: '补充回归测试',
-        targetSessionId: 'p',
-        reason: '重复',
-      }),
-      /已经提交过提议/,
+    const repeated = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'route',
+      task: original,
+      point: '补充回归测试',
+      targetSessionId: 'p',
+      reason: '重复',
+    });
+    assert.equal(repeated.token, second.token, 'a repeated point returns its original proposal');
+    assert.equal(repeated.alreadySubmitted, true);
+    assert.equal(
+      (await store.listProposals()).filter((item) => item.sourceTask === original).length,
+      2,
+      'a repeated point never creates a second proposal',
     );
     await assert.rejects(
       harness.service.raPropose(harness.fakeAgent, {
@@ -1320,6 +1324,195 @@ test('point dispatch creates separately confirmable proposals and respects its s
     assert.equal(savedWhole.task, original);
     assert.equal(savedWhole.sourceTask, original);
     assert.equal(savedWhole.splitPoint, false);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('point dispatch keeps continuation lines and rejects truncated point text', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    const store = harness.service.storeFor(harness.project);
+    const original = '请处理：\n- 修登录\n- 在项目规范中添加并扩写以下要求：\n#1 别给每行加彩色左边框\n#2 少用描述性文案\n#3 用大白话，别写鸡汤';
+    harness.service.activeTasks.set(harness.service.taskKey(harness.project), {
+      task: original,
+      composer: { mode: 'standard', permissions: 'workspace-write', auto: false },
+      attachments: [],
+      raSessionId: 'ra',
+      at: Date.now(),
+    });
+    await assert.rejects(
+      harness.service.raPropose(harness.fakeAgent, {
+        action: 'route',
+        task: original,
+        point: '在项目规范中添加并扩写以下要求：',
+        targetSessionId: 'p',
+        reason: '截断',
+      }),
+      /必须是用户任务中明确列出的一个分点原文/,
+      'the heading without its continuation lines is not a valid point',
+    );
+    const fullPoint = '在项目规范中添加并扩写以下要求：\n#1 别给每行加彩色左边框\n#2 少用描述性文案\n#3 用大白话，别写鸡汤';
+    const created = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'route',
+      task: original,
+      point: `- ${fullPoint}`,
+      targetSessionId: 'p',
+      reason: '完整',
+    });
+    const saved = await store.getProposal(created.token);
+    assert.equal(saved.task, fullPoint);
+    assert.equal(saved.splitPoint, true);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('same-session split points confirm as one merged task', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    const store = harness.service.storeFor(harness.project);
+    const original = '- 第一点\n- 第二点\n- 第三点';
+    harness.service.activeTasks.set(harness.service.taskKey(harness.project), {
+      task: original,
+      composer: { mode: 'standard', permissions: 'workspace-write', auto: false },
+      attachments: [],
+      raSessionId: 'ra',
+      at: Date.now(),
+    });
+    const second = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'route',
+      task: original,
+      point: '第二点',
+      targetSessionId: 'p',
+      reason: '同会话',
+    });
+    const first = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'route',
+      task: original,
+      point: '第一点',
+      targetSessionId: 'p',
+      reason: '同会话',
+    });
+    const third = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'route',
+      task: original,
+      point: '第三点',
+      targetSessionId: 'p',
+      reason: '同会话',
+    });
+    const before = harness.prompts.length;
+    const sent = await harness.service.confirm({ project: harness.project, token: second.token });
+    assert.equal(sent.result.result, 'sent');
+    assert.equal(harness.prompts.length, before + 1, 'one prompt sends the whole merged group');
+    assert.equal(harness.prompts.at(-1).content[0].text, '- 第一点\n- 第二点\n- 第三点');
+    for (const entry of [first, second, third]) {
+      assert.equal((await store.getProposal(entry.token)).status, 'confirmed');
+    }
+    assert.equal((await harness.service.pendingFor(store)).length, 0);
+    await assert.rejects(
+      harness.service.confirm({ project: harness.project, token: first.token }),
+      (error) => error.code === 'proposal-not-pending',
+    );
+    assert.equal(harness.prompts.length, before + 1, 'confirming a merged member cannot resend');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('one-click dispatch merges same-session points and executes every group', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    const store = harness.service.storeFor(harness.project);
+    const original = '- 第一点\n- 第二点\n- 第三点\n- 第四点';
+    harness.service.activeTasks.set(harness.service.taskKey(harness.project), {
+      task: original,
+      composer: { mode: 'standard', permissions: 'workspace-write', auto: false },
+      attachments: [],
+      raSessionId: 'ra',
+      at: Date.now(),
+    });
+    const first = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'route', task: original, point: '第一点', targetSessionId: 'p', reason: '同会话',
+    });
+    const second = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'route', task: original, point: '第二点', targetSessionId: 'p', reason: '同会话',
+    });
+    const state = await harness.service.state({ project: harness.project });
+    const boundary = state.tree.sessions.find((row) => row.sessionId === 'p').boundaries.at(-1);
+    const third = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'fork', task: original, point: '第三点', targetSessionId: 'p', atSeq: boundary.atSeq,
+      title: '第三点独立处理', reason: '需要独立上下文',
+    });
+    const fourth = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'new', task: original, point: '第四点', reason: '独立任务',
+    });
+    const pending = await harness.service.pendingFor(store);
+    assert.equal(pending.length, 4);
+    const before = harness.prompts.length;
+    const response = await harness.service.api('dispatch', {
+      project: harness.project,
+      tokens: pending.map((item) => item.token),
+    });
+    assert.equal(response.ok, true);
+    assert.equal(response.results.length, 3, 'two same-session points merge into one group');
+    assert.deepEqual(response.results.map((item) => item.ok), [true, true, true]);
+    assert.deepEqual(response.results[0].tokens, [first.token, second.token]);
+    assert.deepEqual(response.results[1].tokens, [third.token]);
+    assert.deepEqual(response.results[2].tokens, [fourth.token]);
+    assert.equal(harness.prompts.length, before + 3);
+    const mergedPrompt = harness.prompts.find((item) => item.sessionId === 'p');
+    assert.equal(mergedPrompt.content[0].text, '- 第一点\n- 第二点');
+    const forkedPrompt = harness.prompts.find((item) => item.sessionId === harness.forks.at(-1).childId);
+    assert.equal(forkedPrompt.content[0].text, '第三点');
+    const createdPrompt = harness.prompts.find((item) => item.sessionId === harness.created.at(-1).id);
+    assert.match(createdPrompt.content[0].text, /第四点/);
+    for (const entry of [first, second, third, fourth]) {
+      assert.equal((await store.getProposal(entry.token)).status, 'confirmed');
+    }
+    assert.equal((await harness.service.pendingFor(store)).length, 0);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('one-click dispatch continues after a stale group and reports the failure', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    const store = harness.service.storeFor(harness.project);
+    const original = '- 甲\n- 乙';
+    harness.service.activeTasks.set(harness.service.taskKey(harness.project), {
+      task: original,
+      composer: { mode: 'standard', permissions: 'workspace-write', auto: false },
+      attachments: [],
+      raSessionId: 'ra',
+      at: Date.now(),
+    });
+    const first = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'route', task: original, point: '甲', targetSessionId: 'p', reason: '目标一',
+    });
+    const second = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'route', task: original, point: '乙', targetSessionId: 'c', reason: '目标二',
+    });
+    const record = harness.records.get('c');
+    record.events.push(event(record.events.length, 'turn/start', { turn: 99 }, Date.now()));
+    const response = await harness.service.dispatchMany({
+      project: harness.project,
+      tokens: [first.token, second.token],
+    });
+    assert.equal(response.ok, true);
+    assert.equal(response.results.length, 2);
+    assert.equal(response.results[0].ok, true);
+    assert.equal(response.results[1].ok, false);
+    assert.equal(response.results[1].code, 'target-changed');
+    assert.equal((await store.getProposal(first.token)).status, 'confirmed');
+    assert.equal((await store.getProposal(second.token)).status, 'target-changed');
+    assert.equal(harness.prompts.filter((item) => item.sessionId === 'p').length, 1);
+    assert.equal(harness.prompts.filter((item) => item.sessionId === 'c').length, 0);
   } finally {
     await harness.cleanup();
   }

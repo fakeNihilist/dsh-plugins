@@ -7,15 +7,20 @@ const flat = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
 
 /**
  * Extract explicit bullet / numbered points from a task. Only multi-line lists
- * with at least two items qualify; indented non-bullet lines continue the
- * previous item. Returns item text without the leading list marker.
+ * with at least two items qualify; following non-bullet lines continue the
+ * previous item until a blank line or the next marker (users often omit
+ * indentation, e.g. "- 要求：\n#1 ...\n#2 ..."). Returns item text without the
+ * leading list marker, keeping continuation lines so no task text is lost.
  */
 export function extractTaskPoints(value) {
   const lines = String(value ?? '').replace(/\r\n?/g, '\n').split('\n');
   const points = [];
   let current = null;
   const flush = () => {
-    const text = flat(current);
+    const text = (current ?? [])
+      .map((line) => flat(line))
+      .filter(Boolean)
+      .join('\n');
     if (text) points.push(text);
     current = null;
   };
@@ -28,9 +33,9 @@ export function extractTaskPoints(value) {
     const match = trimmed.match(POINT_PREFIX);
     if (match) {
       flush();
-      current = trimmed.slice(match[0].length);
-    } else if (current && /^\s+/.test(line)) {
-      current = `${current} ${trimmed}`;
+      current = [trimmed.slice(match[0].length)];
+    } else if (current !== null) {
+      current.push(trimmed);
     } else {
       flush();
     }
@@ -50,6 +55,5 @@ export function resolveTaskPoint(original, candidate) {
   const points = extractTaskPoints(original);
   if (points.length === 0) return null;
   const candidateText = flat(wanted.replace(POINT_PREFIX, ''));
-  const available = new Set(points.map(flat));
-  return available.has(candidateText) ? candidateText : null;
+  return points.find((point) => flat(point) === candidateText) ?? null;
 }
