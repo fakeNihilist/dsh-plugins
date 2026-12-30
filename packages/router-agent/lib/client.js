@@ -1753,11 +1753,33 @@ function Composer({
   const [manualAction, setManualAction] = (0, import_react7.useState)("route");
   const [atSeq, setAtSeq] = (0, import_react7.useState)(null);
   const fileInputRef = (0, import_react7.useRef)(null);
+  const inputRef = (0, import_react7.useRef)(null);
   const boundaries = manualTarget?.boundaries ?? [];
   const manual = !!manualTarget;
   const uploading = uploads.length > 0;
   const routeBlocked = !!manualTarget?.dispatchBlocked;
   const canFork = boundaries.length > 0;
+  const resizeInput = (0, import_react7.useCallback)(() => {
+    const input = inputRef.current;
+    if (!input) return;
+    input.style.height = "auto";
+    input.style.height = `${input.scrollHeight}px`;
+  }, []);
+  (0, import_react7.useLayoutEffect)(() => {
+    resizeInput();
+  }, [task, resizeInput]);
+  (0, import_react7.useEffect)(() => {
+    const input = inputRef.current;
+    if (!input || typeof ResizeObserver === "undefined") return void 0;
+    let width = input.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (input.clientWidth === width) return;
+      width = input.clientWidth;
+      resizeInput();
+    });
+    observer.observe(input);
+    return () => observer.disconnect();
+  }, [resizeInput]);
   (0, import_react7.useEffect)(() => {
     if (!manualTarget) return;
     setManualAction(
@@ -1862,6 +1884,7 @@ function Composer({
   )))), uploads.map((item) => /* @__PURE__ */ import_react7.default.createElement("span", { className: "dra-file-chip", "data-uploading": "true", key: item.key }, /* @__PURE__ */ import_react7.default.createElement("span", { className: "dra-spin dra-spin-sm", "aria-hidden": "true" }), /* @__PURE__ */ import_react7.default.createElement("span", { className: "dra-file-name" }, item.name)))) : null, /* @__PURE__ */ import_react7.default.createElement(
     "textarea",
     {
+      ref: inputRef,
       value: task,
       onChange: (event) => setTask(event.target.value),
       onPaste: handlePaste,
@@ -2065,6 +2088,7 @@ function ProposalCard({
   index = 0,
   total = 1,
   busy,
+  mergeCount = 1,
   onConfirm,
   onChoose,
   onAbandon,
@@ -2107,7 +2131,7 @@ function ProposalCard({
         label: `${item.name} \xB7 ${formatBytes(item.size)}`
       },
       /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-file-chip" }, /* @__PURE__ */ import_react9.default.createElement(FileIcon, { width: 13, height: 13 }), /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-file-name" }, item.name), /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-file-size" }, formatBytes(item.size)))
-    )))) : null, /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-proposal-facts" }, /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-proposal-fact", "data-fact": "target" }, /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-fact-label" }, ask ? "\u95EE\u9898" : "\u76EE\u6807"), /* @__PURE__ */ import_react9.default.createElement(Tip, { asChild: true, label: targetLabel }, /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-fact-value" }, targetLabel)), route && target?.running ? /* @__PURE__ */ import_react9.default.createElement(Tip, { asChild: true, label: "\u76EE\u6807\u6B63\u5728\u8FD0\u884C\uFF0C\u786E\u8BA4\u540E\u6392\u961F" }, /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-proposal-queue" }, "\u6392\u961F")) : null), showSettings ? /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-proposal-fact", "data-fact": "settings" }, /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-fact-label" }, "\u8BBE\u7F6E"), /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-fact-value" }, settingsLabel(proposal))) : null, delta ? /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-proposal-fact dra-proposal-delta", "data-fact": "delta" }, /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-fact-label" }, "\u53D8\u66F4"), /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-fact-value" }, delta)) : null), proposal.reason ? /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-proposal-block dra-proposal-reason", "data-block": "reason" }, /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-block-label" }, "\u4F9D\u636E"), /* @__PURE__ */ import_react9.default.createElement("p", null, proposal.reason)) : null, fork && target?.boundaries?.length ? /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-detail-row dra-proposal-row" }, /* @__PURE__ */ import_react9.default.createElement(
+    )))) : null, /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-proposal-facts" }, /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-proposal-fact", "data-fact": "target" }, /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-fact-label" }, ask ? "\u95EE\u9898" : "\u76EE\u6807"), /* @__PURE__ */ import_react9.default.createElement(Tip, { asChild: true, label: targetLabel }, /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-fact-value" }, targetLabel)), mergeCount > 1 ? /* @__PURE__ */ import_react9.default.createElement(Tip, { asChild: true, label: "\u540C\u4F1A\u8BDD\u7684\u5206\u70B9\u4F1A\u5408\u5E76\u6210\u4E00\u6761\u4EFB\u52A1\u53D1\u9001" }, /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-proposal-merge" }, "\u5408\u5E76 ", mergeCount, " \u70B9")) : null, route && target?.running ? /* @__PURE__ */ import_react9.default.createElement(Tip, { asChild: true, label: "\u76EE\u6807\u6B63\u5728\u8FD0\u884C\uFF0C\u786E\u8BA4\u540E\u6392\u961F" }, /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-proposal-queue" }, "\u6392\u961F")) : null), showSettings ? /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-proposal-fact", "data-fact": "settings" }, /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-fact-label" }, "\u8BBE\u7F6E"), /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-fact-value" }, settingsLabel(proposal))) : null, delta ? /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-proposal-fact dra-proposal-delta", "data-fact": "delta" }, /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-fact-label" }, "\u53D8\u66F4"), /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-fact-value" }, delta)) : null), proposal.reason ? /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-proposal-block dra-proposal-reason", "data-block": "reason" }, /* @__PURE__ */ import_react9.default.createElement("span", { className: "dra-block-label" }, "\u4F9D\u636E"), /* @__PURE__ */ import_react9.default.createElement("p", null, proposal.reason)) : null, fork && target?.boundaries?.length ? /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-detail-row dra-proposal-row" }, /* @__PURE__ */ import_react9.default.createElement(
       Select,
       {
         className: "dra-grow",
@@ -3123,11 +3147,60 @@ async function collectWorkspaceGroups(first, projects, selected, readItems) {
   return groups;
 }
 
-// src/client/drafts.js
-var TASK_DRAFT_KEY = "dsh-router-agent:task-drafts:v1";
-var ATTACHMENT_DRAFT_KEY = "dsh-router-agent:attachment-drafts:v1";
-var MAX_DRAFT_ATTACHMENTS = 8;
-var ATTACHMENT_ID = /^[A-Za-z0-9_-]{1,80}$/;
+// src/shared/proposal-groups.js
+function proposalMergeKey(proposal) {
+  if (!proposal || proposal.action !== "route" || proposal.splitPoint !== true) return null;
+  if (!proposal.targetSessionId || !proposal.sourceTask) return null;
+  const composer = proposal.composer ?? {};
+  const attachments = (proposal.attachments ?? []).map((attachment) => attachment?.id ?? attachment?.name ?? "").join(",");
+  return JSON.stringify([
+    proposal.project ?? "",
+    proposal.sourceTask,
+    proposal.targetSessionId,
+    composer.mode ?? "",
+    composer.permissions ?? "",
+    composer.auto === true,
+    attachments
+  ]);
+}
+function mergePointTasks(tasks) {
+  return tasks.map((task) => String(task ?? "").trim()).filter(Boolean).map((task) => {
+    const lines = task.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    return lines.map((line, index) => index === 0 ? `- ${line}` : `  ${line}`).join("\n");
+  }).join("\n");
+}
+function groupPendingProposals(proposals) {
+  const groups = [];
+  const byKey = /* @__PURE__ */ new Map();
+  for (const proposal of proposals ?? []) {
+    const key = proposalMergeKey(proposal);
+    const existing = key ? byKey.get(key) : null;
+    if (existing) {
+      existing.members.push(proposal);
+      continue;
+    }
+    const group = {
+      key: key ?? `single:${proposal.token}`,
+      primary: proposal,
+      members: [proposal],
+      tokens: [],
+      merged: false,
+      task: proposal.task
+    };
+    if (key) byKey.set(key, group);
+    groups.push(group);
+  }
+  for (const group of groups) {
+    group.tokens = group.members.map((member) => member.token);
+    group.merged = group.members.length > 1;
+    if (group.merged) group.task = mergePointTasks(group.members.map((member) => member.task));
+  }
+  return groups;
+}
+
+// src/client/collapsed-turns.js
+var COLLAPSED_TURNS_KEY = "dsh-router-agent:collapsed-turns:v1";
+var MAX_COLLAPSED_SESSIONS = 2e3;
 var UNSAFE_KEYS = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]);
 function defaultStorage() {
   try {
@@ -3139,8 +3212,61 @@ function defaultStorage() {
 function normalize(value) {
   const clean = {};
   if (!value || typeof value !== "object" || Array.isArray(value)) return clean;
+  for (const [project, ids] of Object.entries(value)) {
+    if (!project || UNSAFE_KEYS.has(project) || !Array.isArray(ids)) continue;
+    const seen = /* @__PURE__ */ new Set();
+    const list = [];
+    for (const id of ids) {
+      if (typeof id !== "string" || !id || id.length > 256 || seen.has(id)) continue;
+      seen.add(id);
+      list.push(id);
+      if (list.length >= MAX_COLLAPSED_SESSIONS) break;
+    }
+    if (list.length > 0) clean[project] = list;
+  }
+  return clean;
+}
+function readCollapsedTurns(storage = defaultStorage()) {
+  if (!storage) return {};
+  try {
+    const raw = storage.getItem(COLLAPSED_TURNS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return normalize(parsed?.version === 1 ? parsed.projects : null);
+  } catch {
+    return {};
+  }
+}
+function writeCollapsedTurns(projects, storage = defaultStorage()) {
+  if (!storage) return false;
+  const clean = normalize(projects);
+  try {
+    if (Object.keys(clean).length === 0) storage.removeItem(COLLAPSED_TURNS_KEY);
+    else storage.setItem(COLLAPSED_TURNS_KEY, JSON.stringify({ version: 1, projects: clean }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// src/client/drafts.js
+var TASK_DRAFT_KEY = "dsh-router-agent:task-drafts:v1";
+var ATTACHMENT_DRAFT_KEY = "dsh-router-agent:attachment-drafts:v1";
+var MAX_DRAFT_ATTACHMENTS = 8;
+var ATTACHMENT_ID = /^[A-Za-z0-9_-]{1,80}$/;
+var UNSAFE_KEYS2 = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]);
+function defaultStorage2() {
+  try {
+    return typeof window !== "undefined" ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+function normalize2(value) {
+  const clean = {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) return clean;
   for (const [project, draft] of Object.entries(value)) {
-    if (!project || UNSAFE_KEYS.has(project)) continue;
+    if (!project || UNSAFE_KEYS2.has(project)) continue;
     if (typeof draft !== "string" || draft.length === 0) continue;
     clean[project] = draft;
   }
@@ -3177,26 +3303,26 @@ function normalizeAttachments(value) {
   const clean = {};
   if (!value || typeof value !== "object" || Array.isArray(value)) return clean;
   for (const [project, list] of Object.entries(value)) {
-    if (!project || UNSAFE_KEYS.has(project)) continue;
+    if (!project || UNSAFE_KEYS2.has(project)) continue;
     const items = normalizeAttachmentList(list);
     if (items.length > 0) clean[project] = items;
   }
   return clean;
 }
-function readTaskDrafts(storage = defaultStorage()) {
+function readTaskDrafts(storage = defaultStorage2()) {
   if (!storage) return {};
   try {
     const raw = storage.getItem(TASK_DRAFT_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
-    return normalize(parsed?.version === 1 ? parsed.drafts : null);
+    return normalize2(parsed?.version === 1 ? parsed.drafts : null);
   } catch {
     return {};
   }
 }
-function writeTaskDrafts(drafts, storage = defaultStorage()) {
+function writeTaskDrafts(drafts, storage = defaultStorage2()) {
   if (!storage) return false;
-  const clean = normalize(drafts);
+  const clean = normalize2(drafts);
   try {
     if (Object.keys(clean).length === 0) storage.removeItem(TASK_DRAFT_KEY);
     else storage.setItem(TASK_DRAFT_KEY, JSON.stringify({ version: 1, drafts: clean }));
@@ -3205,7 +3331,7 @@ function writeTaskDrafts(drafts, storage = defaultStorage()) {
     return false;
   }
 }
-function readAttachmentDrafts(storage = defaultStorage()) {
+function readAttachmentDrafts(storage = defaultStorage2()) {
   if (!storage) return {};
   try {
     const raw = storage.getItem(ATTACHMENT_DRAFT_KEY);
@@ -3216,7 +3342,7 @@ function readAttachmentDrafts(storage = defaultStorage()) {
     return {};
   }
 }
-function writeAttachmentDrafts(drafts, storage = defaultStorage()) {
+function writeAttachmentDrafts(drafts, storage = defaultStorage2()) {
   if (!storage) return false;
   const clean = normalizeAttachments(drafts);
   try {
@@ -3244,9 +3370,12 @@ function RouterPanel({ openSession }) {
   const [search, setSearch] = (0, import_react11.useState)("");
   const [taskDrafts, setTaskDrafts] = (0, import_react11.useState)(() => readTaskDrafts());
   const [attachmentDrafts, setAttachmentDrafts] = (0, import_react11.useState)(() => readAttachmentDrafts());
+  const [switchState, setSwitchState] = (0, import_react11.useState)(null);
   const activeProject = data?.selectedProject?.project ?? null;
-  const task = activeProject ? taskDrafts[activeProject] ?? "" : "";
-  const attachments = activeProject ? attachmentDrafts[activeProject] ?? [] : [];
+  const switching = switchState !== null;
+  const displayProject = switchState?.project ?? activeProject;
+  const task = displayProject ? taskDrafts[displayProject] ?? "" : "";
+  const attachments = displayProject ? attachmentDrafts[displayProject] ?? [] : [];
   const setTaskFor = (projectKey, value) => {
     if (!projectKey) return;
     setTaskDrafts((current) => {
@@ -3273,7 +3402,7 @@ function RouterPanel({ openSession }) {
   const [composerTop, setComposerTop] = (0, import_react11.useState)(0);
   const [uploads, setUploads] = (0, import_react11.useState)([]);
   const [compactingIds, setCompactingIds] = (0, import_react11.useState)(() => /* @__PURE__ */ new Set());
-  const [collapsedTurns, setCollapsedTurns] = (0, import_react11.useState)(() => /* @__PURE__ */ new Set());
+  const [collapsedTurnDrafts, setCollapsedTurnDrafts] = (0, import_react11.useState)(() => readCollapsedTurns());
   const [positionDrafts, setPositionDrafts] = (0, import_react11.useState)({});
   const [resetProject, setResetProject] = (0, import_react11.useState)(null);
   const [raIssue, setRaIssue] = (0, import_react11.useState)(null);
@@ -3286,18 +3415,20 @@ function RouterPanel({ openSession }) {
   const attachmentDraftsRef = (0, import_react11.useRef)(attachmentDrafts);
   attachmentDraftsRef.current = attachmentDrafts;
   const compactingRef = (0, import_react11.useRef)(/* @__PURE__ */ new Set());
-  const activeUploads = uploads.filter((item) => item.project === activeProject);
+  const activeUploads = uploads.filter((item) => item.project === displayProject);
   const viewportRef = (0, import_react11.useRef)(viewport);
   viewportRef.current = viewport;
   const positionSeq = (0, import_react11.useRef)(/* @__PURE__ */ new Map());
   const positionQueue = (0, import_react11.useRef)(Promise.resolve());
   const selectedIdRef = (0, import_react11.useRef)(null);
   const panelRef = (0, import_react11.useRef)(null);
+  const stageRef = (0, import_react11.useRef)(null);
   const composerRef = (0, import_react11.useRef)(null);
   const composerTopRef = (0, import_react11.useRef)(0);
   composerTopRef.current = composerTop;
   const dataRef = (0, import_react11.useRef)(data);
   dataRef.current = data;
+  const switchRef = (0, import_react11.useRef)(null);
   const historySeen = (0, import_react11.useRef)(/* @__PURE__ */ new Set());
   const composerProject = (0, import_react11.useRef)(null);
   const modeSyncProject = (0, import_react11.useRef)(null);
@@ -3322,6 +3453,10 @@ function RouterPanel({ openSession }) {
     writeAttachmentDrafts(next);
     setAttachmentDrafts(next);
   }, []);
+  const changeSwitchState = (0, import_react11.useCallback)((next) => {
+    switchRef.current = next;
+    setSwitchState(next);
+  }, []);
   const refresh = (0, import_react11.useCallback)(
     async (silent = false) => {
       const seq = refreshSeq.current += 1;
@@ -3330,30 +3465,39 @@ function RouterPanel({ openSession }) {
         if (seq !== refreshSeq.current) return null;
         setData(next);
         setError(null);
+        if (switchRef.current?.project === project) changeSwitchState(null);
         if (next.selectedProject && next.selectedProject.project !== project) {
           setProject(next.selectedProject.project);
         }
         return next;
       } catch (reason) {
         if (seq !== refreshSeq.current) return null;
+        if (switchRef.current?.project === project) {
+          changeSwitchState(null);
+          const fallback = dataRef.current?.selectedProject?.project ?? null;
+          setProject(fallback);
+          setToast(reason?.message ?? "\u5207\u6362\u5DE5\u4F5C\u533A\u5931\u8D25\uFF0C\u5DF2\u8FD4\u56DE\u539F\u5DE5\u4F5C\u533A\u3002");
+        }
         if (!silent) setError(reason);
         return null;
       } finally {
         if (seq === refreshSeq.current) setLoading(false);
       }
     },
-    [project]
+    [project, changeSwitchState]
   );
   (0, import_react11.useEffect)(() => {
     refresh(false);
   }, [refresh]);
   (0, import_react11.useEffect)(() => {
-    timerRef.current = window.setInterval(() => refresh(true), POLL_MS);
+    timerRef.current = window.setInterval(() => {
+      if (!switchRef.current) refresh(true);
+    }, POLL_MS);
     return () => window.clearInterval(timerRef.current);
   }, [refresh]);
   (0, import_react11.useEffect)(() => {
     const wake = () => {
-      if (document.visibilityState !== "hidden") refresh(true);
+      if (document.visibilityState !== "hidden" && !switchRef.current) refresh(true);
     };
     window.addEventListener("focus", wake);
     document.addEventListener("visibilitychange", wake);
@@ -3362,6 +3506,12 @@ function RouterPanel({ openSession }) {
       document.removeEventListener("visibilitychange", wake);
     };
   }, [refresh]);
+  (0, import_react11.useEffect)(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    if (switching) stage.setAttribute("inert", "");
+    else stage.removeAttribute("inert");
+  }, [switching]);
   (0, import_react11.useEffect)(() => {
     if (!toast) return void 0;
     const timer = window.setTimeout(() => setToast(null), 3200);
@@ -3372,6 +3522,9 @@ function RouterPanel({ openSession }) {
       if (event.key === TASK_DRAFT_KEY || event.key === null) setTaskDrafts(readTaskDrafts());
       if (event.key === ATTACHMENT_DRAFT_KEY || event.key === null) {
         setAttachmentDrafts(readAttachmentDrafts());
+      }
+      if (event.key === COLLAPSED_TURNS_KEY || event.key === null) {
+        setCollapsedTurnDrafts(readCollapsedTurns());
       }
     };
     window.addEventListener("storage", sync);
@@ -3412,6 +3565,10 @@ function RouterPanel({ openSession }) {
   const tree = data?.tree ?? { sessions: [], edges: [], roots: [], trackedCount: 0 };
   const layoutMode = data?.settings?.layout === "horizontal" ? "horizontal" : "vertical";
   const showTurns = !!data?.settings?.showTurns;
+  const collapsedTurns = (0, import_react11.useMemo)(
+    () => new Set(activeProject ? collapsedTurnDrafts[activeProject] ?? [] : []),
+    [activeProject, collapsedTurnDrafts]
+  );
   const positions = (0, import_react11.useMemo)(() => {
     if (resetProject && resetProject === activeProject) return {};
     const merged = { ...data?.positions ?? {} };
@@ -3449,21 +3606,33 @@ function RouterPanel({ openSession }) {
     [tree.sessions]
   );
   const allTurnsCollapsed = showTurns && turnSessionIds.length > 0 && turnSessionIds.every((id) => collapsedTurns.has(id));
+  const changeCollapsedTurns = (0, import_react11.useCallback)((projectKey, updater) => {
+    if (!projectKey) return;
+    setCollapsedTurnDrafts((current) => {
+      const next = { ...current };
+      const ids = updater(new Set(current[projectKey] ?? []));
+      if (ids && ids.size > 0) next[projectKey] = [...ids];
+      else delete next[projectKey];
+      writeCollapsedTurns(next);
+      return next;
+    });
+  }, []);
   const toggleSessionTurns = (0, import_react11.useCallback)((sessionId) => {
-    setCollapsedTurns((current) => {
+    changeCollapsedTurns(activeProject, (current) => {
       const next = new Set(current);
       if (next.has(sessionId)) next.delete(sessionId);
       else next.add(sessionId);
       return next;
     });
-  }, []);
+  }, [activeProject, changeCollapsedTurns]);
   const toggleAllTurns = (0, import_react11.useCallback)(() => {
-    setCollapsedTurns((current) => {
+    changeCollapsedTurns(activeProject, (current) => {
       if (turnSessionIds.length > 0 && turnSessionIds.every((id) => current.has(id))) return /* @__PURE__ */ new Set();
       return new Set(turnSessionIds);
     });
-  }, [turnSessionIds]);
+  }, [activeProject, changeCollapsedTurns, turnSessionIds]);
   const addFiles = (0, import_react11.useCallback)(async (files) => {
+    if (switchRef.current) return;
     const project2 = dataRef.current?.selectedProject?.project;
     if (!project2 || !Array.isArray(files) || files.length === 0) return;
     const savedCount = attachmentDraftsRef.current[project2]?.length ?? 0;
@@ -3513,9 +3682,8 @@ function RouterPanel({ openSession }) {
     }
   }, [changeAttachments]);
   const removeAttachment = (0, import_react11.useCallback)((id) => {
-    const project2 = dataRef.current?.selectedProject?.project;
-    changeAttachments(project2, (current) => current.filter((item) => item.id !== id));
-  }, [changeAttachments]);
+    changeAttachments(displayProject, (current) => current.filter((item) => item.id !== id));
+  }, [changeAttachments, displayProject]);
   const selected = (0, import_react11.useMemo)(
     () => tree.sessions.find((row) => row.sessionId === selectedId) ?? null,
     [tree.sessions, selectedId]
@@ -3619,6 +3787,19 @@ function RouterPanel({ openSession }) {
     () => new Set(pendingList.map((item) => item.targetSessionId).filter(Boolean)),
     [pendingList]
   );
+  const pendingGroups = (0, import_react11.useMemo)(() => groupPendingProposals(pendingList), [pendingList]);
+  const pendingGroupSizes = (0, import_react11.useMemo)(() => {
+    const sizes = /* @__PURE__ */ new Map();
+    for (const group of pendingGroups) {
+      if (!group.merged) continue;
+      for (const member of group.members) sizes.set(member.token, group.members.length);
+    }
+    return sizes;
+  }, [pendingGroups]);
+  const dispatchableGroups = (0, import_react11.useMemo)(
+    () => pendingGroups.filter((group) => group.primary.action !== "ask"),
+    [pendingGroups]
+  );
   const pendingRef = (0, import_react11.useRef)(pending);
   pendingRef.current = pending;
   selectedIdRef.current = selectedId;
@@ -3668,7 +3849,7 @@ function RouterPanel({ openSession }) {
   const disabled = onboardingRunning || raRunning || !data?.selectedProject;
   const disabledReason = onboardingRunning ? `\u9996\u6B21\u63A5\u5165\u7D22\u5F15\u8FDB\u884C\u4E2D\uFF08${onboarding.done}/${onboarding.total}\uFF09\uFF0C\u5B8C\u6210\u540E\u624D\u80FD\u8DEF\u7531\u3002` : raRunning ? "Router \u6B63\u5728\u5224\u65AD\u4E0A\u4E00\u4E2A\u4EFB\u52A1\uFF1B\u5B8C\u6210\u540E\u53EF\u4EE5\u7EE7\u7EED\u53D1\u9001\u3002" : !data?.selectedProject ? "\u8FD8\u6CA1\u6709\u53EF\u8DEF\u7531\u7684\u9879\u76EE\u4F1A\u8BDD\u3002" : "";
   const filesAvailable = data?.probe?.fileUploads !== false;
-  const canAcceptDrop = filesAvailable && !disabled && !busy && activeUploads.length === 0;
+  const canAcceptDrop = filesAvailable && !disabled && !busy && !switching && activeUploads.length === 0;
   const dropAllowed = (0, import_react11.useRef)(false);
   dropAllowed.current = canAcceptDrop;
   const hasDraggedFiles = (event) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
@@ -3825,7 +4006,7 @@ function RouterPanel({ openSession }) {
     const sourceProject = data?.selectedProject?.project;
     const text = task.trim();
     const attachmentIds = attachments.map((item) => item.id);
-    if (!sourceProject || !text && attachmentIds.length === 0 || disabled || activeUploads.length > 0) return;
+    if (!sourceProject || switching || !text && attachmentIds.length === 0 || disabled || activeUploads.length > 0) return;
     try {
       await run(
         () => apiOp("ask", {
@@ -3845,7 +4026,7 @@ function RouterPanel({ openSession }) {
     const sourceProject = data?.selectedProject?.project;
     const text = task.trim();
     const attachmentIds = attachments.map((item) => item.id);
-    if (!sourceProject || !text && attachmentIds.length === 0 || !selected || disabled || activeUploads.length > 0) return;
+    if (!sourceProject || switching || !text && attachmentIds.length === 0 || !selected || disabled || activeUploads.length > 0) return;
     try {
       await run(async () => {
         const response = await apiOp("manual", {
@@ -3877,31 +4058,66 @@ function RouterPanel({ openSession }) {
     } catch {
     }
   };
-  const confirm = async (proposal) => {
-    settledTokens.current.add(proposal.token);
+  const highlightDispatched = (result) => {
+    const id = result?.sessionId ?? result?.targetSessionId;
+    if (!id) return;
+    setNewIds((current) => new Set(current).add(id));
+    window.setTimeout(() => {
+      setNewIds((current) => {
+        const next = new Set(current);
+        next.delete(id);
+        return next;
+      });
+    }, 2400);
+    if (result.result === "forked" || result.result === "created") selectSession(id);
+  };
+  const dispatchTokens = async (tokens3) => {
+    const project2 = dataRef.current?.selectedProject?.project;
+    if (!project2 || tokens3.length === 0) return null;
+    for (const token of tokens3) settledTokens.current.add(token);
+    setBusy(true);
+    setError(null);
     try {
-      await run(async () => {
-        const response = await apiOp("confirm", {
-          project: data.selectedProject.project,
-          token: proposal.token
-        });
-        const result = response.result;
-        const id = result?.sessionId ?? result?.targetSessionId;
-        if (id) {
-          setNewIds((current) => new Set(current).add(id));
-          window.setTimeout(() => {
-            setNewIds((current) => {
-              const next = new Set(current);
-              next.delete(id);
-              return next;
-            });
-          }, 2400);
-          if (result.result === "forked" || result.result === "created") selectSession(id);
-        }
-        return response;
-      }, "\u5DF2\u786E\u8BA4\u5E76\u53D1\u9001\u3002");
-    } catch {
+      const response = await apiOp("dispatch", { project: project2, tokens: tokens3 });
+      const results = response?.results ?? [];
+      for (const item of results) {
+        for (const token of item.tokens ?? []) settledTokens.current.add(token);
+      }
+      const delivered = results.filter((item) => item.ok);
+      const failed = results.filter((item) => !item.ok);
+      for (const item of delivered) highlightDispatched(item.result);
+      if (failed.length > 0) {
+        const message = failed.length === results.length ? `\u6D3E\u53D1\u5931\u8D25\uFF1A${failed[0].message}` : `${failed.length} \u9879\u672A\u6D3E\u53D1\uFF1A${failed[0].message}`;
+        setError(new Error(message));
+        setToast(message);
+      } else if (results.length > 1) {
+        setToast(`\u5DF2\u6D3E\u53D1 ${results.length} \u9879`);
+      } else if (delivered[0]?.tokens?.length > 1) {
+        setToast(`\u5DF2\u5408\u5E76\u6D3E\u53D1 ${delivered[0].tokens.length} \u70B9`);
+      } else {
+        setToast("\u5DF2\u6D3E\u53D1");
+      }
+      await refresh(true);
+      return response;
+    } catch (reason) {
+      setError(reason);
+      setToast(reason.message);
+      await refresh(true).catch(() => {
+      });
+      return null;
+    } finally {
+      setBusy(false);
     }
+  };
+  const confirm = async (proposal) => {
+    const groups = groupPendingProposals(dataRef.current?.pending ?? []);
+    const group = groups.find((item) => item.tokens.includes(proposal.token));
+    await dispatchTokens(group?.tokens ?? [proposal.token]);
+  };
+  const dispatchAll = async () => {
+    const groups = groupPendingProposals(dataRef.current?.pending ?? []).filter((group) => group.primary.action !== "ask");
+    const tokens3 = groups.flatMap((group) => group.tokens);
+    await dispatchTokens(tokens3);
   };
   const choose = async (proposal, atSeq) => {
     await run(
@@ -4129,6 +4345,22 @@ function RouterPanel({ openSession }) {
     if (target) setView(centerOn(target, viewportRef.current, Math.max(0.8, view.z), layout.nodeW, layout.nodeH));
   };
   const currentTitle = onboarding?.current ? tree.sessions.find((row) => row.sessionId === onboarding.current)?.title : null;
+  const changeProject = (next) => {
+    const current = dataRef.current;
+    if (!current || !next) return;
+    const shown = switchRef.current?.project ?? current.selectedProject?.project ?? null;
+    if (next === shown) return;
+    const confirmed = current.selectedProject?.project ?? null;
+    const row = (current.projects ?? []).find((item) => item.project === next);
+    changeSwitchState(next === confirmed ? null : { project: next, label: row?.name ?? next });
+    refreshSeq.current += 1;
+    setError(null);
+    setProject(next);
+    selectSession(null);
+    setDropActive(false);
+    dragDepth.current = 0;
+    fitKey.current = "";
+  };
   return /* @__PURE__ */ import_react11.default.createElement(
     "div",
     {
@@ -4150,37 +4382,56 @@ function RouterPanel({ openSession }) {
         "aria-label": "\u641C\u7D22\u4F1A\u8BDD"
       }
     )), /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-head-actions" }, /* @__PURE__ */ import_react11.default.createElement(Tip, { asChild: true, label: "\u6D3E\u53D1\u8BB0\u5F55" }, /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-icon-btn", type: "button", "aria-label": "\u6D3E\u53D1\u8BB0\u5F55", onClick: () => setModal("history") }, /* @__PURE__ */ import_react11.default.createElement(HistoryIcon, null))), /* @__PURE__ */ import_react11.default.createElement(Tip, { asChild: true, label: "\u8BBE\u7F6E" }, /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-icon-btn", type: "button", "aria-label": "\u8BBE\u7F6E", onClick: () => setModal("settings") }, /* @__PURE__ */ import_react11.default.createElement(SettingsIcon, null))))),
-    /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-body" }, error ? /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-error", role: "alert" }, /* @__PURE__ */ import_react11.default.createElement("span", null, error.message), /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-btn dra-btn-sm", type: "button", onClick: () => refresh(false) }, "\u91CD\u8BD5")) : null, /* @__PURE__ */ import_react11.default.createElement(IndexBanner, { onboarding, onStart: startIndex }), layout.nodes.length > 0 ? /* @__PURE__ */ import_react11.default.createElement(
-      Canvas,
+    /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-body" }, error ? /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-error", role: "alert" }, /* @__PURE__ */ import_react11.default.createElement("span", null, error.message), /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-btn dra-btn-sm", type: "button", onClick: () => refresh(false) }, "\u91CD\u8BD5")) : null, /* @__PURE__ */ import_react11.default.createElement(IndexBanner, { onboarding, onStart: startIndex }), /* @__PURE__ */ import_react11.default.createElement(
+      "div",
       {
-        layout,
-        view,
-        setView,
-        selectedId,
-        pendingIds,
-        compactingIds,
-        newIds,
-        search,
-        showTurns,
-        activeTurn,
-        collapsedTurns,
-        allTurnsCollapsed,
-        onToggleAllTurns: toggleAllTurns,
-        onToggleSessionTurns: toggleSessionTurns,
-        onActivateTurn: (sessionId, turn) => toggleTurn(sessionId, turn),
-        onSelect: selectSession,
-        onOpen: (id) => openSession?.(id),
-        onDragStart: beginNodeDrag,
-        onDragMove: moveNodePosition,
-        onDragEnd: finishNodeDrag,
-        onDragCancel: cancelNodeDrag,
-        onViewportChange: handleViewport,
-        onFit: fitAll,
-        onLatest: latest,
-        onResetLayout: resetPositions,
-        resettingLayout: resetProject === activeProject
-      }
-    ) : /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-empty" }, /* @__PURE__ */ import_react11.default.createElement("h3", null, loading ? "\u8BFB\u53D6\u4E2D\u2026" : data?.selectedProject ? "\u6682\u65E0\u4F1A\u8BDD" : "\u6682\u65E0\u9879\u76EE"), /* @__PURE__ */ import_react11.default.createElement("p", null, data?.selectedProject ? `\u6700\u8FD1 ${data?.settings?.trackingDays ?? 7} \u5929` : "\u5148\u5728 DSH \u4E2D\u6253\u5F00\u9879\u76EE")), selected ? /* @__PURE__ */ import_react11.default.createElement(
+        className: "dra-stage",
+        key: activeProject ?? "none",
+        ref: stageRef,
+        "data-switching": switching ? "true" : "false",
+        "aria-hidden": switching ? "true" : void 0
+      },
+      layout.nodes.length > 0 ? /* @__PURE__ */ import_react11.default.createElement(
+        Canvas,
+        {
+          layout,
+          view,
+          setView,
+          selectedId,
+          pendingIds,
+          compactingIds,
+          newIds,
+          search,
+          showTurns,
+          activeTurn,
+          collapsedTurns,
+          allTurnsCollapsed,
+          onToggleAllTurns: toggleAllTurns,
+          onToggleSessionTurns: toggleSessionTurns,
+          onActivateTurn: (sessionId, turn) => toggleTurn(sessionId, turn),
+          onSelect: selectSession,
+          onOpen: (id) => openSession?.(id),
+          onDragStart: beginNodeDrag,
+          onDragMove: moveNodePosition,
+          onDragEnd: finishNodeDrag,
+          onDragCancel: cancelNodeDrag,
+          onViewportChange: handleViewport,
+          onFit: fitAll,
+          onLatest: latest,
+          onResetLayout: resetPositions,
+          resettingLayout: resetProject === activeProject
+        }
+      ) : /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-empty" }, /* @__PURE__ */ import_react11.default.createElement("h3", null, loading ? "\u8BFB\u53D6\u4E2D\u2026" : data?.selectedProject ? "\u6682\u65E0\u4F1A\u8BDD" : "\u6682\u65E0\u9879\u76EE"), /* @__PURE__ */ import_react11.default.createElement("p", null, data?.selectedProject ? `\u6700\u8FD1 ${data?.settings?.trackingDays ?? 7} \u5929` : "\u5148\u5728 DSH \u4E2D\u6253\u5F00\u9879\u76EE"))
+    ), switching ? /* @__PURE__ */ import_react11.default.createElement(
+      "div",
+      {
+        className: "dra-project-transition",
+        "data-project-transition": true,
+        role: "status",
+        "aria-live": "polite"
+      },
+      /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-project-transition-card" }, /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-project-transition-line" }, /* @__PURE__ */ import_react11.default.createElement("span", { className: "dra-spin", "aria-hidden": "true" }), /* @__PURE__ */ import_react11.default.createElement("span", null, "\u6B63\u5728\u5207\u6362\u5230"), /* @__PURE__ */ import_react11.default.createElement("strong", null, switchState.label), /* @__PURE__ */ import_react11.default.createElement("span", null, "\u2026")), /* @__PURE__ */ import_react11.default.createElement("span", { className: "dra-project-transition-track", "aria-hidden": "true" }, /* @__PURE__ */ import_react11.default.createElement("i", null)))
+    ) : null, selected ? /* @__PURE__ */ import_react11.default.createElement(
       Detail,
       {
         session: selected,
@@ -4194,7 +4445,17 @@ function RouterPanel({ openSession }) {
         compacting: compactingIds.has(selected.sessionId),
         canCompress: data?.probe?.compact !== false
       }
-    ) : null, /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-composer-wrap", ref: composerRef }, pendingList.length > 0 ? /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposals" }, pendingList.map((proposal, index) => {
+    ) : null, /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-composer-wrap", ref: composerRef }, !switching && pendingList.length > 0 ? /* @__PURE__ */ import_react11.default.createElement(import_react11.default.Fragment, null, dispatchableGroups.length > 1 ? /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposals-bar" }, /* @__PURE__ */ import_react11.default.createElement(
+      "button",
+      {
+        className: "dra-btn dra-btn-primary dra-btn-sm",
+        type: "button",
+        "data-dispatch-all": true,
+        disabled: busy,
+        onClick: dispatchAll
+      },
+      busy ? "\u6D3E\u53D1\u4E2D\u2026" : "\u4E00\u952E\u6D3E\u53D1"
+    )) : null, /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposals" }, pendingList.map((proposal, index) => {
       const target = proposal.targetSessionId ? tree.sessions.find((row) => row.sessionId === proposal.targetSessionId) ?? null : null;
       return /* @__PURE__ */ import_react11.default.createElement(
         ProposalCard,
@@ -4206,6 +4467,7 @@ function RouterPanel({ openSession }) {
           index,
           total: pendingList.length,
           busy,
+          mergeCount: pendingGroupSizes.get(proposal.token) ?? 1,
           onConfirm: confirm,
           onChoose: choose,
           onAbandon: abandon,
@@ -4214,20 +4476,15 @@ function RouterPanel({ openSession }) {
           onRetarget: retarget
         }
       );
-    })) : data?.ra?.running ? /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposal" }, /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposal-head" }, /* @__PURE__ */ import_react11.default.createElement("span", { className: "dra-spin" }), /* @__PURE__ */ import_react11.default.createElement("span", null, "\u5224\u65AD\u4E2D\u2026", data?.ra?.task?.at ? ` ${Math.max(0, Math.floor((clock - Number(data.ra.task.at)) / 1e3))}s` : ""), /* @__PURE__ */ import_react11.default.createElement("span", { className: "dra-spacer" }), /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-btn dra-btn-sm", type: "button", disabled: busy, onClick: cancelTask }, "\u53D6\u6D88")), data?.ra?.task?.at && clock - Number(data.ra.task.at) > 6e4 ? /* @__PURE__ */ import_react11.default.createElement("p", { className: "dra-proposal-reason" }, "\u8D85\u8FC7 60 \u79D2") : null) : raIssue ? /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposal", "data-issue": "true" }, /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposal-head" }, /* @__PURE__ */ import_react11.default.createElement("span", { className: "dra-badge", "data-tone": "warn" }, "\u672A\u5B8C\u6210"), /* @__PURE__ */ import_react11.default.createElement("span", null, "\u672A\u751F\u6210\u63D0\u8BAE")), /* @__PURE__ */ import_react11.default.createElement("p", { className: "dra-proposal-reason" }, "\u6A21\u578B\u672A\u8C03\u7528\u63D0\u8BAE\u5DE5\u5177\uFF0C\u6216\u6267\u884C\u8D85\u65F6\u3002"), /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposal-actions" }, /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-btn dra-btn-primary dra-btn-sm", type: "button", disabled: busy, onClick: retryTask }, "\u91CD\u8BD5"), /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-btn dra-btn-sm", type: "button", onClick: () => setModal("settings") }, "\u6362\u6A21\u578B"), /* @__PURE__ */ import_react11.default.createElement("span", { className: "dra-spacer" }), /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-btn dra-btn-ghost dra-btn-sm", type: "button", disabled: busy, onClick: cancelTask }, "\u53D6\u6D88"))) : null, /* @__PURE__ */ import_react11.default.createElement(
+    }))) : !switching && data?.ra?.running ? /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposal" }, /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposal-head" }, /* @__PURE__ */ import_react11.default.createElement("span", { className: "dra-spin" }), /* @__PURE__ */ import_react11.default.createElement("span", null, "\u5224\u65AD\u4E2D\u2026", data?.ra?.task?.at ? ` ${Math.max(0, Math.floor((clock - Number(data.ra.task.at)) / 1e3))}s` : ""), /* @__PURE__ */ import_react11.default.createElement("span", { className: "dra-spacer" }), /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-btn dra-btn-sm", type: "button", disabled: busy, onClick: cancelTask }, "\u53D6\u6D88")), data?.ra?.task?.at && clock - Number(data.ra.task.at) > 6e4 ? /* @__PURE__ */ import_react11.default.createElement("p", { className: "dra-proposal-reason" }, "\u8D85\u8FC7 60 \u79D2") : null) : !switching && raIssue ? /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposal", "data-issue": "true" }, /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposal-head" }, /* @__PURE__ */ import_react11.default.createElement("span", { className: "dra-badge", "data-tone": "warn" }, "\u672A\u5B8C\u6210"), /* @__PURE__ */ import_react11.default.createElement("span", null, "\u672A\u751F\u6210\u63D0\u8BAE")), /* @__PURE__ */ import_react11.default.createElement("p", { className: "dra-proposal-reason" }, "\u6A21\u578B\u672A\u8C03\u7528\u63D0\u8BAE\u5DE5\u5177\uFF0C\u6216\u6267\u884C\u8D85\u65F6\u3002"), /* @__PURE__ */ import_react11.default.createElement("div", { className: "dra-proposal-actions" }, /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-btn dra-btn-primary dra-btn-sm", type: "button", disabled: busy, onClick: retryTask }, "\u91CD\u8BD5"), /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-btn dra-btn-sm", type: "button", onClick: () => setModal("settings") }, "\u6362\u6A21\u578B"), /* @__PURE__ */ import_react11.default.createElement("span", { className: "dra-spacer" }), /* @__PURE__ */ import_react11.default.createElement("button", { className: "dra-btn dra-btn-ghost dra-btn-sm", type: "button", disabled: busy, onClick: cancelTask }, "\u53D6\u6D88"))) : null, /* @__PURE__ */ import_react11.default.createElement(
       Composer,
       {
         projectControl: /* @__PURE__ */ import_react11.default.createElement(
           Select,
           {
             className: "dra-project dra-composer-project",
-            value: data?.selectedProject?.project ?? "",
-            onChange: (next) => {
-              setProject(next);
-              selectSession(null);
-              setCollapsedTurns(/* @__PURE__ */ new Set());
-              fitKey.current = "";
-            },
+            value: displayProject ?? "",
+            onChange: changeProject,
             options: (data?.projects ?? []).map((row) => ({
               value: row.project,
               label: row.name
@@ -4235,7 +4492,7 @@ function RouterPanel({ openSession }) {
             placeholder: (data?.projects ?? []).length === 0 ? "\u65E0\u5DE5\u4F5C\u533A" : "\u9009\u62E9\u5DE5\u4F5C\u533A",
             disabled: (data?.projects ?? []).length === 0,
             ariaLabel: "\u5DE5\u4F5C\u533A",
-            title: data?.selectedProject?.project ?? "\u9009\u62E9\u4E00\u4E2A\u5DE5\u4F5C\u533A",
+            title: displayProject ?? "\u9009\u62E9\u4E00\u4E2A\u5DE5\u4F5C\u533A",
             menuMinWidth: 200
           }
         ),
@@ -4254,8 +4511,8 @@ function RouterPanel({ openSession }) {
         auto,
         setAuto,
         busy,
-        disabled,
-        disabledReason,
+        disabled: disabled || switching,
+        disabledReason: switching ? `\u6B63\u5728\u5207\u6362\u5230\u300C${switchState.label}\u300D\u2026` : disabledReason,
         onSend: send,
         onManualSend: manualSend,
         manualTarget: selected,
@@ -4365,6 +4622,7 @@ var CSS = `
   color-scheme: inherit;
   --dra-node-w: 248px;
   --dra-node-h: 88px;
+  --dra-composer-input-height: 88px;
 }
 
 .dra *, .dra *::before, .dra *::after { box-sizing: border-box; }
@@ -4479,6 +4737,94 @@ var CSS = `
   flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
+}
+.dra-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  transform-origin: center;
+  animation: dra-stage-in .28s cubic-bezier(.22,.8,.3,1);
+  transition: opacity .2s ease, transform .24s ease, filter .2s ease;
+}
+.dra-stage[data-switching="true"] {
+  opacity: .16;
+  filter: blur(1.5px);
+  transform: scale(.985);
+  pointer-events: none;
+}
+.dra-project-transition {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  right: 0;
+  left: 0;
+  bottom: calc(var(--dra-composer-top, 0px) + 8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  animation: dra-transition-fade-in .16s ease-out;
+}
+.dra-project-transition-card {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  width: min(330px, calc(100% - 8px));
+  padding: 16px 18px 15px;
+  border: 1px solid var(--dra-border);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--dra-layer) 94%, var(--dra-bg));
+  box-shadow: 0 8px 26px rgba(0,0,0,.10);
+  animation: dra-transition-card-in .22s cubic-bezier(.22,.8,.3,1);
+}
+.dra-project-transition-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--dra-text-2);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.dra-project-transition-line .dra-spin { flex: 0 0 auto; margin-right: 3px; }
+.dra-project-transition-line strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--dra-text);
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dra-project-transition-track {
+  display: block;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--dra-accent) 16%, var(--dra-border));
+}
+.dra-project-transition-track i {
+  display: block;
+  width: 42%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--dra-accent);
+  animation: dra-project-sweep 1.1s ease-in-out infinite alternate;
+}
+@keyframes dra-stage-in {
+  from { opacity: 0; transform: translateY(6px) scale(.992); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes dra-transition-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes dra-transition-card-in {
+  from { opacity: 0; transform: translateY(5px) scale(.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes dra-project-sweep {
+  from { transform: translateX(0); }
+  to { transform: translateX(140%); }
 }
 .dra-canvas {
   position: absolute;
@@ -5029,6 +5375,7 @@ var CSS = `
   padding: 2px;
   margin-bottom: 8px;
 }
+.dra-proposals-bar { display: flex; justify-content: flex-end; margin-bottom: 6px; }
 .dra-proposals .dra-proposal { margin-bottom: 0; }
 .dra-composer {
   border: 1px solid var(--dra-border-strong);
@@ -5118,8 +5465,9 @@ var CSS = `
 .dra-composer textarea {
   display: block;
   width: 100%;
-  min-height: 88px;
-  max-height: 220px;
+  min-height: var(--dra-composer-input-height);
+  max-height: calc(var(--dra-composer-input-height) * 2);
+  overflow-y: auto;
   padding: 12px 13px 8px;
   border: 0;
   outline: 0;
@@ -5502,7 +5850,7 @@ var CSS = `
   border-radius: 9px;
   background: var(--dra-layer-3);
 }
-.dra-list-row .dra-grow { flex: 1 1 auto; min-width: 0; }
+.dra-list-row .dra-grow { flex: 1; min-width: 0; }
 .dra-list-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 550; }
 .dra-list-sub { margin-top: 2px; color: var(--dra-text-3); font-size: 11.5px; }
 
@@ -5611,6 +5959,19 @@ var CSS = `
 
 @media (prefers-color-scheme: light) {
   .dra { --dra-shadow: 0 8px 26px rgba(28,36,52,.12), 0 1px 4px rgba(28,36,52,.05); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dra-stage { animation: none; transition: opacity .12s linear; }
+  .dra-stage[data-switching="true"] { transform: none; filter: none; }
+  .dra-project-transition, .dra-project-transition-card { animation: none; }
+  .dra-project-transition .dra-spin { animation: none; }
+  .dra-project-transition-track i {
+    width: 55%;
+    margin-left: 22%;
+    animation: none;
+    transform: none;
+  }
 }
 
 /* ---- Quiet surfaces: no inset shadows, light elevation, fewer borders ---- */
@@ -5763,6 +6124,13 @@ var CSS = `
   color: color-mix(in srgb, var(--dra-warn) 72%, var(--dra-text));
   font-size: 10.5px;
   font-weight: 700;
+}
+.dra-proposal-merge {
+  flex: 0 0 auto;
+  color: var(--dra-text-3);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 .dra-proposal-actions {
   margin-top: 10px;

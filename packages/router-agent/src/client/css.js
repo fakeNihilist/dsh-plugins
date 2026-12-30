@@ -30,6 +30,7 @@ export const CSS = `
   color-scheme: inherit;
   --dra-node-w: 248px;
   --dra-node-h: 88px;
+  --dra-composer-input-height: 88px;
 }
 
 .dra *, .dra *::before, .dra *::after { box-sizing: border-box; }
@@ -144,6 +145,94 @@ export const CSS = `
   flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
+}
+.dra-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  transform-origin: center;
+  animation: dra-stage-in .28s cubic-bezier(.22,.8,.3,1);
+  transition: opacity .2s ease, transform .24s ease, filter .2s ease;
+}
+.dra-stage[data-switching="true"] {
+  opacity: .16;
+  filter: blur(1.5px);
+  transform: scale(.985);
+  pointer-events: none;
+}
+.dra-project-transition {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  right: 0;
+  left: 0;
+  bottom: calc(var(--dra-composer-top, 0px) + 8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  animation: dra-transition-fade-in .16s ease-out;
+}
+.dra-project-transition-card {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  width: min(330px, calc(100% - 8px));
+  padding: 16px 18px 15px;
+  border: 1px solid var(--dra-border);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--dra-layer) 94%, var(--dra-bg));
+  box-shadow: 0 8px 26px rgba(0,0,0,.10);
+  animation: dra-transition-card-in .22s cubic-bezier(.22,.8,.3,1);
+}
+.dra-project-transition-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--dra-text-2);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.dra-project-transition-line .dra-spin { flex: 0 0 auto; margin-right: 3px; }
+.dra-project-transition-line strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--dra-text);
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dra-project-transition-track {
+  display: block;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--dra-accent) 16%, var(--dra-border));
+}
+.dra-project-transition-track i {
+  display: block;
+  width: 42%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--dra-accent);
+  animation: dra-project-sweep 1.1s ease-in-out infinite alternate;
+}
+@keyframes dra-stage-in {
+  from { opacity: 0; transform: translateY(6px) scale(.992); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes dra-transition-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes dra-transition-card-in {
+  from { opacity: 0; transform: translateY(5px) scale(.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes dra-project-sweep {
+  from { transform: translateX(0); }
+  to { transform: translateX(140%); }
 }
 .dra-canvas {
   position: absolute;
@@ -694,6 +783,7 @@ export const CSS = `
   padding: 2px;
   margin-bottom: 8px;
 }
+.dra-proposals-bar { display: flex; justify-content: flex-end; margin-bottom: 6px; }
 .dra-proposals .dra-proposal { margin-bottom: 0; }
 .dra-composer {
   border: 1px solid var(--dra-border-strong);
@@ -783,8 +873,9 @@ export const CSS = `
 .dra-composer textarea {
   display: block;
   width: 100%;
-  min-height: 88px;
-  max-height: 220px;
+  min-height: var(--dra-composer-input-height);
+  max-height: calc(var(--dra-composer-input-height) * 2);
+  overflow-y: auto;
   padding: 12px 13px 8px;
   border: 0;
   outline: 0;
@@ -1167,7 +1258,7 @@ export const CSS = `
   border-radius: 9px;
   background: var(--dra-layer-3);
 }
-.dra-list-row .dra-grow { flex: 1 1 auto; min-width: 0; }
+.dra-list-row .dra-grow { flex: 1; min-width: 0; }
 .dra-list-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 550; }
 .dra-list-sub { margin-top: 2px; color: var(--dra-text-3); font-size: 11.5px; }
 
@@ -1276,6 +1367,19 @@ export const CSS = `
 
 @media (prefers-color-scheme: light) {
   .dra { --dra-shadow: 0 8px 26px rgba(28,36,52,.12), 0 1px 4px rgba(28,36,52,.05); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dra-stage { animation: none; transition: opacity .12s linear; }
+  .dra-stage[data-switching="true"] { transform: none; filter: none; }
+  .dra-project-transition, .dra-project-transition-card { animation: none; }
+  .dra-project-transition .dra-spin { animation: none; }
+  .dra-project-transition-track i {
+    width: 55%;
+    margin-left: 22%;
+    animation: none;
+    transform: none;
+  }
 }
 
 /* ---- Quiet surfaces: no inset shadows, light elevation, fewer borders ---- */
@@ -1428,6 +1532,13 @@ export const CSS = `
   color: color-mix(in srgb, var(--dra-warn) 72%, var(--dra-text));
   font-size: 10.5px;
   font-weight: 700;
+}
+.dra-proposal-merge {
+  flex: 0 0 auto;
+  color: var(--dra-text-3);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 .dra-proposal-actions {
   margin-top: 10px;

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Select } from './Select.jsx';
 import { Tip } from './Tooltip.jsx';
 import { CloseIcon, FileIcon, PaperclipIcon } from './icons.jsx';
@@ -44,11 +44,38 @@ export function Composer({
   const [manualAction, setManualAction] = useState('route');
   const [atSeq, setAtSeq] = useState(null);
   const fileInputRef = useRef(null);
+  const inputRef = useRef(null);
   const boundaries = manualTarget?.boundaries ?? [];
   const manual = !!manualTarget;
   const uploading = uploads.length > 0;
   const routeBlocked = !!manualTarget?.dispatchBlocked;
   const canFork = boundaries.length > 0;
+
+  const resizeInput = useCallback(() => {
+    const input = inputRef.current;
+    if (!input) return;
+    // Let CSS min/max-height clamp the height; content beyond the maximum
+    // scrolls inside the textarea instead of growing the composer forever.
+    input.style.height = 'auto';
+    input.style.height = `${input.scrollHeight}px`;
+  }, []);
+
+  useLayoutEffect(() => {
+    resizeInput();
+  }, [task, resizeInput]);
+
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!input || typeof ResizeObserver === 'undefined') return undefined;
+    let width = input.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (input.clientWidth === width) return;
+      width = input.clientWidth;
+      resizeInput();
+    });
+    observer.observe(input);
+    return () => observer.disconnect();
+  }, [resizeInput]);
 
   // A new selection starts from route + latest boundary; switching to fork
   // afterwards offers the same session's boundaries.
@@ -217,6 +244,7 @@ export function Composer({
         </div>
       ) : null}
       <textarea
+        ref={inputRef}
         value={task}
         onChange={(event) => setTask(event.target.value)}
         onPaste={handlePaste}

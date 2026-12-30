@@ -756,6 +756,43 @@ async function main() {
     })()`);
     assert.ok(composerBox?.height >= 84, `composer should be taller, got ${composerBox?.height}`);
     assert.equal(composerBox.rows, 3);
+    const composerSizing = await evaluate(`(async () => {
+      const input = document.querySelector('.dra-composer textarea');
+      const style = getComputedStyle(input);
+      const original = input.value;
+      const initial = input.getBoundingClientRect().height;
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      const afterFrame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      setter.call(input, Array.from({ length: 24 }, (_, index) => '第' + (index + 1) + '行任务').join('\\n'));
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await afterFrame();
+      const grown = input.getBoundingClientRect().height;
+      const scrollable = input.scrollHeight > input.clientHeight;
+      setter.call(input, original);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await afterFrame();
+      return {
+        initial: Math.round(initial),
+        grown: Math.round(grown),
+        restored: Math.round(input.getBoundingClientRect().height),
+        min: parseFloat(style.minHeight),
+        max: parseFloat(style.maxHeight),
+        overflowY: style.overflowY,
+        scrollable,
+      };
+    })()`);
+    assert.equal(composerSizing.initial, Math.round(composerBox.height), 'the composer starts at its default height');
+    assert.ok(
+      Math.abs(composerSizing.max - composerSizing.min * 2) <= 1,
+      `max composer height is twice the default height: ${JSON.stringify(composerSizing)}`,
+    );
+    assert.ok(
+      composerSizing.grown > composerSizing.initial && composerSizing.grown <= composerSizing.max + 0.5,
+      `multi-line input grows up to the doubled maximum: ${JSON.stringify(composerSizing)}`,
+    );
+    assert.equal(composerSizing.scrollable, true, 'content beyond the maximum scrolls inside the composer');
+    assert.equal(composerSizing.overflowY, 'auto');
+    assert.equal(composerSizing.restored, composerSizing.initial, 'clearing the task restores the default height');
     const nodeGauge = await evaluate(`(() => {
       const ring = document.querySelector('.dra-node .dra-ring');
       const svg = ring?.querySelector('svg');
@@ -3262,6 +3299,175 @@ async function main() {
     await waitFor(evaluate, "document.querySelectorAll('.dra-node').length === 1", 8000);
     await sleep(180);
 
+    // Workspace switching shows immediate feedback while the Host request is
+    // pending: target label/draft appear, the old canvas fades and locks, then
+    // the new canvas fades in after the response.
+    await evaluate(`(() => {
+      const nativeFetch = window.fetch.bind(window);
+      window.__raWorkspaceFetch = nativeFetch;
+      window.__raWorkspaceHeld = false;
+      window.fetch = (...args) => {
+        const [url] = args;
+        if (String(url).includes('/api/router/state?')) {
+          window.__raWorkspaceHeld = true;
+          return new Promise((resolve) => {
+            const held = window.__raHeldWorkspaceFetches ?? [];
+            held.push(() => resolve(nativeFetch(...args)));
+            window.__raHeldWorkspaceFetches = held;
+            window.__raReleaseWorkspace = () => {
+              window.fetch = window.__raWorkspaceFetch;
+              for (const release of window.__raHeldWorkspaceFetches ?? []) release();
+              window.__raHeldWorkspaceFetches = [];
+            };
+          });
+        }
+        return nativeFetch(...args);
+      };
+    })()`);
+    await pickWorkspace('dsh-ra-ui-test');
+    await waitFor(
+      evaluate,
+      "!!document.querySelector('[data-project-transition]') && window.__raWorkspaceHeld === true",
+      2500,
+    );
+    await sleep(320);
+    const transitioning = await evaluate(`(() => {
+      const overlay = document.querySelector('[data-project-transition]');
+      const stage = document.querySelector('.dra-stage');
+      const input = document.querySelector('[data-composer-input]');
+      const style = stage ? getComputedStyle(stage) : null;
+      const spinner = overlay?.querySelector('.dra-spin');
+      const track = overlay?.querySelector('.dra-project-transition-track i');
+      const card = overlay?.querySelector('.dra-project-transition-card');
+      return {
+        text: overlay?.innerText ?? '',
+        selectValue: document.querySelector('.dra-project .dra-select-value')?.textContent ?? '',
+        draft: input?.value ?? '',
+        inputDisabled: Boolean(input?.disabled),
+        stageSwitching: stage?.dataset.switching ?? '',
+        inert: Boolean(stage?.hasAttribute('inert')),
+        pointerEvents: style?.pointerEvents ?? '',
+        opacity: Number(style?.opacity ?? 1),
+        spinnerAnimation: spinner ? getComputedStyle(spinner).animationName : '',
+        trackAnimation: track ? getComputedStyle(track).animationName : '',
+        cardAnimation: card ? getComputedStyle(card).animationName : '',
+        proposals: document.querySelectorAll('.dra-proposal').length,
+        selected: Boolean(document.querySelector('.dra-node[data-selected="true"]')),
+        detail: Boolean(document.querySelector('.dra-detail')),
+        files: [...document.querySelectorAll('.dra-composer-files .dra-file-chip[data-file-id]')].map((chip) => chip.dataset.fileId),
+      };
+    })()`);
+    assert.match(transitioning.text, /正在切换到/);
+    assert.match(transitioning.text, /dsh-ra-ui-test/);
+    assert.equal(transitioning.selectValue, 'dsh-ra-ui-test', 'the workspace label updates immediately');
+    assert.equal(transitioning.draft, seedTask, 'the target workspace draft appears immediately');
+    assert.deepEqual(transitioning.files, [firstFiles[0].id], 'the target workspace attachments appear immediately');
+    assert.equal(transitioning.inputDisabled, true, 'the composer is locked while the workspace loads');
+    assert.equal(transitioning.stageSwitching, 'true');
+    assert.equal(transitioning.inert, true, 'the old canvas cannot receive keyboard focus');
+    assert.equal(transitioning.pointerEvents, 'none');
+    assert.ok(transitioning.opacity < 0.3, `the old canvas fades during load, got ${transitioning.opacity}`);
+    assert.match(transitioning.spinnerAnimation, /dra-spin/);
+    assert.match(transitioning.trackAnimation, /dra-project-sweep/);
+    assert.match(transitioning.cardAnimation, /dra-transition-card-in/);
+    assert.equal(transitioning.proposals, 0, 'old workspace proposals are hidden while switching');
+    assert.equal(transitioning.selected, false);
+    assert.equal(transitioning.detail, false);
+    await screenshot('19-workspace-switching');
+    const staleNodePoint = await evaluate(`(() => {
+      const rect = document.querySelector('.dra-node')?.getBoundingClientRect();
+      return rect ? { x: rect.x + Math.min(24, rect.width / 2), y: rect.y + Math.min(20, rect.height / 2) } : null;
+    })()`);
+    assert.ok(staleNodePoint, 'the previous canvas is still visible behind the loading state');
+    await browser.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: staleNodePoint.x, y: staleNodePoint.y, button: 'left', buttons: 1, clickCount: 1 });
+    await browser.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: staleNodePoint.x, y: staleNodePoint.y, button: 'left', buttons: 0, clickCount: 1 });
+    await sleep(120);
+    assert.equal(
+      await evaluate("Boolean(document.querySelector('.dra-detail'))"),
+      false,
+      'the previous canvas cannot be operated while the workspace loads',
+    );
+    await evaluate("window.__raReleaseWorkspace?.()");
+    await waitFor(evaluate, "!document.querySelector('[data-project-transition]')", 6000);
+    await waitFor(evaluate, "document.querySelectorAll('.dra-node').length >= 13", 8000);
+    await sleep(350);
+    const switched = await evaluate(`(() => {
+      const stage = document.querySelector('.dra-stage');
+      const input = document.querySelector('[data-composer-input]');
+      const style = stage ? getComputedStyle(stage) : null;
+      return {
+        overlay: Boolean(document.querySelector('[data-project-transition]')),
+        selectValue: document.querySelector('.dra-project .dra-select-value')?.textContent ?? '',
+        draft: input?.value ?? '',
+        inputDisabled: Boolean(input?.disabled),
+        stageSwitching: stage?.dataset.switching ?? '',
+        inert: Boolean(stage?.hasAttribute('inert')),
+        opacity: Number(style?.opacity ?? 1),
+        animation: style?.animationName ?? '',
+        animationDuration: style?.animationDuration ?? '',
+        pointerEvents: style?.pointerEvents ?? '',
+        files: [...document.querySelectorAll('.dra-composer-files .dra-file-chip[data-file-id]')].map((chip) => chip.dataset.fileId),
+      };
+    })()`);
+    assert.equal(switched.overlay, false);
+    assert.equal(switched.selectValue, 'dsh-ra-ui-test');
+    assert.equal(switched.draft, seedTask);
+    assert.deepEqual(switched.files, [firstFiles[0].id]);
+    assert.equal(switched.inputDisabled, false);
+    assert.equal(switched.stageSwitching, 'false');
+    assert.equal(switched.inert, false);
+    assert.ok(switched.opacity > 0.95);
+    assert.match(switched.animation, /dra-stage-in/, 'the new canvas fades in after loading');
+    assert.notEqual(switched.animationDuration, '0s');
+    assert.equal(switched.pointerEvents, 'auto');
+
+    // Turn collapse state is remembered per workspace when the panel unmounts.
+    await waitFor(evaluate, "document.querySelectorAll('.dra-turn').length > 0", 5000);
+    const collapseTarget = await evaluate(`(() => {
+      const nodes = [...document.querySelectorAll('.dra-node')];
+      const node = nodes.find((item) => {
+        const id = item.dataset.sessionId;
+        return id && [...document.querySelectorAll('.dra-turn')].some((turn) => turn.dataset.sessionId === id);
+      });
+      const id = node?.dataset.sessionId ?? '';
+      return {
+        id,
+        title: node?.querySelector('.dra-node-title')?.textContent ?? '',
+        sessionTurns: [...document.querySelectorAll('.dra-turn')].filter((turn) => turn.dataset.sessionId === id).length,
+        totalTurns: document.querySelectorAll('.dra-turn').length,
+      };
+    })()`);
+    assert.ok(collapseTarget.id && collapseTarget.sessionTurns > 0, 'a turn-bearing Session is available');
+    assert.ok(collapseTarget.totalTurns > collapseTarget.sessionTurns, 'other Sessions stay expanded for comparison');
+    await evaluate(`(() => {
+      const node = [...document.querySelectorAll('.dra-node')]
+        .find((item) => item.dataset.sessionId === ${JSON.stringify(collapseTarget.id)});
+      node?.querySelector('[data-node-turn-toggle]')?.click();
+    })()`);
+    await waitFor(
+      evaluate,
+      `document.querySelectorAll('.dra-turn').length === ${collapseTarget.totalTurns - collapseTarget.sessionTurns}`,
+      3000,
+    );
+    const singleCollapsed = await evaluate(`(() => {
+      const stored = JSON.parse(localStorage.getItem('dsh-router-agent:collapsed-turns:v1') || 'null');
+      const node = [...document.querySelectorAll('.dra-node')]
+        .find((item) => item.dataset.sessionId === ${JSON.stringify(collapseTarget.id)});
+      return {
+        storedLists: Object.values(stored?.projects ?? {}),
+        toggleLabel: node?.querySelector('[data-node-turn-toggle]')?.getAttribute('aria-label') ?? '',
+        collapsedState: node?.dataset.turnsCollapsed ?? '',
+        globalLabel: document.querySelector('[data-collapse-turns]')?.getAttribute('aria-label') ?? '',
+      };
+    })()`);
+    assert.ok(
+      singleCollapsed.storedLists.some((ids) => Array.isArray(ids) && ids.includes(collapseTarget.id)),
+      'collapsing one Session stores its id under the workspace',
+    );
+    assert.equal(singleCollapsed.toggleLabel, '展开轮次');
+    assert.equal(singleCollapsed.collapsedState, 'true');
+    assert.equal(singleCollapsed.globalLabel, '收起全部轮次', 'the all-turns toggle reflects a partial collapse');
+
     const leftPanel = await evaluate(`(() => {
       const target = [...document.querySelectorAll('button, [role="button"], [role="tab"], a')]
         .find((item) => (item.getAttribute('aria-label') || item.textContent || '').trim() === '插件');
@@ -3299,6 +3505,108 @@ async function main() {
       expectedReopenedFiles.map((item) => item.id),
       'reopening the panel restores the attachments of its selected workspace',
     );
+
+    if (reopenedDraftState.workspace !== 'dsh-ra-ui-test') {
+      await pickWorkspace('dsh-ra-ui-test');
+      await waitFor(
+        evaluate,
+        "!document.querySelector('[data-project-transition]') && (document.querySelector('.dra-project .dra-select-value')?.textContent ?? '') === 'dsh-ra-ui-test'",
+        8000,
+      );
+      await waitFor(evaluate, "document.querySelectorAll('.dra-node').length >= 13", 8000);
+    }
+    await waitFor(evaluate, `(() => {
+      const node = [...document.querySelectorAll('.dra-node')]
+        .find((item) => item.dataset.sessionId === ${JSON.stringify(collapseTarget.id)});
+      return !!node?.querySelector('[data-node-turn-toggle]');
+    })()`, 6000);
+    const restoredCollapse = await evaluate(`(() => {
+      const node = [...document.querySelectorAll('.dra-node')]
+        .find((item) => item.dataset.sessionId === ${JSON.stringify(collapseTarget.id)});
+      return {
+        toggleLabel: node?.querySelector('[data-node-turn-toggle]')?.getAttribute('aria-label') ?? '',
+        collapsedState: node?.dataset.turnsCollapsed ?? '',
+        sessionTurns: [...document.querySelectorAll('.dra-turn')].filter((turn) => turn.dataset.sessionId === ${JSON.stringify(collapseTarget.id)}).length,
+        totalTurns: document.querySelectorAll('.dra-turn').length,
+        globalLabel: document.querySelector('[data-collapse-turns]')?.getAttribute('aria-label') ?? '',
+      };
+    })()`);
+    assert.equal(restoredCollapse.toggleLabel, '展开轮次', 'reopening restores a manually collapsed Session');
+    assert.equal(restoredCollapse.collapsedState, 'true');
+    assert.equal(restoredCollapse.sessionTurns, 0);
+    assert.equal(restoredCollapse.totalTurns, collapseTarget.totalTurns - collapseTarget.sessionTurns);
+    assert.equal(restoredCollapse.globalLabel, '收起全部轮次');
+
+    const expectedTurnSessions = await evaluate(`[...document.querySelectorAll('.dra-node')]
+      .filter((node) => node.querySelector('[data-node-turn-toggle]'))
+      .map((node) => node.dataset.sessionId)`);
+    await evaluate("document.querySelector('[data-collapse-turns]')?.click()");
+    await waitFor(evaluate, "document.querySelectorAll('.dra-turn').length === 0", 3000);
+    const allCollapsedState = await evaluate(`(() => {
+      const stored = JSON.parse(localStorage.getItem('dsh-router-agent:collapsed-turns:v1') || 'null');
+      return {
+        globalLabel: document.querySelector('[data-collapse-turns]')?.getAttribute('aria-label') ?? '',
+        storedLists: Object.values(stored?.projects ?? {}),
+      };
+    })()`);
+    assert.equal(allCollapsedState.globalLabel, '展开全部轮次');
+    assert.ok(
+      allCollapsedState.storedLists.some((ids) => Array.isArray(ids) && expectedTurnSessions.every((id) => ids.includes(id))),
+      'collapse-all stores every Session with turns',
+    );
+
+    const leftAgain = await evaluate(`(() => {
+      const target = [...document.querySelectorAll('button, [role="button"], [role="tab"], a')]
+        .find((item) => (item.getAttribute('aria-label') || item.textContent || '').trim() === '插件');
+      if (!target) return false;
+      target.click();
+      return true;
+    })()`);
+    assert.equal(leftAgain, true, 'can leave the Router panel again');
+    await waitFor(evaluate, "!document.querySelector('.dra')", 5000);
+    const returnedAgain = await evaluate(`(() => {
+      const target = [...document.querySelectorAll('button, [role="button"], [role="tab"], a')]
+        .find((item) => (item.getAttribute('aria-label') || item.textContent || '').trim() === 'Router');
+      if (!target) return false;
+      target.click();
+      return true;
+    })()`);
+    assert.equal(returnedAgain, true, 'can return to the Router panel again');
+    await waitFor(evaluate, "!!document.querySelector('[data-composer-input]')", 10000);
+    await waitFor(evaluate, "(document.querySelector('.dra-project .dra-select-value')?.textContent ?? '').startsWith('dsh-ra-ui-')", 10000);
+    await sleep(200);
+    const reopenedAgain = await evaluate("document.querySelector('.dra-project .dra-select-value')?.textContent ?? ''");
+    assert.ok(['dsh-ra-ui-test', 'dsh-ra-ui-other'].includes(reopenedAgain));
+    if (reopenedAgain !== 'dsh-ra-ui-test') {
+      await pickWorkspace('dsh-ra-ui-test');
+      await waitFor(
+        evaluate,
+        "!document.querySelector('[data-project-transition]') && (document.querySelector('.dra-project .dra-select-value')?.textContent ?? '') === 'dsh-ra-ui-test'",
+        8000,
+      );
+      await waitFor(evaluate, "document.querySelectorAll('.dra-node').length >= 13", 8000);
+    }
+    await waitFor(evaluate, "!!document.querySelector('[data-collapse-turns]')", 6000);
+    const restoredAll = await evaluate(`(() => ({
+      turns: document.querySelectorAll('.dra-turn').length,
+      globalLabel: document.querySelector('[data-collapse-turns]')?.getAttribute('aria-label') ?? '',
+      workspace: document.querySelector('.dra-project .dra-select-value')?.textContent ?? '',
+    }))()`);
+    assert.equal(restoredAll.workspace, 'dsh-ra-ui-test');
+    assert.equal(restoredAll.turns, 0, 'reopening restores the all-collapsed state');
+    assert.equal(restoredAll.globalLabel, '展开全部轮次');
+    await evaluate("document.querySelector('[data-collapse-turns]')?.click()");
+    await waitFor(evaluate, "document.querySelectorAll('.dra-turn').length > 0", 4000);
+    assert.equal(await evaluate("document.querySelector('[data-collapse-turns]')?.getAttribute('aria-label')"), '收起全部轮次');
+    const collapsedAfterExpand = await evaluate(`(() => {
+      const raw = localStorage.getItem('dsh-router-agent:collapsed-turns:v1');
+      if (!raw) return null;
+      try {
+        const lists = Object.values(JSON.parse(raw)?.projects ?? {});
+        return lists.some((ids) => Array.isArray(ids) && ids.includes(${JSON.stringify(collapseTarget.id)}));
+      } catch { return null; }
+    })()`);
+    assert.notEqual(collapsedAfterExpand, true, 'expanding all clears the stored collapsed state');
 
     assert.deepEqual(errors, [], `console errors: ${JSON.stringify(errors)}`);
     console.log('UI acceptance passed');

@@ -46,6 +46,7 @@ export function ProposalCard({
   index = 0,
   total = 1,
   busy,
+  mergeCount = 1,
   onConfirm,
   onChoose,
   onAbandon,
@@ -137,6 +138,11 @@ export function ProposalCard({
             <Tip asChild label={targetLabel}>
               <span className="dra-fact-value">{targetLabel}</span>
             </Tip>
+            {mergeCount > 1 ? (
+              <Tip asChild label="同会话的分点会合并成一条任务发送">
+                <span className="dra-proposal-merge">合并 {mergeCount} 点</span>
+              </Tip>
+            ) : null}
             {route && target?.running ? (
               <Tip asChild label="目标正在运行，确认后排队">
                 <span className="dra-proposal-queue">排队</span>

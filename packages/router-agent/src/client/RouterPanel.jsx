@@ -18,6 +18,12 @@ import {
 } from './Modals.jsx';
 import { boundsOf, buildLayout, centerOn, clamp, fitSelection } from './layout.js';
 import { collectWorkspaceGroups } from './workspaces.js';
+import { groupPendingProposals } from '../shared/proposal-groups.js';
+import {
+  COLLAPSED_TURNS_KEY,
+  readCollapsedTurns,
+  writeCollapsedTurns,
+} from './collapsed-turns.js';
 import {
   ATTACHMENT_DRAFT_KEY,
   readAttachmentDrafts,
@@ -45,9 +51,12 @@ export function RouterPanel({ openSession }) {
   const [search, setSearch] = useState('');
   const [taskDrafts, setTaskDrafts] = useState(() => readTaskDrafts());
   const [attachmentDrafts, setAttachmentDrafts] = useState(() => readAttachmentDrafts());
+  const [switchState, setSwitchState] = useState(null);
   const activeProject = data?.selectedProject?.project ?? null;
-  const task = activeProject ? taskDrafts[activeProject] ?? '' : '';
-  const attachments = activeProject ? attachmentDrafts[activeProject] ?? [] : [];
+  const switching = switchState !== null;
+  const displayProject = switchState?.project ?? activeProject;
+  const task = displayProject ? taskDrafts[displayProject] ?? '' : '';
+  const attachments = displayProject ? attachmentDrafts[displayProject] ?? [] : [];
   const setTaskFor = (projectKey, value) => {
     if (!projectKey) return;
     setTaskDrafts((current) => {
@@ -74,7 +83,7 @@ export function RouterPanel({ openSession }) {
   const [composerTop, setComposerTop] = useState(0);
   const [uploads, setUploads] = useState([]);
   const [compactingIds, setCompactingIds] = useState(() => new Set());
-  const [collapsedTurns, setCollapsedTurns] = useState(() => new Set());
+  const [collapsedTurnDrafts, setCollapsedTurnDrafts] = useState(() => readCollapsedTurns());
   const [positionDrafts, setPositionDrafts] = useState({});
   const [resetProject, setResetProject] = useState(null);
   const [raIssue, setRaIssue] = useState(null);
@@ -87,18 +96,20 @@ export function RouterPanel({ openSession }) {
   const attachmentDraftsRef = useRef(attachmentDrafts);
   attachmentDraftsRef.current = attachmentDrafts;
   const compactingRef = useRef(new Set());
-  const activeUploads = uploads.filter((item) => item.project === activeProject);
+  const activeUploads = uploads.filter((item) => item.project === displayProject);
   const viewportRef = useRef(viewport);
   viewportRef.current = viewport;
   const positionSeq = useRef(new Map());
   const positionQueue = useRef(Promise.resolve());
   const selectedIdRef = useRef(null);
   const panelRef = useRef(null);
+  const stageRef = useRef(null);
   const composerRef = useRef(null);
   const composerTopRef = useRef(0);
   composerTopRef.current = composerTop;
   const dataRef = useRef(data);
   dataRef.current = data;
+  const switchRef = useRef(null);
   const historySeen = useRef(new Set());
   const composerProject = useRef(null);
   const modeSyncProject = useRef(null);
@@ -125,6 +136,11 @@ export function RouterPanel({ openSession }) {
     setAttachmentDrafts(next);
   }, []);
 
+  const changeSwitchState = useCallback((next) => {
+    switchRef.current = next;
+    setSwitchState(next);
+  }, []);
+
   const refresh = useCallback(
     async (silent = false) => {
       const seq = (refreshSeq.current += 1);
@@ -135,19 +151,26 @@ export function RouterPanel({ openSession }) {
         if (seq !== refreshSeq.current) return null;
         setData(next);
         setError(null);
+        if (switchRef.current?.project === project) changeSwitchState(null);
         if (next.selectedProject && next.selectedProject.project !== project) {
           setProject(next.selectedProject.project);
         }
         return next;
       } catch (reason) {
         if (seq !== refreshSeq.current) return null;
+        if (switchRef.current?.project === project) {
+          changeSwitchState(null);
+          const fallback = dataRef.current?.selectedProject?.project ?? null;
+          setProject(fallback);
+          setToast(reason?.message ?? '切换工作区失败，已返回原工作区。');
+        }
         if (!silent) setError(reason);
         return null;
       } finally {
         if (seq === refreshSeq.current) setLoading(false);
       }
     },
-    [project],
+    [project, changeSwitchState],
   );
 
   useEffect(() => {
@@ -155,7 +178,9 @@ export function RouterPanel({ openSession }) {
   }, [refresh]);
 
   useEffect(() => {
-    timerRef.current = window.setInterval(() => refresh(true), POLL_MS);
+    timerRef.current = window.setInterval(() => {
+      if (!switchRef.current) refresh(true);
+    }, POLL_MS);
     return () => window.clearInterval(timerRef.current);
   }, [refresh]);
 
@@ -163,7 +188,7 @@ export function RouterPanel({ openSession }) {
   // state immediately instead of waiting for the next background poll.
   useEffect(() => {
     const wake = () => {
-      if (document.visibilityState !== 'hidden') refresh(true);
+      if (document.visibilityState !== 'hidden' && !switchRef.current) refresh(true);
     };
     window.addEventListener('focus', wake);
     document.addEventListener('visibilitychange', wake);
@@ -172,6 +197,15 @@ export function RouterPanel({ openSession }) {
       document.removeEventListener('visibilitychange', wake);
     };
   }, [refresh]);
+
+  // Keyboard focus and mouse input must not reach the previous project while
+  // the next project's data is still loading.
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    if (switching) stage.setAttribute('inert', '');
+    else stage.removeAttribute('inert');
+  }, [switching]);
 
   useEffect(() => {
     if (!toast) return undefined;
@@ -184,6 +218,9 @@ export function RouterPanel({ openSession }) {
       if (event.key === TASK_DRAFT_KEY || event.key === null) setTaskDrafts(readTaskDrafts());
       if (event.key === ATTACHMENT_DRAFT_KEY || event.key === null) {
         setAttachmentDrafts(readAttachmentDrafts());
+      }
+      if (event.key === COLLAPSED_TURNS_KEY || event.key === null) {
+        setCollapsedTurnDrafts(readCollapsedTurns());
       }
     };
     window.addEventListener('storage', sync);
@@ -239,6 +276,10 @@ export function RouterPanel({ openSession }) {
   const tree = data?.tree ?? { sessions: [], edges: [], roots: [], trackedCount: 0 };
   const layoutMode = data?.settings?.layout === 'horizontal' ? 'horizontal' : 'vertical';
   const showTurns = !!data?.settings?.showTurns;
+  const collapsedTurns = useMemo(
+    () => new Set(activeProject ? collapsedTurnDrafts[activeProject] ?? [] : []),
+    [activeProject, collapsedTurnDrafts],
+  );
   const positions = useMemo(() => {
     if (resetProject && resetProject === activeProject) return {};
     const merged = { ...(data?.positions ?? {}) };
@@ -284,21 +325,33 @@ export function RouterPanel({ openSession }) {
   );
   const allTurnsCollapsed =
     showTurns && turnSessionIds.length > 0 && turnSessionIds.every((id) => collapsedTurns.has(id));
+  const changeCollapsedTurns = useCallback((projectKey, updater) => {
+    if (!projectKey) return;
+    setCollapsedTurnDrafts((current) => {
+      const next = { ...current };
+      const ids = updater(new Set(current[projectKey] ?? []));
+      if (ids && ids.size > 0) next[projectKey] = [...ids];
+      else delete next[projectKey];
+      writeCollapsedTurns(next);
+      return next;
+    });
+  }, []);
   const toggleSessionTurns = useCallback((sessionId) => {
-    setCollapsedTurns((current) => {
+    changeCollapsedTurns(activeProject, (current) => {
       const next = new Set(current);
       if (next.has(sessionId)) next.delete(sessionId);
       else next.add(sessionId);
       return next;
     });
-  }, []);
+  }, [activeProject, changeCollapsedTurns]);
   const toggleAllTurns = useCallback(() => {
-    setCollapsedTurns((current) => {
+    changeCollapsedTurns(activeProject, (current) => {
       if (turnSessionIds.length > 0 && turnSessionIds.every((id) => current.has(id))) return new Set();
       return new Set(turnSessionIds);
     });
-  }, [turnSessionIds]);
+  }, [activeProject, changeCollapsedTurns, turnSessionIds]);
   const addFiles = useCallback(async (files) => {
+    if (switchRef.current) return;
     const project = dataRef.current?.selectedProject?.project;
     if (!project || !Array.isArray(files) || files.length === 0) return;
     const savedCount = attachmentDraftsRef.current[project]?.length ?? 0;
@@ -348,9 +401,8 @@ export function RouterPanel({ openSession }) {
     }
   }, [changeAttachments]);
   const removeAttachment = useCallback((id) => {
-    const project = dataRef.current?.selectedProject?.project;
-    changeAttachments(project, (current) => current.filter((item) => item.id !== id));
-  }, [changeAttachments]);
+    changeAttachments(displayProject, (current) => current.filter((item) => item.id !== id));
+  }, [changeAttachments, displayProject]);
   const selected = useMemo(
     () => tree.sessions.find((row) => row.sessionId === selectedId) ?? null,
     [tree.sessions, selectedId],
@@ -469,6 +521,19 @@ export function RouterPanel({ openSession }) {
     () => new Set(pendingList.map((item) => item.targetSessionId).filter(Boolean)),
     [pendingList],
   );
+  const pendingGroups = useMemo(() => groupPendingProposals(pendingList), [pendingList]);
+  const pendingGroupSizes = useMemo(() => {
+    const sizes = new Map();
+    for (const group of pendingGroups) {
+      if (!group.merged) continue;
+      for (const member of group.members) sizes.set(member.token, group.members.length);
+    }
+    return sizes;
+  }, [pendingGroups]);
+  const dispatchableGroups = useMemo(
+    () => pendingGroups.filter((group) => group.primary.action !== 'ask'),
+    [pendingGroups],
+  );
   const pendingRef = useRef(pending);
   pendingRef.current = pending;
   selectedIdRef.current = selectedId;
@@ -534,7 +599,7 @@ export function RouterPanel({ openSession }) {
   // Files can be dropped anywhere on the panel; the drag depth counter keeps
   // the overlay visible while the pointer crosses child elements.
   const filesAvailable = data?.probe?.fileUploads !== false;
-  const canAcceptDrop = filesAvailable && !disabled && !busy && activeUploads.length === 0;
+  const canAcceptDrop = filesAvailable && !disabled && !busy && !switching && activeUploads.length === 0;
   const dropAllowed = useRef(false);
   dropAllowed.current = canAcceptDrop;
   const hasDraggedFiles = (event) =>
@@ -727,7 +792,7 @@ export function RouterPanel({ openSession }) {
     const sourceProject = data?.selectedProject?.project;
     const text = task.trim();
     const attachmentIds = attachments.map((item) => item.id);
-    if (!sourceProject || (!text && attachmentIds.length === 0) || disabled || activeUploads.length > 0) return;
+    if (!sourceProject || switching || (!text && attachmentIds.length === 0) || disabled || activeUploads.length > 0) return;
     try {
       await run(
         () => apiOp('ask', {
@@ -751,7 +816,7 @@ export function RouterPanel({ openSession }) {
     const sourceProject = data?.selectedProject?.project;
     const text = task.trim();
     const attachmentIds = attachments.map((item) => item.id);
-    if (!sourceProject || (!text && attachmentIds.length === 0) || !selected || disabled || activeUploads.length > 0) return;
+    if (!sourceProject || switching || (!text && attachmentIds.length === 0) || !selected || disabled || activeUploads.length > 0) return;
     try {
       await run(async () => {
         const response = await apiOp('manual', {
@@ -786,36 +851,73 @@ export function RouterPanel({ openSession }) {
     }
   };
 
-  const confirm = async (proposal) => {
-    // Mark first: the refresh inside run() can drop this proposal before the
-    // success continuation runs, and a confirmed send must never refill the
-    // composer.
-    settledTokens.current.add(proposal.token);
+  const highlightDispatched = (result) => {
+    const id = result?.sessionId ?? result?.targetSessionId;
+    if (!id) return;
+    setNewIds((current) => new Set(current).add(id));
+    window.setTimeout(() => {
+      setNewIds((current) => {
+        const next = new Set(current);
+        next.delete(id);
+        return next;
+      });
+    }, 2400);
+    if (result.result === 'forked' || result.result === 'created') selectSession(id);
+  };
+
+  const dispatchTokens = async (tokens) => {
+    const project = dataRef.current?.selectedProject?.project;
+    if (!project || tokens.length === 0) return null;
+    // Mark first so the disappearance it causes (merged siblings included)
+    // is not reported as an expired proposal by the pending-list watcher.
+    for (const token of tokens) settledTokens.current.add(token);
+    setBusy(true);
+    setError(null);
     try {
-      await run(async () => {
-        const response = await apiOp('confirm', {
-          project: data.selectedProject.project,
-          token: proposal.token,
-        });
-        const result = response.result;
-        const id = result?.sessionId ?? result?.targetSessionId;
-        if (id) {
-          setNewIds((current) => new Set(current).add(id));
-          window.setTimeout(() => {
-            setNewIds((current) => {
-              const next = new Set(current);
-              next.delete(id);
-              return next;
-            });
-          }, 2400);
-          if (result.result === 'forked' || result.result === 'created') selectSession(id);
-        }
-        return response;
-      }, '已确认并发送。');
-    } catch {
-      // run() already surfaced the Host error; the task stays out of the
-      // composer because it was already sent to the Router.
+      const response = await apiOp('dispatch', { project, tokens });
+      const results = response?.results ?? [];
+      for (const item of results) {
+        for (const token of item.tokens ?? []) settledTokens.current.add(token);
+      }
+      const delivered = results.filter((item) => item.ok);
+      const failed = results.filter((item) => !item.ok);
+      for (const item of delivered) highlightDispatched(item.result);
+      if (failed.length > 0) {
+        const message = failed.length === results.length
+          ? `派发失败：${failed[0].message}`
+          : `${failed.length} 项未派发：${failed[0].message}`;
+        setError(new Error(message));
+        setToast(message);
+      } else if (results.length > 1) {
+        setToast(`已派发 ${results.length} 项`);
+      } else if (delivered[0]?.tokens?.length > 1) {
+        setToast(`已合并派发 ${delivered[0].tokens.length} 点`);
+      } else {
+        setToast('已派发');
+      }
+      await refresh(true);
+      return response;
+    } catch (reason) {
+      setError(reason);
+      setToast(reason.message);
+      await refresh(true).catch(() => {});
+      return null;
+    } finally {
+      setBusy(false);
     }
+  };
+
+  const confirm = async (proposal) => {
+    const groups = groupPendingProposals(dataRef.current?.pending ?? []);
+    const group = groups.find((item) => item.tokens.includes(proposal.token));
+    await dispatchTokens(group?.tokens ?? [proposal.token]);
+  };
+
+  const dispatchAll = async () => {
+    const groups = groupPendingProposals(dataRef.current?.pending ?? [])
+      .filter((group) => group.primary.action !== 'ask');
+    const tokens = groups.flatMap((group) => group.tokens);
+    await dispatchTokens(tokens);
   };
 
   const choose = async (proposal, atSeq) => {
@@ -1090,6 +1192,24 @@ export function RouterPanel({ openSession }) {
     ? tree.sessions.find((row) => row.sessionId === onboarding.current)?.title
     : null;
 
+  const changeProject = (next) => {
+    const current = dataRef.current;
+    if (!current || !next) return;
+    const shown = switchRef.current?.project ?? current.selectedProject?.project ?? null;
+    if (next === shown) return;
+    const confirmed = current.selectedProject?.project ?? null;
+    const row = (current.projects ?? []).find((item) => item.project === next);
+    changeSwitchState(next === confirmed ? null : { project: next, label: row?.name ?? next });
+    // Any request for the workspace being left is now stale.
+    refreshSeq.current += 1;
+    setError(null);
+    setProject(next);
+    selectSession(null);
+    setDropActive(false);
+    dragDepth.current = 0;
+    fitKey.current = '';
+  };
+
   return (
     <div
       className="dra"
@@ -1139,51 +1259,78 @@ export function RouterPanel({ openSession }) {
 
         <IndexBanner onboarding={onboarding} onStart={startIndex} />
 
-        {layout.nodes.length > 0 ? (
-          <Canvas
-            layout={layout}
-            view={view}
-            setView={setView}
-            selectedId={selectedId}
-            pendingIds={pendingIds}
-            compactingIds={compactingIds}
-            newIds={newIds}
-            search={search}
-            showTurns={showTurns}
-            activeTurn={activeTurn}
-            collapsedTurns={collapsedTurns}
-            allTurnsCollapsed={allTurnsCollapsed}
-            onToggleAllTurns={toggleAllTurns}
-            onToggleSessionTurns={toggleSessionTurns}
-            onActivateTurn={(sessionId, turn) => toggleTurn(sessionId, turn)}
-            onSelect={selectSession}
-            onOpen={(id) => openSession?.(id)}
-            onDragStart={beginNodeDrag}
-            onDragMove={moveNodePosition}
-            onDragEnd={finishNodeDrag}
-            onDragCancel={cancelNodeDrag}
-            onViewportChange={handleViewport}
-            onFit={fitAll}
-            onLatest={latest}
-            onResetLayout={resetPositions}
-            resettingLayout={resetProject === activeProject}
-          />
-        ) : (
-          <div className="dra-empty">
-            <h3>
-              {loading
-                ? '读取中…'
-                : data?.selectedProject
-                  ? '暂无会话'
-                  : '暂无项目'}
-            </h3>
-            <p>
-              {data?.selectedProject
-                ? `最近 ${data?.settings?.trackingDays ?? 7} 天`
-                : '先在 DSH 中打开项目'}
-            </p>
+        <div
+          className="dra-stage"
+          key={activeProject ?? 'none'}
+          ref={stageRef}
+          data-switching={switching ? 'true' : 'false'}
+          aria-hidden={switching ? 'true' : undefined}
+        >
+          {layout.nodes.length > 0 ? (
+            <Canvas
+              layout={layout}
+              view={view}
+              setView={setView}
+              selectedId={selectedId}
+              pendingIds={pendingIds}
+              compactingIds={compactingIds}
+              newIds={newIds}
+              search={search}
+              showTurns={showTurns}
+              activeTurn={activeTurn}
+              collapsedTurns={collapsedTurns}
+              allTurnsCollapsed={allTurnsCollapsed}
+              onToggleAllTurns={toggleAllTurns}
+              onToggleSessionTurns={toggleSessionTurns}
+              onActivateTurn={(sessionId, turn) => toggleTurn(sessionId, turn)}
+              onSelect={selectSession}
+              onOpen={(id) => openSession?.(id)}
+              onDragStart={beginNodeDrag}
+              onDragMove={moveNodePosition}
+              onDragEnd={finishNodeDrag}
+              onDragCancel={cancelNodeDrag}
+              onViewportChange={handleViewport}
+              onFit={fitAll}
+              onLatest={latest}
+              onResetLayout={resetPositions}
+              resettingLayout={resetProject === activeProject}
+            />
+          ) : (
+            <div className="dra-empty">
+              <h3>
+                {loading
+                  ? '读取中…'
+                  : data?.selectedProject
+                    ? '暂无会话'
+                    : '暂无项目'}
+              </h3>
+              <p>
+                {data?.selectedProject
+                  ? `最近 ${data?.settings?.trackingDays ?? 7} 天`
+                  : '先在 DSH 中打开项目'}
+              </p>
+            </div>
+          )}
+        </div>
+
+        {switching ? (
+          <div
+            className="dra-project-transition"
+            data-project-transition
+            role="status"
+            aria-live="polite"
+          >
+            <div className="dra-project-transition-card">
+              <div className="dra-project-transition-line">
+                <span className="dra-spin" aria-hidden="true" />
+                <span>正在切换到</span>
+                <strong>{switchState.label}</strong>
+                <span>…</span>
+              </div>
+              <span className="dra-project-transition-track" aria-hidden="true"><i /></span>
+            </div>
           </div>
-        )}
+        ) : null}
 
         {selected ? (
           <Detail
@@ -1201,32 +1348,48 @@ export function RouterPanel({ openSession }) {
         ) : null}
 
         <div className="dra-composer-wrap" ref={composerRef}>
-          {pendingList.length > 0 ? (
-            <div className="dra-proposals">
-              {pendingList.map((proposal, index) => {
-                const target = proposal.targetSessionId
-                  ? tree.sessions.find((row) => row.sessionId === proposal.targetSessionId) ?? null
-                  : null;
-                return (
-                  <ProposalCard
-                    key={proposal.token}
-                    proposal={proposal}
-                    target={target}
-                    sessions={tree.sessions}
-                    index={index}
-                    total={pendingList.length}
-                    busy={busy}
-                    onConfirm={confirm}
-                    onChoose={choose}
-                    onAbandon={abandon}
-                    onAnswer={answer}
-                    onRetry={retry}
-                    onRetarget={retarget}
-                  />
-                );
-              })}
-            </div>
-          ) : data?.ra?.running ? (
+          {!switching && pendingList.length > 0 ? (
+            <>
+              {dispatchableGroups.length > 1 ? (
+                <div className="dra-proposals-bar">
+                  <button
+                    className="dra-btn dra-btn-primary dra-btn-sm"
+                    type="button"
+                    data-dispatch-all
+                    disabled={busy}
+                    onClick={dispatchAll}
+                  >
+                    {busy ? '派发中…' : '一键派发'}
+                  </button>
+                </div>
+              ) : null}
+              <div className="dra-proposals">
+                {pendingList.map((proposal, index) => {
+                  const target = proposal.targetSessionId
+                    ? tree.sessions.find((row) => row.sessionId === proposal.targetSessionId) ?? null
+                    : null;
+                  return (
+                    <ProposalCard
+                      key={proposal.token}
+                      proposal={proposal}
+                      target={target}
+                      sessions={tree.sessions}
+                      index={index}
+                      total={pendingList.length}
+                      busy={busy}
+                      mergeCount={pendingGroupSizes.get(proposal.token) ?? 1}
+                      onConfirm={confirm}
+                      onChoose={choose}
+                      onAbandon={abandon}
+                      onAnswer={answer}
+                      onRetry={retry}
+                      onRetarget={retarget}
+                    />
+                  );
+                })}
+              </div>
+            </>
+          ) : !switching && data?.ra?.running ? (
             <div className="dra-proposal">
               <div className="dra-proposal-head">
                 <span className="dra-spin" />
@@ -1243,7 +1406,7 @@ export function RouterPanel({ openSession }) {
                 <p className="dra-proposal-reason">超过 60 秒</p>
               ) : null}
             </div>
-          ) : raIssue ? (
+          ) : !switching && raIssue ? (
             <div className="dra-proposal" data-issue="true">
               <div className="dra-proposal-head">
                 <span className="dra-badge" data-tone="warn">未完成</span>
@@ -1268,13 +1431,8 @@ export function RouterPanel({ openSession }) {
             projectControl={(
               <Select
                 className="dra-project dra-composer-project"
-                value={data?.selectedProject?.project ?? ''}
-                onChange={(next) => {
-                  setProject(next);
-                  selectSession(null);
-                  setCollapsedTurns(new Set());
-                  fitKey.current = '';
-                }}
+                value={displayProject ?? ''}
+                onChange={changeProject}
                 options={(data?.projects ?? []).map((row) => ({
                   value: row.project,
                   label: row.name,
@@ -1282,7 +1440,7 @@ export function RouterPanel({ openSession }) {
                 placeholder={(data?.projects ?? []).length === 0 ? '无工作区' : '选择工作区'}
                 disabled={(data?.projects ?? []).length === 0}
                 ariaLabel="工作区"
-                title={data?.selectedProject?.project ?? '选择一个工作区'}
+                title={displayProject ?? '选择一个工作区'}
                 menuMinWidth={200}
               />
             )}
@@ -1301,8 +1459,8 @@ export function RouterPanel({ openSession }) {
             auto={auto}
             setAuto={setAuto}
             busy={busy}
-            disabled={disabled}
-            disabledReason={disabledReason}
+            disabled={disabled || switching}
+            disabledReason={switching ? `正在切换到「${switchState.label}」…` : disabledReason}
             onSend={send}
             onManualSend={manualSend}
             manualTarget={selected}
