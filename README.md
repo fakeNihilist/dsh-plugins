@@ -35,6 +35,8 @@
 
 ## 开发与测试
 
+改动界面、交互或文案前先读 [AGENTS.md](AGENTS.md)（项目规范）。
+
 运行测试前先在对应包目录执行 `npm install`。单包测试用 `npm test`；全部插件用根目录的 `node scripts/test-all.mjs`。修改 `router-agent` 的客户端源码后需要 `npm run build`。
 
 若沙箱禁止 `node:test` 启动子进程，可设置 `NODE_TEST_FLAGS=--experimental-test-isolation=none` 再运行测试脚本。
