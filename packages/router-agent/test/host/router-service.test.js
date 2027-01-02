@@ -101,6 +101,53 @@ function addCompactions(harness, sessionId, { success = 0, failed = 0 } = {}) {
   if (summary) summary.updatedAt = Math.max(Date.now(), Number(summary.updatedAt) + 1);
 }
 
+/** Append one complete successful turn so a Session's lastSeq and boundaries advance. */
+function appendCompleteTurn(harness, sessionId, turn, text = `第 ${turn} 轮追加任务`) {
+  const record = harness.records.get(sessionId);
+  const time = Date.now();
+  let seq = record.events.reduce((max, item) => Math.max(max, Number(item.seq) || 0), -1) + 1;
+  record.events.push(event(seq++, 'turn/start', { turn }, time));
+  record.events.push(event(seq++, 'step/start', { turn, step: 1 }, time));
+  record.events.push(
+    event(
+      seq++,
+      'user/message',
+      {
+        content: [{ type: 'text', text }],
+        source: { kind: 'user', rpcId: `r-added-${turn}` },
+        role: 'user',
+        id: `u-added-${turn}`,
+      },
+      time,
+    ),
+  );
+  record.events.push(
+    event(
+      seq++,
+      'assistant/message',
+      {
+        turn,
+        step: 1,
+        message: {
+          role: 'assistant',
+          id: `a-added-${turn}`,
+          content: [{ type: 'text', text: '已处理追加轮次。' }],
+        },
+        usage: { inputTokens: 1000, cacheReadTokens: 0, outputTokens: 100 },
+      },
+      time + 10,
+    ),
+  );
+  record.events.push(event(seq++, 'step/end', { turn, step: 1 }, time + 20));
+  record.events.push(event(seq++, 'turn/end', { turn, reason: 'success' }, time + 30));
+  const summary = harness.summaries.get(sessionId);
+  if (summary) {
+    summary.updatedAt = time;
+    summary.running = false;
+  }
+  return seq;
+}
+
 /** Set the fake DSH contextPressure projection to an exact rounded percent. */
 function setOccupancy(harness, sessionId, percent) {
   const window = 200_000;
@@ -3119,10 +3166,14 @@ test('ra_propose restores attachments from the task envelope, and manual dispatc
     const targetPrompt = harness.prompts.at(-1);
     assert.equal(targetPrompt.content[0].text, '查看附件：空任务.txt');
     assert.ok(targetPrompt.content.some((block) => block.type === 'file'));
-    assert.equal(await store.getUploadMeta(id), null);
+    // The pending `new` proposal above still references the same upload, so the
+    // succeeded manual dispatch must not delete it underneath that card.
+    assert.ok(await store.getUploadMeta(id), 'a pending proposal keeps the shared upload');
     const saved = await store.getProposal(manual.token);
     assert.equal(saved.task, '查看附件：空任务.txt');
     assert.equal(saved.attachments[0].id, id);
+    await harness.service.abandon({ project: harness.project, token: proposal.token });
+    assert.equal(await store.getUploadMeta(id), null, 'abandoning the last reference releases the upload');
   } finally {
     await harness.cleanup();
   }
@@ -3284,6 +3335,745 @@ test('token operations reject a missing token with a stable 400 error', async ()
     await assert.rejects(
       () => harness.service.api('confirm', { project: harness.project }),
       (error) => error?.status === 400 && error?.code === 'bad-token',
+    );
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('abandoning one split point keeps an attachment shared with the remaining point', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    const store = harness.service.storeFor(harness.project);
+    const uploaded = await harness.service.uploadFile({
+      project: harness.project,
+      name: '共享需求.txt',
+      data: Buffer.from('shared attachment'),
+    });
+    const id = uploaded.attachment.id;
+    const original = '请分别处理：\n- 修复登录超时\n- 补充回归测试';
+    await harness.service.ask({
+      project: harness.project,
+      task: original,
+      attachmentIds: [id],
+      composer: { mode: 'standard', permissions: 'workspace-write', auto: false },
+    });
+    const first = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'route',
+      task: original,
+      point: '修复登录超时',
+      targetSessionId: 'p',
+      reason: '登录问题属于父会话',
+    });
+    const second = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'new',
+      task: original,
+      point: '补充回归测试',
+      reason: '测试需要独立上下文',
+    });
+    assert.deepEqual((await store.getProposal(first.token)).attachments.map((item) => item.id), [id]);
+    assert.deepEqual((await store.getProposal(second.token)).attachments.map((item) => item.id), [id]);
+
+    await harness.service.abandon({ project: harness.project, token: second.token });
+    assert.ok(
+      await store.getUploadMeta(id),
+      'abandon must keep an upload another pending point still references',
+    );
+
+    const sent = await harness.service.confirm({ project: harness.project, token: first.token });
+    assert.equal(sent.result.result, 'sent');
+    const targetPrompt = harness.prompts.at(-1);
+    assert.equal(targetPrompt.sessionId, 'p');
+    assert.ok(
+      targetPrompt.content.some((block) => block.type === 'file'),
+      'the remaining point still delivers the shared file',
+    );
+    assert.equal(await store.getUploadMeta(id), null, 'the last reference releases the upload');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('ask replacing the active task, and cancelTask, keep uploads another pending proposal references', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    const store = harness.service.storeFor(harness.project);
+    const oldUpload = await harness.service.uploadFile({
+      project: harness.project,
+      name: '旧附件.txt',
+      data: Buffer.from('old attachment'),
+    });
+    const newUpload = await harness.service.uploadFile({
+      project: harness.project,
+      name: '新附件.txt',
+      data: Buffer.from('new attachment'),
+    });
+    const oldId = oldUpload.attachment.id;
+    const newId = newUpload.attachment.id;
+    const composer = { mode: 'standard', permissions: 'workspace-write', auto: false };
+    await harness.service.ask({
+      project: harness.project,
+      task: '任务 A',
+      attachmentIds: [oldId],
+      composer,
+    });
+    const oldPending = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'route',
+      task: '任务 A',
+      targetSessionId: 'p',
+      reason: '先等确认',
+    });
+    assert.deepEqual(
+      (await store.getProposal(oldPending.token)).attachments.map((item) => item.id),
+      [oldId],
+    );
+
+    await harness.service.ask({
+      project: harness.project,
+      task: '任务 B',
+      attachmentIds: [newId],
+      composer,
+    });
+    assert.ok(
+      await store.getUploadMeta(oldId),
+      'replacing the active task must not delete an upload a pending proposal still references',
+    );
+    assert.ok(await store.getUploadMeta(newId));
+    assert.deepEqual(
+      harness.service.activeTask(harness.project).attachments.map((item) => item.id),
+      [newId],
+    );
+
+    const newPending = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'route',
+      task: '任务 B',
+      targetSessionId: 'c',
+      reason: '等确认',
+    });
+    assert.deepEqual(
+      (await store.getProposal(newPending.token)).attachments.map((item) => item.id),
+      [newId],
+    );
+    const canceled = await harness.service.cancelTask({ project: harness.project });
+    assert.equal(canceled.hadTask, true);
+    assert.ok(
+      await store.getUploadMeta(newId),
+      'cancelTask must not delete an upload a pending proposal still references',
+    );
+    assert.ok(await store.getUploadMeta(oldId));
+
+    await harness.service.abandon({ project: harness.project, token: newPending.token });
+    assert.equal(await store.getUploadMeta(newId), null, 'the last reference releases the new upload');
+    assert.ok(await store.getUploadMeta(oldId), 'the other pending proposal keeps the old upload');
+    await harness.service.abandon({ project: harness.project, token: oldPending.token });
+    assert.equal(await store.getUploadMeta(oldId), null);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('terminal target failures release uploads nobody else references', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    const store = harness.service.storeFor(harness.project);
+    const composer = { mode: 'standard', permissions: 'workspace-write', auto: false };
+
+    const unreadableUpload = await harness.service.uploadFile({
+      project: harness.project,
+      name: '不可读.txt',
+      data: Buffer.from('unreadable target'),
+    });
+    const unreadableId = unreadableUpload.attachment.id;
+    await harness.service.ask({
+      project: harness.project,
+      task: '发给不可读的目标',
+      attachmentIds: [unreadableId],
+      composer,
+    });
+    const unreadableProposal = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'route',
+      task: '发给不可读的目标',
+      targetSessionId: 'p',
+      reason: '目标不可读',
+    });
+    const originalRead = harness.ctx.sessionQuery.readSession;
+    harness.ctx.sessionQuery.readSession = async (id) => {
+      if (id === 'p') throw new Error('offline');
+      return originalRead.call(harness.ctx.sessionQuery, id);
+    };
+    try {
+      await assert.rejects(
+        () => harness.service.confirm({ project: harness.project, token: unreadableProposal.token }),
+        (error) => error.code === 'target-unreadable',
+      );
+    } finally {
+      harness.ctx.sessionQuery.readSession = originalRead;
+    }
+    assert.equal(
+      await store.getUploadMeta(unreadableId),
+      null,
+      'target-unreadable releases the terminal proposal upload',
+    );
+
+    const changedUpload = await harness.service.uploadFile({
+      project: harness.project,
+      name: '会变化.txt',
+      data: Buffer.from('changed target'),
+    });
+    const changedId = changedUpload.attachment.id;
+    await harness.service.ask({
+      project: harness.project,
+      task: '发给会变化的目标',
+      attachmentIds: [changedId],
+      composer,
+    });
+    const changedProposal = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'route',
+      task: '发给会变化的目标',
+      targetSessionId: 'c',
+      reason: '目标会变化',
+    });
+    appendCompleteTurn(harness, 'c', 2);
+    await assert.rejects(
+      () => harness.service.confirm({ project: harness.project, token: changedProposal.token }),
+      (error) => error.code === 'target-changed',
+    );
+    assert.equal(
+      await store.getUploadMeta(changedId),
+      null,
+      'target-changed releases the terminal proposal upload',
+    );
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('terminal target failures keep uploads another pending split point still references', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    const store = harness.service.storeFor(harness.project);
+    const uploaded = await harness.service.uploadFile({
+      project: harness.project,
+      name: '共享分点.txt',
+      data: Buffer.from('shared split point attachment'),
+    });
+    const id = uploaded.attachment.id;
+    const original = '请分别处理：\n- 修复登录超时\n- 补充回归测试\n- 更新文档';
+    await harness.service.ask({
+      project: harness.project,
+      task: original,
+      attachmentIds: [id],
+      composer: { mode: 'standard', permissions: 'workspace-write', auto: false },
+    });
+    const unreadable = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'route',
+      task: original,
+      point: '修复登录超时',
+      targetSessionId: 'p',
+      reason: '目标不可读',
+    });
+    const changed = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'route',
+      task: original,
+      point: '补充回归测试',
+      targetSessionId: 'c',
+      reason: '目标会变化',
+    });
+    const created = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'new',
+      task: original,
+      point: '更新文档',
+      reason: '保留共享附件',
+    });
+    for (const proposal of [unreadable, changed, created]) {
+      assert.deepEqual(
+        (await store.getProposal(proposal.token)).attachments.map((item) => item.id),
+        [id],
+      );
+    }
+
+    const originalRead = harness.ctx.sessionQuery.readSession;
+    harness.ctx.sessionQuery.readSession = async (sid) => {
+      if (sid === 'p') throw new Error('offline');
+      return originalRead.call(harness.ctx.sessionQuery, sid);
+    };
+    try {
+      await assert.rejects(
+        () => harness.service.confirm({ project: harness.project, token: unreadable.token }),
+        (error) => error.code === 'target-unreadable',
+      );
+    } finally {
+      harness.ctx.sessionQuery.readSession = originalRead;
+    }
+    assert.ok(
+      await store.getUploadMeta(id),
+      'the pending points still need the shared upload after target-unreadable',
+    );
+
+    appendCompleteTurn(harness, 'c', 2);
+    await assert.rejects(
+      () => harness.service.confirm({ project: harness.project, token: changed.token }),
+      (error) => error.code === 'target-changed',
+    );
+    assert.ok(
+      await store.getUploadMeta(id),
+      'the pending new point still needs the shared upload after target-changed',
+    );
+
+    const createdResult = await harness.service.confirm({
+      project: harness.project,
+      token: created.token,
+    });
+    assert.equal(createdResult.result.result, 'created');
+    assert.ok(
+      harness.prompts.at(-1).content.some((block) => block.type === 'file'),
+      'the last pending point still delivers the file',
+    );
+    assert.equal(await store.getUploadMeta(id), null, 'confirming the last reference releases the upload');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('retry of a split point keeps the full source task and point context', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    const store = harness.service.storeFor(harness.project);
+    const original = '请分别处理：\n- 修复登录超时\n- 补充回归测试\n- 更新文档';
+    const asked = await harness.service.ask({
+      project: harness.project,
+      task: original,
+      composer: { mode: 'standard', permissions: 'workspace-write', auto: false },
+    });
+    const first = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'route',
+      task: original,
+      point: '修复登录超时',
+      targetSessionId: 'p',
+      reason: '登录问题属于父会话',
+    });
+    const second = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'route',
+      task: original,
+      point: '补充回归测试',
+      targetSessionId: 'p',
+      reason: '测试也属于父会话',
+    });
+
+    await harness.service.retry({
+      project: harness.project,
+      token: first.token,
+      note: '重新判断这个分点',
+    });
+    const retryPrompt = harness.prompts.at(-1).content[0].text;
+    assert.match(retryPrompt, /请分别处理：/);
+    assert.match(retryPrompt, /- 修复登录超时/);
+    assert.match(retryPrompt, /- 补充回归测试/);
+    assert.match(retryPrompt, /- 更新文档/);
+    assert.match(retryPrompt, /只重新判断该分点/);
+    assert.match(retryPrompt, /ra_propose 的 point/);
+    assert.match(retryPrompt, /其他分点保留/);
+    assert.match(retryPrompt, /分点原文：修复登录超时/);
+    assert.equal((await store.getProposal(first.token)).status, 'abandoned');
+    assert.equal((await store.getProposal(second.token)).status, 'pending');
+
+    const raId = asked.raSessionId;
+    appendUserMessage(harness, raId, retryPrompt, 'u-retry-split');
+    harness.service.reader.invalidate(raId);
+    harness.makeAgent(raId);
+    const agent = {
+      id: raId,
+      status: 'idle',
+      session: { header: { cwd: harness.project, agentPreset: 'router' } },
+    };
+    const retried = await harness.service.raPropose(agent, {
+      action: 'route',
+      task: '模型误传的任务',
+      point: '修复登录超时',
+      targetSessionId: 'c',
+      reason: '换到子会话',
+    });
+    const saved = await store.getProposal(retried.token);
+    assert.equal(saved.task, '修复登录超时');
+    assert.equal(saved.sourceTask, original);
+    assert.equal(saved.splitPoint, true);
+    assert.equal(saved.targetSessionId, 'c');
+    assert.equal(saved.targetLastSeq, harness.records.get('c').events.at(-1).seq);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('choosing a new fork boundary refreshes the target snapshot', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    const store = harness.service.storeFor(harness.project);
+    const { row: initialRow } = await harness.service.findRow(harness.project, 'p');
+    const proposal = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'fork',
+      task: '在追加轮次之后分叉',
+      targetSessionId: 'p',
+      atSeq: initialRow.boundaries[0].atSeq,
+      title: '追加后的分支',
+      reason: '先选旧边界',
+    });
+    const initial = await store.getProposal(proposal.token);
+    assert.equal(initial.targetLastSeq, initialRow.lastSeq);
+    assert.equal(initial.targetTitle, '父会话');
+
+    appendCompleteTurn(harness, 'p', 3, '父会话第 3 轮任务');
+    const projection = harness.projectionFor('p');
+    projection.plan = { active: true, pending: false };
+    projection.permissions = { currentValue: 'read-only' };
+    projection.title = '改名的父会话';
+    const { row: updatedRow } = await harness.service.findRow(harness.project, 'p');
+    assert.ok(updatedRow.lastSeq > initialRow.lastSeq);
+    assert.equal(updatedRow.boundaries.length, 3);
+    const newBoundary = updatedRow.boundaries.at(-1);
+    assert.equal(newBoundary.turn, 3);
+
+    const chosen = await harness.service.choose({
+      project: harness.project,
+      token: proposal.token,
+      atSeq: newBoundary.atSeq,
+    });
+    assert.equal(chosen.proposal.atSeq, newBoundary.atSeq);
+    assert.equal(chosen.proposal.turn, 3);
+    assert.equal(chosen.proposal.targetTitle, '改名的父会话');
+    assert.equal(chosen.proposal.targetLastSeq, updatedRow.lastSeq);
+    assert.equal(chosen.proposal.targetPlan, true);
+    assert.equal(chosen.proposal.targetPermissions, 'read-only');
+
+    const confirmed = await harness.service.confirm({ project: harness.project, token: proposal.token });
+    assert.equal(confirmed.result.result, 'forked');
+    assert.equal(harness.forks.at(-1).atSeq, newBoundary.atSeq);
+    assert.equal((await store.getProposal(proposal.token)).status, 'confirmed');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('changing effective compaction thresholds clears blocks while unrelated settings keep them', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    const store = harness.service.storeFor(harness.project);
+    addCompactions(harness, 'p', { success: 3 });
+    setOccupancy(harness, 'p', 45);
+    let state = await harness.service.state({ project: harness.project });
+    assert.equal(state.tree.sessions.find((row) => row.sessionId === 'p').dispatchBlocked, true);
+
+    const ignored = await harness.service.saveSettings({
+      project: harness.project,
+      settings: { compactionBlockCount: 0 },
+    });
+    assert.equal(ignored.settings.compactionBlockCount, 3);
+    assert.ok((await store.read()).dispatchBlocked.p, 'an invalid threshold must not clear blocks');
+
+    await harness.service.saveSettings({
+      project: harness.project,
+      settings: { layout: 'horizontal' },
+    });
+    assert.ok((await store.read()).dispatchBlocked.p, 'saving an unrelated setting must not clear blocks');
+
+    await harness.service.saveSettings({
+      project: harness.project,
+      settings: { autoBlockDispatchOnCompaction: true },
+    });
+    assert.ok(
+      (await store.read()).dispatchBlocked.p,
+      'saving an unchanged policy switch must not clear blocks',
+    );
+
+    await harness.service.saveSettings({
+      project: harness.project,
+      settings: { compactionBlockCount: 5 },
+    });
+    assert.deepEqual((await store.read()).dispatchBlocked, {}, 'raising the count clears old blocks');
+    state = await harness.service.state({ project: harness.project });
+    assert.equal(
+      state.tree.sessions.find((row) => row.sessionId === 'p').dispatchBlocked,
+      false,
+      'the next collect re-evaluates against the raised count',
+    );
+
+    await harness.service.saveSettings({
+      project: harness.project,
+      settings: { compactionBlockCount: 3 },
+    });
+    state = await harness.service.state({ project: harness.project });
+    assert.equal(
+      state.tree.sessions.find((row) => row.sessionId === 'p').dispatchBlocked,
+      true,
+      'lowering the count back blocks the session on the next collect',
+    );
+
+    await harness.service.saveSettings({
+      project: harness.project,
+      settings: { compactionBlockPercent: 60 },
+    });
+    assert.deepEqual((await store.read()).dispatchBlocked, {}, 'raising the percent clears old blocks');
+    state = await harness.service.state({ project: harness.project });
+    assert.equal(
+      state.tree.sessions.find((row) => row.sessionId === 'p').dispatchBlocked,
+      false,
+      '45% stays below the raised 60% threshold',
+    );
+
+    await harness.service.saveSettings({
+      project: harness.project,
+      settings: { compactionBlockPercent: 40 },
+    });
+    state = await harness.service.state({ project: harness.project });
+    assert.equal(
+      state.tree.sessions.find((row) => row.sessionId === 'p').dispatchBlocked,
+      true,
+      'lowering the percent back blocks the session on the next collect',
+    );
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('restore rejects invalid and unknown session ids without writing pinned state', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    const store = harness.service.storeFor(harness.project);
+    harness.addSession('foreign', {
+      title: '别的项目会话',
+      turns: 1,
+      age: 1000,
+      cwd: join(harness.project, 'nested-project'),
+    });
+    const before = await store.read();
+
+    for (const sessionId of ['', '   ', null, 42]) {
+      await assert.rejects(
+        () => harness.service.restore({ project: harness.project, sessionId }),
+        (error) => error.status === 400 && error.code === 'bad-session',
+      );
+    }
+    for (const sessionId of ['missing-session', 'foreign']) {
+      await assert.rejects(
+        () => harness.service.restore({ project: harness.project, sessionId }),
+        (error) => error.status === 404 && error.code === 'session-not-found',
+      );
+    }
+
+    const after = await store.read();
+    assert.deepEqual(after.pinned, before.pinned);
+    assert.deepEqual(after.stopped, before.stopped);
+    assert.equal(JSON.stringify(after), JSON.stringify(before), 'rejected restores write no state');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('complete onboarding clears failed entries after incremental briefs catch up', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    await harness.waitIndexIdle();
+    const store = harness.service.storeFor(harness.project);
+    appendCompleteTurn(harness, 'p', 3);
+    await store.onboarding({
+      status: 'complete',
+      total: 2,
+      done: 0,
+      completedAt: new Date().toISOString(),
+      failed: [
+        { sessionId: 'p', message: 'temporary failure' },
+        { sessionId: 'c', message: 'old failure' },
+        { sessionId: 'removed', message: 'session no longer exists' },
+      ],
+    });
+
+    let state = await harness.service.state({ project: harness.project });
+    assert.equal(state.onboarding.status, 'complete');
+    assert.equal(state.onboarding.done, 1, 'done counts rows with a current brief');
+    assert.deepEqual(
+      state.onboarding.failed.map((entry) => entry.sessionId),
+      ['p'],
+      'clean and removed sessions drop out while the dirty row stays',
+    );
+
+    const lastSeq = harness.records.get('p').events.at(-1).seq;
+    for (let index = 0; index < 200; index += 1) {
+      const brief = await store.getBrief('p');
+      if (brief && brief.summarizedThroughSeq >= lastSeq) break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    const refreshed = await store.getBrief('p');
+    assert.ok(refreshed && refreshed.summarizedThroughSeq >= lastSeq, 'the incremental brief caught up');
+
+    state = await harness.service.state({ project: harness.project });
+    assert.equal(state.onboarding.status, 'complete');
+    assert.deepEqual(state.onboarding.failed, [], 'the stale failure clears once its brief is current');
+    assert.equal(state.onboarding.done, 2);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('complete onboarding keeps failures for dirty rows and unreadable sessions', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    await harness.waitIndexIdle();
+    const store = harness.service.storeFor(harness.project);
+    const pipeline = harness.service.pipelineFor(harness.project);
+    const originalSchedule = pipeline.schedule;
+    pipeline.schedule = () => {};
+    const originalRead = harness.ctx.sessionQuery.readSession;
+    try {
+      appendCompleteTurn(harness, 'p', 3);
+      await store.onboarding({
+        status: 'complete',
+        total: 2,
+        done: 1,
+        failed: [
+          { sessionId: 'p', message: 'brief still failing' },
+          { sessionId: 'c', message: 'log unreadable' },
+        ],
+      });
+      harness.summaries.get('c').updatedAt = Date.now() + 1000;
+      harness.ctx.sessionQuery.readSession = async (id) => {
+        if (id === 'c') throw new Error('offline');
+        return originalRead.call(harness.ctx.sessionQuery, id);
+      };
+
+      const state = await harness.service.state({ project: harness.project });
+      assert.deepEqual(state.tree.readErrors.map((entry) => entry.sessionId), ['c']);
+      assert.deepEqual(
+        state.onboarding.failed.map((entry) => entry.sessionId).sort(),
+        ['c', 'p'],
+        'dirty and unreadable failures are not cleared early',
+      );
+      assert.equal(state.onboarding.done, 0, 'done follows rows.length - dirty.length');
+    } finally {
+      pipeline.schedule = originalSchedule;
+      harness.ctx.sessionQuery.readSession = originalRead;
+    }
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('concurrent ensureRA calls share one Router session', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    const { ctx, service, project } = harness;
+    const store = service.storeFor(project);
+    assert.equal((await store.read()).raSessionId, null);
+    const originalCreate = ctx.sessionController.create;
+    ctx.sessionController.create = async (request) => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      return originalCreate.call(ctx.sessionController, request);
+    };
+    let results;
+    try {
+      results = await Promise.all([
+        service.ensureRA(project),
+        service.ensureRA(project),
+        service.ensureRA(project),
+      ]);
+    } finally {
+      ctx.sessionController.create = originalCreate;
+    }
+    assert.equal(new Set(results.map((row) => row.sessionId)).size, 1);
+    assert.equal(
+      harness.created.filter((row) => row.agentPreset === 'router').length,
+      1,
+      'concurrent calls create exactly one Router session',
+    );
+    assert.equal((await store.read()).raSessionId, results[0].sessionId);
+    assert.equal(service.raPending.size, 0);
+
+    const again = await service.ensureRA(project);
+    assert.equal(again.sessionId, results[0].sessionId);
+    assert.equal(harness.created.filter((row) => row.agentPreset === 'router').length, 1);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('ensureRA clears its in-flight entry after a failure so a retry works', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    const { ctx, service, project } = harness;
+    const store = service.storeFor(project);
+    const originalCreate = ctx.sessionController.create;
+    let attempts = 0;
+    ctx.sessionController.create = async (request) => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('create failed');
+      return originalCreate.call(ctx.sessionController, request);
+    };
+    try {
+      await assert.rejects(() => service.ensureRA(project), /create failed/);
+      assert.equal(service.raPending.size, 0);
+      assert.equal((await store.read()).raSessionId, null);
+      const created = await service.ensureRA(project);
+      assert.equal(service.raPending.size, 0);
+      assert.equal((await store.read()).raSessionId, created.sessionId);
+      assert.equal(harness.created.filter((row) => row.agentPreset === 'router').length, 1);
+    } finally {
+      ctx.sessionController.create = originalCreate;
+    }
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('merged split points reject a stale target snapshot from any member', async () => {
+  const harness = await createHarness();
+  try {
+    await harness.waitComplete();
+    const store = harness.service.storeFor(harness.project);
+    const original = '- 第一点\n- 第二点';
+    await harness.service.ask({
+      project: harness.project,
+      task: original,
+      composer: { mode: 'standard', permissions: 'workspace-write', auto: false },
+    });
+    const first = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'route',
+      task: original,
+      point: '第一点',
+      targetSessionId: 'p',
+      reason: '同会话',
+    });
+    appendCompleteTurn(harness, 'p', 3);
+    const second = await harness.service.raPropose(harness.fakeAgent, {
+      action: 'route',
+      task: original,
+      point: '第二点',
+      targetSessionId: 'p',
+      reason: '同会话',
+    });
+    const savedFirst = await store.getProposal(first.token);
+    const savedSecond = await store.getProposal(second.token);
+    assert.ok(savedSecond.targetLastSeq > savedFirst.targetLastSeq);
+
+    await assert.rejects(
+      () => harness.service.confirm({ project: harness.project, token: first.token }),
+      (error) => error.status === 409 && error.code === 'target-changed',
+    );
+    assert.equal((await store.getProposal(first.token)).status, 'target-changed');
+    assert.equal((await store.getProposal(second.token)).status, 'target-changed');
+    assert.equal(
+      harness.prompts.filter((item) => item.sessionId === 'p').length,
+      0,
+      'nothing is delivered when one merged point saw an older target snapshot',
     );
   } finally {
     await harness.cleanup();

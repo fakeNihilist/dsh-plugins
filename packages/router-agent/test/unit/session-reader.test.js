@@ -135,10 +135,10 @@ test('sameProject normalizes separators and cwd spelling', () => {
   assert.equal(sameProject(null, 'D:/tmp/a'), false);
 });
 
-test('projectKey only folds path case on case-insensitive Windows', () => {
+test('projectKey folds path case on case-insensitive platforms (Windows and macOS)', () => {
   const upper = projectKey('/tmp/Project');
   const lower = projectKey('/tmp/project');
-  if (process.platform === 'win32') assert.equal(upper, lower);
+  if (process.platform === 'win32' || process.platform === 'darwin') assert.equal(upper, lower);
   else assert.notEqual(upper, lower);
 });
 

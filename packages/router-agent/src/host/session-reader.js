@@ -4,11 +4,16 @@ const DAY = 24 * 3600 * 1000;
 const cache = new Map();
 const CACHE_LIMIT = 64;
 
-/** Case-fold project paths only on platforms whose filesystem is case-insensitive. */
+/**
+ * Case-fold project paths on platforms whose default filesystem is
+ * case-insensitive: Windows and macOS (APFS/HFS+ by default).
+ */
 export function projectKey(value) {
   if (typeof value !== 'string' || value.length === 0) return '';
   const resolved = resolve(value);
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  return process.platform === 'win32' || process.platform === 'darwin'
+    ? resolved.toLowerCase()
+    : resolved;
 }
 
 const norm = projectKey;

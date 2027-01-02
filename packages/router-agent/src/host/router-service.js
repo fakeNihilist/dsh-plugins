@@ -1,11 +1,11 @@
-import { basename, join, resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import { stat } from 'node:fs/promises';
 import { HttpError } from './http.js';
 import { probeBlockers, probeHost } from './probe.js';
-import { ProjectStore } from './project-store.js';
+import { ProjectStore, readSidecarJson, sidecarFileExists } from './project-store.js';
 import { SessionReader, projectKey, sameProject } from './session-reader.js';
 import {
+  COMPACTION_BLOCK_DEFAULTS,
   parseCompactionBlockCount,
   parseCompactionBlockPercent,
   shouldBlockDispatch,
@@ -18,7 +18,6 @@ import {
   resolveNewSessionHandoff,
 } from './handoff.js';
 import { extractTaskPoints, MAX_TASK_POINTS, resolveTaskPoint } from './task-points.js';
-import { readJson } from './util/json.js';
 import { redactSecrets } from './util/redact.js';
 import {
   DEFAULT_RA_SYSTEM_PROMPT,
@@ -96,6 +95,17 @@ function autoAskPolicy(settings) {
   return AUTO_ASK_VALUES.has(value) ? value : 'keep';
 }
 
+/** Normalized compaction handoff policy used to detect real threshold changes. */
+function compactionPolicy(settings) {
+  return {
+    enabled: settings?.autoBlockDispatchOnCompaction === true,
+    count: Number(settings?.compactionBlockCount ?? COMPACTION_BLOCK_DEFAULTS.compactionBlockCount),
+    percent: Number(
+      settings?.compactionBlockPercent ?? COMPACTION_BLOCK_DEFAULTS.compactionBlockPercent,
+    ),
+  };
+}
+
 /**
  * Host-side Router owner.
  *
@@ -135,6 +145,7 @@ export class RouterService {
     this.indexing = new Set();
     this.workspaceRepaired = new Set();
     this.workspaceRepairs = new Map();
+    this.raPending = new Map();
     this.lastPrunedAt = 0;
     this.disposed = false;
   }
@@ -149,6 +160,7 @@ export class RouterService {
     this.turnTimers.clear();
     this.workspaceRepaired.clear();
     this.workspaceRepairs.clear();
+    this.raPending.clear();
   }
 
   refreshProbe() {
@@ -271,10 +283,9 @@ export class RouterService {
     const resolved = resolve(project);
     const projects = await this.listProjects();
     if (projects.some((row) => sameProject(row.project, resolved))) return resolved;
-    const sidecar = await stat(join(resolved, '.dsh_RA', 'state.json')).then(
-      () => true,
-      () => false,
-    );
+    // Never follow a linked sidecar state file: an arbitrary project path
+    // must not become writable just because it contains a link elsewhere.
+    const sidecar = await sidecarFileExists(resolved, ['state.json']);
     if (sidecar) return resolved;
     throw new HttpError(404, 'project-not-found', `Unknown project "${resolved}".`);
   }
@@ -572,7 +583,7 @@ export class RouterService {
         out.set(key, cached.meta);
         continue;
       }
-      const state = await readJson(join(cwd, '.dsh_RA', 'state.json'), null);
+      const state = await readSidecarJson(cwd, ['state.json'], null);
       const days = Number(state?.settings?.trackingDays ?? state?.tracking?.days);
       const meta = {
         raSessionId: state?.raSessionId ?? null,
@@ -827,6 +838,32 @@ export class RouterService {
       await store.mergeSummaries(summaryPatch);
       for (const [sessionId, summary] of Object.entries(summaryPatch)) {
         state.summary[sessionId] = { ...summary, updatedAt: new Date().toISOString() };
+      }
+    }
+
+    if (state.onboarding.status === 'complete') {
+      // A partial first index leaves failed rows behind. Once the incremental
+      // refresh has written a current brief for a row (or the row was stopped
+      // or removed), that failure is no longer actionable. Keep only failures
+      // for rows that are still dirty or unreadable this round.
+      const failedEntries = Array.isArray(state.onboarding.failed) ? state.onboarding.failed : [];
+      const dirtyIds = new Set(dirty.map((row) => row.sessionId));
+      const readErrorIds = new Set(readErrors.map((item) => item.sessionId));
+      const failed = failedEntries.filter((entry) => {
+        const sessionId = entry?.sessionId;
+        if (typeof sessionId !== 'string' || !sessionId) return true;
+        if (readErrorIds.has(sessionId)) return true;
+        return dirtyIds.has(sessionId);
+      });
+      const done = Math.max(0, rows.length - dirty.length);
+      if (
+        failed.length !== failedEntries.length ||
+        state.onboarding.done !== done ||
+        !Array.isArray(state.onboarding.failed)
+      ) {
+        await store.onboarding({ failed, done });
+        state.onboarding.failed = failed;
+        state.onboarding.done = done;
       }
     }
 
@@ -1087,8 +1124,26 @@ export class RouterService {
     return { ...collected, row };
   }
 
-  /** Ensure the per-project Router Agent session exists and is live. */
+  /**
+   * Ensure the per-project Router Agent session exists and is live.
+   *
+   * Concurrent callers share one in-flight creation; otherwise each could
+   * create a Router Session and all but the last would be orphaned in the
+   * sidebar. The entry is removed on both success and failure so a later call
+   * can retry.
+   */
   async ensureRA(project) {
+    const key = projectKey(project);
+    const inflight = this.raPending.get(key);
+    if (inflight) return inflight;
+    const pending = this.ensureRAOnce(project).finally(() => {
+      if (this.raPending.get(key) === pending) this.raPending.delete(key);
+    });
+    this.raPending.set(key, pending);
+    return pending;
+  }
+
+  async ensureRAOnce(project) {
     const store = this.storeFor(project);
     const state = await store.read();
     const existing = state.raSessionId;
@@ -1242,7 +1297,7 @@ export class RouterService {
     const nextIds = new Set(attachments.map((attachment) => attachment.id));
     const staleUploads = (previous?.attachments ?? []).filter((attachment) => !nextIds.has(attachment.id));
     if (staleUploads.length > 0) {
-      await store.removeUploads(staleUploads.map((attachment) => attachment.id)).catch(() => {});
+      await this.releaseUploads(store, staleUploads.map((attachment) => attachment.id));
     }
     const policy = autoAskPolicy(state.settings);
     const handoffLine = state.settings.newSessionHandoff === false
@@ -1594,7 +1649,7 @@ export class RouterService {
     await store.saveProposal({ ...proposal, status: 'auto', result, executedAt: Date.now() });
     await this.recordHistory(store, proposal, result, 'auto');
     if (proposal.attachments?.length) {
-      await store.removeUploads(proposal.attachments.map((attachment) => attachment.id)).catch(() => {});
+      await this.releaseUploads(store, proposal.attachments.map((attachment) => attachment.id));
     }
     this.clearActiveTask(proposal.project, proposal.sourceTask ?? proposal.task, proposal.raSessionId);
     return {
@@ -1866,15 +1921,27 @@ export class RouterService {
         );
       },
     );
-    let targetLastSeq = null;
+    // Every merged point was judged against the target snapshot it recorded.
+    // The group is only fresh when all members agree on that snapshot: taking
+    // the max let an earlier point ride on a later point's newer snapshot
+    // after the target had already changed, bypassing the stale guard.
+    const expectedLastSeqs = [];
     for (const proposal of claimed) {
       if (proposal.targetLastSeq === null || proposal.targetLastSeq === undefined) continue;
       const value = Number(proposal.targetLastSeq);
       if (!Number.isFinite(value)) continue;
-      targetLastSeq = targetLastSeq === null ? value : Math.max(targetLastSeq, value);
+      if (!expectedLastSeqs.includes(value)) expectedLastSeqs.push(value);
     }
+    const targetLastSeq = expectedLastSeqs.length > 0 ? Math.min(...expectedLastSeqs) : null;
     const first = claimed[0];
     const merged = claimed.length > 1;
+    const attachmentIds = [
+      ...new Set(
+        claimed.flatMap((entry) =>
+          (entry.attachments ?? []).map((attachment) => attachment?.id).filter(Boolean),
+        ),
+      ),
+    ];
     const dispatch = {
       ...first,
       task: merged ? mergePointTasks(claimed.map((proposal) => proposal.task)) : first.task,
@@ -1889,6 +1956,7 @@ export class RouterService {
           status: 'failed',
           error: 'target-unreadable',
         }));
+        await this.releaseUploads(store, attachmentIds);
         await this.recordHistory(
           store,
           dispatch,
@@ -1898,8 +1966,11 @@ export class RouterService {
         );
         throw new HttpError(409, 'target-unreadable', '无法读取目标会话的最新进度，请重新判断。');
       }
-      if (dispatch.targetLastSeq !== null && current !== dispatch.targetLastSeq) {
+      const stale =
+        expectedLastSeqs.length > 0 && expectedLastSeqs.some((value) => value !== current);
+      if (stale) {
         await this.settleGroup(store, claimed, (entry) => ({ ...entry, status: 'target-changed' }));
+        await this.releaseUploads(store, attachmentIds);
         throw new HttpError(409, 'target-changed', '目标会话在提议后又有新消息，请重新判断。', {
           expected: dispatch.targetLastSeq,
           actual: current,
@@ -1938,9 +2009,7 @@ export class RouterService {
       executedAt: Date.now(),
     }));
     await this.recordHistory(store, dispatch, result, 'confirm');
-    if (dispatch.attachments?.length) {
-      await this.releaseUploads(store, dispatch.attachments.map((attachment) => attachment.id));
-    }
+    if (attachmentIds.length > 0) await this.releaseUploads(store, attachmentIds);
     if (!claimed.some((entry) => entry.manual)) {
       this.clearActiveTask(dispatch.project, dispatch.sourceTask ?? dispatch.task, dispatch.raSessionId);
     }
@@ -2002,6 +2071,10 @@ export class RouterService {
         ...current,
         atSeq: boundary.atSeq,
         turn: boundary.turn,
+        targetTitle: row.title,
+        targetLastSeq: row.lastSeq,
+        targetPlan: row.plan?.active ?? null,
+        targetPermissions: row.permissions ?? null,
         summary: this.proposalSummary({
           action: 'fork',
           target: row,
@@ -2041,7 +2114,7 @@ export class RouterService {
         })
         .catch(() => {});
       if (updated.attachments?.length) {
-        await store.removeUploads(updated.attachments.map((attachment) => attachment.id)).catch(() => {});
+        await this.releaseUploads(store, updated.attachments.map((attachment) => attachment.id));
       }
     if (!updated.manual) this.clearActiveTask(updated.project, updated.sourceTask ?? updated.task, updated.raSessionId);
     }
@@ -2290,7 +2363,7 @@ export class RouterService {
     await store.saveProposal({ ...proposal, status: 'confirmed', result, executedAt: Date.now() });
     await this.recordHistory(store, proposal, result, 'manual');
     if (attachments.length) {
-      await store.removeUploads(attachments.map((attachment) => attachment.id)).catch(() => {});
+      await this.releaseUploads(store, attachments.map((attachment) => attachment.id));
     }
     return { ok: true, token, summary: proposal.summary, result };
   }
@@ -2314,14 +2387,21 @@ export class RouterService {
     );
     if (!updated) throw new HttpError(409, 'proposal-not-pending', '该提议已处理。');
     const correction = String(note ?? '').trim().slice(0, 500);
+    const split = updated.splitPoint === true && typeof updated.sourceTask === 'string' && updated.sourceTask.trim() !== '';
+    const baseLine = correction
+      ? `用户要求重新判断：${correction}`
+      : '用户要求重新判断，请重新考虑目标或动作。';
     try {
       await this.sendFollowUp(project, {
-        task: updated.task,
+        // A split point retry must keep the full original task as Host
+        // context: ra_propose matches `point` against that task and stores it
+        // as sourceTask. Sending only the point would lose both.
+        task: split ? updated.sourceTask : updated.task,
         composer: updated.composer,
         attachments: updated.attachments ?? [],
-        line: correction
-          ? `用户要求重新判断：${correction}`
-          : '用户要求重新判断，请重新考虑目标或动作。',
+        line: split
+          ? `${baseLine}\n只重新判断该分点，仍用 ra_propose 的 point 传入该分点原文，其他分点保留。分点原文：${updated.task}`
+          : baseLine,
       });
     } catch (error) {
       await store
@@ -2420,7 +2500,7 @@ export class RouterService {
     const active = this.activeTask(project);
     this.activeTasks.delete(this.taskKey(project));
     if (active?.attachments?.length) {
-      await store.removeUploads(active.attachments.map((attachment) => attachment.id)).catch(() => {});
+      await this.releaseUploads(store, active.attachments.map((attachment) => attachment.id));
     }
     let canceled = false;
     if (state.raSessionId) {
@@ -2753,10 +2833,16 @@ export class RouterService {
   }
 
   async restore({ project, sessionId }) {
-    const store = this.storeFor(project);
-    await store.restoreSession(sessionId);
+    const id = typeof sessionId === 'string' ? sessionId.trim() : '';
+    if (!id) throw new HttpError(400, 'bad-session', '会话标识无效。');
+    const collected = await this.collect(project);
+    if (!collected.allSessions.some((item) => item.sessionId === id)) {
+      throw new HttpError(404, 'session-not-found', '该会话不在当前项目中。');
+    }
+    const store = collected.store;
+    await store.restoreSession(id);
     await store.update((state) => {
-      state.pinned = { ...(state.pinned ?? {}), [sessionId]: true };
+      state.pinned = { ...(state.pinned ?? {}), [id]: true };
     });
     return this.state({ project });
   }
@@ -2884,7 +2970,7 @@ export class RouterService {
   async saveSettings({ project, settings }) {
     const store = this.storeFor(project);
     const state = await store.read();
-    const wasBlockingDispatch = state.settings.autoBlockDispatchOnCompaction === true;
+    const previousPolicy = compactionPolicy(state.settings);
     const has = (key) => !!settings && Object.hasOwn(settings, key);
     const patch = {};
     // Only touch fields the caller actually sent: a partial update must not
@@ -2940,14 +3026,16 @@ export class RouterService {
       };
     }
     const saved = await store.setSettings(patch);
-    if (
-      has('autoBlockDispatchOnCompaction') &&
-      typeof settings.autoBlockDispatchOnCompaction === 'boolean' &&
-      (!settings.autoBlockDispatchOnCompaction || !wasBlockingDispatch)
-    ) {
-      // Turning the policy off clears every auto block. Enabling it from off
-      // clears stale carry-over too; the next collect then re-evaluates only
-      // sessions whose current metrics still meet the thresholds.
+    const nextPolicy = compactionPolicy(saved.settings);
+    const policyChanged =
+      previousPolicy.enabled !== nextPolicy.enabled ||
+      (nextPolicy.enabled &&
+        (previousPolicy.count !== nextPolicy.count ||
+          previousPolicy.percent !== nextPolicy.percent));
+    if (policyChanged) {
+      // A switch change or a changed effective threshold invalidates earlier
+      // auto blocks; the next collect re-evaluates every session against the
+      // current metrics and thresholds. Unrelated settings never clear them.
       await store.clearDispatchBlocks();
     }
     if (has('trackingDays') && saved.settings.trackingDays) {
