@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Sticky wall",
+    "description": "Open the 4×4 sticky wall from the Sticky wall entry in the sidebar. Cards start at 1×1 and can grow to 2×2. Edit the title, body, preset or custom color, and tilt; click a card to edit it in the composer, or drag cards to reorder them while overlapped cards move out of the way. Notes stay on this device under the DSH data directory, never enter model context, and make no external requests; up to 16 notes per wall."
+  }
+}
