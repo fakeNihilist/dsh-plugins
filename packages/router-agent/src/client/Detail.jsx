@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Tip } from './Tooltip.jsx';
 import { CloseIcon, CompressIcon, StopIcon } from './icons.jsx';
 
@@ -28,14 +28,30 @@ export function Detail({
 }) {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(session.title);
+  const editingRef = useRef(false);
   useEffect(() => {
+    editingRef.current = false;
     setTitle(session.title);
     setEditing(false);
   }, [session.sessionId, session.title]);
   const percent = session.context?.percent;
-  const commit = () => {
-    const clean = title.trim();
+  const startEditing = () => {
+    if (compacting) return;
+    editingRef.current = true;
+    setTitle(session.title);
+    setEditing(true);
+  };
+  // Enter commits, Escape cancels and blur saves. The ref makes that one
+  // decision per edit so an unmount blur cannot submit twice or after Escape.
+  const finishEditing = (save) => {
+    if (!editingRef.current) return;
+    editingRef.current = false;
     setEditing(false);
+    if (!save) {
+      setTitle(session.title);
+      return;
+    }
+    const clean = title.trim();
     if (clean && clean !== session.title) onRename?.(session.sessionId, clean);
   };
   return (
@@ -48,12 +64,15 @@ export function Detail({
             autoFocus
             disabled={compacting}
             onChange={(event) => setTitle(event.target.value)}
-            onBlur={commit}
+            onBlur={() => finishEditing(true)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter') commit();
-              if (event.key === 'Escape') {
-                setTitle(session.title);
-                setEditing(false);
+              if (event.nativeEvent?.isComposing) return;
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                finishEditing(true);
+              } else if (event.key === 'Escape') {
+                event.preventDefault();
+                finishEditing(false);
               }
             }}
             aria-label="会话名称"
@@ -62,9 +81,7 @@ export function Detail({
           <Tip asChild label="双击重命名">
             <div
               className="dra-detail-title"
-              onDoubleClick={() => {
-                if (!compacting) setEditing(true);
-              }}
+              onDoubleClick={startEditing}
             >
               {session.title}
             </div>
@@ -90,7 +107,7 @@ export function Detail({
           打开会话
         </button>
         {!editing ? (
-          <button className="dra-btn" type="button" disabled={compacting} onClick={() => setEditing(true)}>
+          <button className="dra-btn" type="button" disabled={compacting} onClick={startEditing}>
             重命名
           </button>
         ) : null}

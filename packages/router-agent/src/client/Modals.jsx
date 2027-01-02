@@ -3,6 +3,7 @@ import { ChevronDownIcon, CloseIcon, FileIcon, InfoIcon, ResetIcon } from './ico
 import { Select } from './Select.jsx';
 import { Tip } from './Tooltip.jsx';
 import { formatBytes } from './format.js';
+import { cycleFocusIndex, tabbableElements } from './focus-trap.js';
 import {
   DEFAULT_RA_SYSTEM_PROMPT,
   DEFAULT_ROUTER_PROMPT,
@@ -25,9 +26,62 @@ function integerInRange(value, min, max, fallback) {
 }
 
 function Mask({ children, onClose, label, className = '' }) {
+  const dialogRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  // Dialog keyboard contract: focus enters the dialog once on open, Tab and
+  // Shift+Tab cycle inside it, Escape calls the latest onClose, and closing
+  // returns focus to the opener. The empty dependency list keeps parent polls
+  // and re-renders from pulling focus back to the dialog container.
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return undefined;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (!dialog.contains(document.activeElement)) dialog.focus({ preventScroll: true });
+
+    const onKeyDown = (event) => {
+      // Controls such as Select handle their own keys first: an Escape that
+      // already closed a dropdown must not also close the dialog.
+      if (event.defaultPrevented || event.isComposing) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseRef.current?.();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const items = tabbableElements(dialog);
+      if (items.length === 0) {
+        event.preventDefault();
+        dialog.focus({ preventScroll: true });
+        return;
+      }
+      const current = items.indexOf(document.activeElement);
+      const next = items[cycleFocusIndex(current, items.length, event.shiftKey)];
+      if (next) {
+        event.preventDefault();
+        next.focus({ preventScroll: true });
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      if (opener && opener !== document.body && opener !== document.documentElement && opener.isConnected) {
+        opener.focus?.({ preventScroll: true });
+      }
+    };
+  }, []);
+
   return (
     <div className="dra-modal-mask" onMouseDown={(event) => event.target === event.currentTarget && onClose?.()}>
-      <div className={`dra-modal ${className}`.trim()} role="dialog" aria-modal="true" aria-label={label}>
+      <div
+        className={`dra-modal ${className}`.trim()}
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        tabIndex={-1}
+        ref={dialogRef}
+      >
         {children}
       </div>
     </div>

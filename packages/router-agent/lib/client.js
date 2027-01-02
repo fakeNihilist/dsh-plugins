@@ -1998,14 +1998,28 @@ function Detail({
 }) {
   const [editing, setEditing] = (0, import_react8.useState)(false);
   const [title, setTitle] = (0, import_react8.useState)(session.title);
+  const editingRef = (0, import_react8.useRef)(false);
   (0, import_react8.useEffect)(() => {
+    editingRef.current = false;
     setTitle(session.title);
     setEditing(false);
   }, [session.sessionId, session.title]);
   const percent = session.context?.percent;
-  const commit = () => {
-    const clean = title.trim();
+  const startEditing = () => {
+    if (compacting) return;
+    editingRef.current = true;
+    setTitle(session.title);
+    setEditing(true);
+  };
+  const finishEditing = (save) => {
+    if (!editingRef.current) return;
+    editingRef.current = false;
     setEditing(false);
+    if (!save) {
+      setTitle(session.title);
+      return;
+    }
+    const clean = title.trim();
     if (clean && clean !== session.title) onRename?.(session.sessionId, clean);
   };
   return /* @__PURE__ */ import_react8.default.createElement("aside", { className: "dra-detail", "data-detail": true, "aria-label": "\u4F1A\u8BDD\u8BE6\u60C5" }, /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-detail-head" }, editing ? /* @__PURE__ */ import_react8.default.createElement(
@@ -2016,12 +2030,15 @@ function Detail({
       autoFocus: true,
       disabled: compacting,
       onChange: (event) => setTitle(event.target.value),
-      onBlur: commit,
+      onBlur: () => finishEditing(true),
       onKeyDown: (event) => {
-        if (event.key === "Enter") commit();
-        if (event.key === "Escape") {
-          setTitle(session.title);
-          setEditing(false);
+        if (event.nativeEvent?.isComposing) return;
+        if (event.key === "Enter") {
+          event.preventDefault();
+          finishEditing(true);
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          finishEditing(false);
         }
       },
       "aria-label": "\u4F1A\u8BDD\u540D\u79F0"
@@ -2030,12 +2047,10 @@ function Detail({
     "div",
     {
       className: "dra-detail-title",
-      onDoubleClick: () => {
-        if (!compacting) setEditing(true);
-      }
+      onDoubleClick: startEditing
     },
     session.title
-  )), /* @__PURE__ */ import_react8.default.createElement(Tip, { asChild: true, label: "\u5173\u95ED" }, /* @__PURE__ */ import_react8.default.createElement("button", { className: "dra-icon-btn", type: "button", "aria-label": "\u5173\u95ED\u8BE6\u60C5", onClick: onClose }, /* @__PURE__ */ import_react8.default.createElement(CloseIcon, { width: 14, height: 14 })))), /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-detail-meta" }, compacting ? "\u538B\u7F29\u4E2D\u2026" : session.running ? "\u8FD0\u884C\u4E2D" : "\u7A7A\u95F2", " \xB7 ", session.turns, " \u8F6E \xB7 ", session.lastActiveLabel), session.dispatchBlocked ? /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-detail-blocked", "data-dispatch-blocked": true }, "\u4E0D\u518D\u4EA4\u7ED9\u8BE5\u4F1A\u8BDD") : null, /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-detail-row" }, /* @__PURE__ */ import_react8.default.createElement("button", { className: "dra-btn dra-btn-primary dra-grow", type: "button", disabled: compacting, onClick: () => onOpen?.(session.sessionId) }, "\u6253\u5F00\u4F1A\u8BDD"), !editing ? /* @__PURE__ */ import_react8.default.createElement("button", { className: "dra-btn", type: "button", disabled: compacting, onClick: () => setEditing(true) }, "\u91CD\u547D\u540D") : null), /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-detail-section" }, /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-detail-label" }, "\u4E0A\u4E0B\u6587"), /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-detail-row" }, /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-grow" }, /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-ctx-text" }, tokens(session.context?.usedTokens), " / ", tokens(session.context?.limitTokens), percent === null || percent === void 0 ? " \xB7 \u672A\u77E5" : ` \xB7 ${percent}%`), /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-ctx-bar", style: { width: "100%", marginTop: 6 }, "data-level": level2(percent) }, /* @__PURE__ */ import_react8.default.createElement("i", { style: { width: `${Math.min(100, Math.max(0, percent ?? 0))}%` } }))), /* @__PURE__ */ import_react8.default.createElement(Tip, { asChild: true, label: "\u538B\u7F29\u4E0A\u4E0B\u6587" }, /* @__PURE__ */ import_react8.default.createElement(
+  )), /* @__PURE__ */ import_react8.default.createElement(Tip, { asChild: true, label: "\u5173\u95ED" }, /* @__PURE__ */ import_react8.default.createElement("button", { className: "dra-icon-btn", type: "button", "aria-label": "\u5173\u95ED\u8BE6\u60C5", onClick: onClose }, /* @__PURE__ */ import_react8.default.createElement(CloseIcon, { width: 14, height: 14 })))), /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-detail-meta" }, compacting ? "\u538B\u7F29\u4E2D\u2026" : session.running ? "\u8FD0\u884C\u4E2D" : "\u7A7A\u95F2", " \xB7 ", session.turns, " \u8F6E \xB7 ", session.lastActiveLabel), session.dispatchBlocked ? /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-detail-blocked", "data-dispatch-blocked": true }, "\u4E0D\u518D\u4EA4\u7ED9\u8BE5\u4F1A\u8BDD") : null, /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-detail-row" }, /* @__PURE__ */ import_react8.default.createElement("button", { className: "dra-btn dra-btn-primary dra-grow", type: "button", disabled: compacting, onClick: () => onOpen?.(session.sessionId) }, "\u6253\u5F00\u4F1A\u8BDD"), !editing ? /* @__PURE__ */ import_react8.default.createElement("button", { className: "dra-btn", type: "button", disabled: compacting, onClick: startEditing }, "\u91CD\u547D\u540D") : null), /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-detail-section" }, /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-detail-label" }, "\u4E0A\u4E0B\u6587"), /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-detail-row" }, /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-grow" }, /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-ctx-text" }, tokens(session.context?.usedTokens), " / ", tokens(session.context?.limitTokens), percent === null || percent === void 0 ? " \xB7 \u672A\u77E5" : ` \xB7 ${percent}%`), /* @__PURE__ */ import_react8.default.createElement("div", { className: "dra-ctx-bar", style: { width: "100%", marginTop: 6 }, "data-level": level2(percent) }, /* @__PURE__ */ import_react8.default.createElement("i", { style: { width: `${Math.min(100, Math.max(0, percent ?? 0))}%` } }))), /* @__PURE__ */ import_react8.default.createElement(Tip, { asChild: true, label: "\u538B\u7F29\u4E0A\u4E0B\u6587" }, /* @__PURE__ */ import_react8.default.createElement(
     "button",
     {
       className: "dra-btn dra-btn-sm",
@@ -2180,12 +2195,12 @@ function ProposalCard({
       },
       "\u91CD\u8BD5"
     ), /* @__PURE__ */ import_react9.default.createElement("button", { className: "dra-btn dra-btn-ghost dra-btn-sm", type: "button", onClick: () => setRevising(false) }, "\u53D6\u6D88")) : null),
-    /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-proposal-actions" }, ask ? /* @__PURE__ */ import_react9.default.createElement(import_react9.default.Fragment, null, proposal.options?.length ? proposal.options.map((option) => /* @__PURE__ */ import_react9.default.createElement(
+    /* @__PURE__ */ import_react9.default.createElement("div", { className: "dra-proposal-actions" }, ask ? /* @__PURE__ */ import_react9.default.createElement(import_react9.default.Fragment, null, proposal.options?.length ? proposal.options.map((option, index2) => /* @__PURE__ */ import_react9.default.createElement(
       "button",
       {
         className: "dra-btn dra-btn-sm",
         type: "button",
-        key: option,
+        key: `${index2}:${option}`,
         disabled: busy,
         onClick: () => onAnswer?.(proposal, option)
       },
@@ -2198,7 +2213,9 @@ function ProposalCard({
         placeholder: "\u56DE\u7B54",
         onChange: (event) => setAnswer(event.target.value),
         onKeyDown: (event) => {
-          if (event.key === "Enter" && answer.trim()) onAnswer?.(proposal, answer.trim());
+          if (event.key === "Enter" && !busy && answer.trim()) {
+            onAnswer?.(proposal, answer.trim());
+          }
         },
         "aria-label": "\u56DE\u7B54 Router"
       }
@@ -2263,6 +2280,42 @@ function ProposalCard({
 // src/client/Modals.jsx
 var import_react10 = __toESM(require("react"), 1);
 
+// src/client/focus-trap.js
+var FOCUSABLE_SELECTOR = [
+  "a[href]",
+  "area[href]",
+  "button",
+  "input",
+  "select",
+  "textarea",
+  "iframe",
+  "summary",
+  "audio[controls]",
+  "video[controls]",
+  '[contenteditable="true"]',
+  "[tabindex]"
+].join(",");
+function cycleFocusIndex(current, count, backwards = false) {
+  if (count <= 0) return -1;
+  if (current < 0 || current >= count) return backwards ? count - 1 : 0;
+  if (backwards) return current === 0 ? count - 1 : current - 1;
+  return current === count - 1 ? 0 : current + 1;
+}
+function tabbableElements(root) {
+  if (!root?.querySelectorAll) return [];
+  return Array.from(root.querySelectorAll(FOCUSABLE_SELECTOR)).filter((element) => {
+    if (element.disabled) return false;
+    if (element.tabIndex < 0) return false;
+    if (element.getAttribute("aria-hidden") === "true") return false;
+    if (element.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
+    const style = typeof getComputedStyle === "function" ? getComputedStyle(element) : null;
+    if (style && (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse")) {
+      return false;
+    }
+    return true;
+  });
+}
+
 // src/shared/router-prompt.js
 var DEFAULT_ROUTER_PROMPT = `\u4F60\u5728\u4E3A\u9879\u76EE {{projectName}} \u8DEF\u7531\u4EFB\u52A1\uFF08\u8DDF\u8E2A\u6700\u8FD1 {{trackingDays}} \u5929\uFF0C\u4ECA\u5929\u662F {{date}}\uFF09\u3002
 \u4F18\u5148\u5EF6\u7EED\u5DF2\u7ECF\u5305\u542B\u76F8\u5173\u4E0A\u4E0B\u6587\u7684\u4F1A\u8BDD\uFF1B\u4EFB\u52A1\u65B9\u5411\u660E\u663E\u4E0D\u540C\u3001\u4F46\u66F4\u65E9\u8F6E\u6B21\u4ECD\u6709\u53EF\u7528\u4E0A\u4E0B\u6587\u65F6\uFF0C\u4ECE\u8BE5\u8F6E\u6B21\u5206\u53C9\uFF1B\u53EA\u6709\u6CA1\u6709\u76F8\u5173\u4F1A\u8BDD\u65F6\u624D\u65B0\u5EFA\u3002
@@ -2312,7 +2365,55 @@ function integerInRange(value, min, max, fallback) {
   return Math.min(max, Math.max(min, Math.round(number)));
 }
 function Mask({ children, onClose, label, className = "" }) {
-  return /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-modal-mask", onMouseDown: (event) => event.target === event.currentTarget && onClose?.() }, /* @__PURE__ */ import_react10.default.createElement("div", { className: `dra-modal ${className}`.trim(), role: "dialog", "aria-modal": "true", "aria-label": label }, children));
+  const dialogRef = (0, import_react10.useRef)(null);
+  const onCloseRef = (0, import_react10.useRef)(onClose);
+  onCloseRef.current = onClose;
+  (0, import_react10.useEffect)(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return void 0;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (!dialog.contains(document.activeElement)) dialog.focus({ preventScroll: true });
+    const onKeyDown = (event) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onCloseRef.current?.();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const items = tabbableElements(dialog);
+      if (items.length === 0) {
+        event.preventDefault();
+        dialog.focus({ preventScroll: true });
+        return;
+      }
+      const current = items.indexOf(document.activeElement);
+      const next = items[cycleFocusIndex(current, items.length, event.shiftKey)];
+      if (next) {
+        event.preventDefault();
+        next.focus({ preventScroll: true });
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      if (opener && opener !== document.body && opener !== document.documentElement && opener.isConnected) {
+        opener.focus?.({ preventScroll: true });
+      }
+    };
+  }, []);
+  return /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-modal-mask", onMouseDown: (event) => event.target === event.currentTarget && onClose?.() }, /* @__PURE__ */ import_react10.default.createElement(
+    "div",
+    {
+      className: `dra-modal ${className}`.trim(),
+      role: "dialog",
+      "aria-modal": "true",
+      "aria-label": label,
+      tabIndex: -1,
+      ref: dialogRef
+    },
+    children
+  ));
 }
 function Head({ title, onClose }) {
   return /* @__PURE__ */ import_react10.default.createElement("div", { className: "dra-modal-head" }, /* @__PURE__ */ import_react10.default.createElement("span", null, title), /* @__PURE__ */ import_react10.default.createElement("span", { className: "dra-spacer" }), /* @__PURE__ */ import_react10.default.createElement(Tip, { asChild: true, label: "\u5173\u95ED" }, /* @__PURE__ */ import_react10.default.createElement("button", { className: "dra-icon-btn", type: "button", "aria-label": "\u5173\u95ED", onClick: onClose }, /* @__PURE__ */ import_react10.default.createElement(CloseIcon, { width: 14, height: 14 }))));
@@ -3147,6 +3248,56 @@ async function collectWorkspaceGroups(first, projects, selected, readItems) {
   return groups;
 }
 
+// src/client/history-watch.js
+function createHistoryWatcher() {
+  let project = null;
+  let seen = /* @__PURE__ */ new Set();
+  return {
+    /**
+     * @param {string|null} projectKey currently selected project
+     * @param {Array<{id?: string, mode?: string}>} rows current dispatch history
+     * @returns {{ switched: boolean, fresh: Array<object> }}
+     */
+    observe(projectKey, rows) {
+      if (!projectKey) return { switched: false, fresh: [] };
+      const list = Array.isArray(rows) ? rows : [];
+      if (project !== projectKey) {
+        project = projectKey;
+        seen = /* @__PURE__ */ new Set();
+        for (const row of list) {
+          if (row?.id !== void 0 && row?.id !== null && row.id !== "") seen.add(row.id);
+        }
+        return { switched: true, fresh: [] };
+      }
+      const fresh = [];
+      for (const row of list) {
+        const id = row?.id;
+        if (id === void 0 || id === null || id === "" || seen.has(id)) continue;
+        seen.add(id);
+        fresh.push(row);
+      }
+      return { switched: false, fresh };
+    }
+  };
+}
+function autoDispatchNotice(row) {
+  return `\u81EA\u52A8\u6267\u884C\uFF1A${row?.targetTitle ?? row?.targetSessionId ?? "\u65B0\u4F1A\u8BDD"} \xB7 \u5DF2\u53D1\u9001`;
+}
+
+// src/client/safe-defaults.js
+var SAFE_COMPOSER_DEFAULTS = Object.freeze({
+  mode: "standard",
+  permissions: "workspace-write",
+  auto: false
+});
+function safeComposerDefaults(composer) {
+  return {
+    mode: composer?.mode === "plan" ? "plan" : SAFE_COMPOSER_DEFAULTS.mode,
+    permissions: SAFE_COMPOSER_DEFAULTS.permissions,
+    auto: SAFE_COMPOSER_DEFAULTS.auto
+  };
+}
+
 // src/shared/proposal-groups.js
 function proposalMergeKey(proposal) {
   if (!proposal || proposal.action !== "route" || proposal.splitPoint !== true) return null;
@@ -3429,7 +3580,7 @@ function RouterPanel({ openSession }) {
   const dataRef = (0, import_react11.useRef)(data);
   dataRef.current = data;
   const switchRef = (0, import_react11.useRef)(null);
-  const historySeen = (0, import_react11.useRef)(/* @__PURE__ */ new Set());
+  const historyWatcher = (0, import_react11.useRef)(null);
   const composerProject = (0, import_react11.useRef)(null);
   const modeSyncProject = (0, import_react11.useRef)(null);
   const fitKey = (0, import_react11.useRef)("");
@@ -3441,6 +3592,7 @@ function RouterPanel({ openSession }) {
   const settledTokens = (0, import_react11.useRef)(/* @__PURE__ */ new Set());
   const modeTouched = (0, import_react11.useRef)(false);
   const permissionsTouched = (0, import_react11.useRef)(false);
+  if (historyWatcher.current === null) historyWatcher.current = createHistoryWatcher();
   const changeAttachments = (0, import_react11.useCallback)((projectKey, updater) => {
     if (!projectKey) return;
     const current = attachmentDraftsRef.current;
@@ -3531,17 +3683,15 @@ function RouterPanel({ openSession }) {
     return () => window.removeEventListener("storage", sync);
   }, []);
   (0, import_react11.useEffect)(() => {
-    const composer = data?.settings?.composer;
     const key = data?.selectedProject?.project;
-    if (!composer || !key || composerProject.current === key) return;
+    if (!key || composerProject.current === key) return;
     composerProject.current = key;
+    const defaults = safeComposerDefaults(data?.settings?.composer);
     modeTouched.current = false;
     permissionsTouched.current = false;
-    setMode(composer.mode);
-    setPermissions(
-      composer.permissions === "danger-full-access" ? "danger-full-access" : "workspace-write"
-    );
-    setAuto(!!composer.auto);
+    setMode(defaults.mode);
+    setPermissions(defaults.permissions);
+    setAuto(defaults.auto);
   }, [data?.settings?.composer, data?.selectedProject?.project]);
   (0, import_react11.useEffect)(() => {
     const key = data?.selectedProject?.project;
@@ -3936,16 +4086,16 @@ function RouterPanel({ openSession }) {
   );
   (0, import_react11.useEffect)(() => {
     const rows = data?.history ?? [];
-    if (historySeen.current.size === 0) {
-      for (const row of rows) historySeen.current.add(row.id);
+    const projectKey = data?.selectedProject?.project ?? null;
+    const { switched, fresh } = historyWatcher.current.observe(projectKey, rows);
+    if (switched) {
+      settledTokens.current.clear();
       return;
     }
-    for (const row of rows) {
-      if (historySeen.current.has(row.id)) continue;
-      historySeen.current.add(row.id);
-      if (row.mode === "auto") setToast(`\u81EA\u52A8\u6267\u884C\uFF1A${row.targetTitle ?? row.targetSessionId ?? "\u65B0\u4F1A\u8BDD"} \xB7 \u5DF2\u53D1\u9001`);
+    for (const row of fresh) {
+      if (row.mode === "auto") setToast(autoDispatchNotice(row));
     }
-  }, [data?.history]);
+  }, [data?.history, data?.selectedProject?.project]);
   (0, import_react11.useEffect)(() => {
     const list = data?.pending ?? [];
     const projectKey = data?.selectedProject?.project ?? null;
@@ -5657,6 +5807,9 @@ var CSS = `
   background: var(--dra-layer);
   box-shadow: var(--dra-shadow);
 }
+/* The dialog container only takes focus programmatically to anchor the
+   keyboard scope; controls inside keep their own focus-visible styling. */
+.dra-modal:focus { outline: none; }
 .dra-modal-head {
   display: flex;
   align-items: center;

@@ -18,6 +18,8 @@ import {
 } from './Modals.jsx';
 import { boundsOf, buildLayout, centerOn, clamp, fitSelection } from './layout.js';
 import { collectWorkspaceGroups } from './workspaces.js';
+import { autoDispatchNotice, createHistoryWatcher } from './history-watch.js';
+import { safeComposerDefaults } from './safe-defaults.js';
 import { groupPendingProposals } from '../shared/proposal-groups.js';
 import {
   COLLAPSED_TURNS_KEY,
@@ -110,7 +112,7 @@ export function RouterPanel({ openSession }) {
   const dataRef = useRef(data);
   dataRef.current = data;
   const switchRef = useRef(null);
-  const historySeen = useRef(new Set());
+  const historyWatcher = useRef(null);
   const composerProject = useRef(null);
   const modeSyncProject = useRef(null);
   const fitKey = useRef('');
@@ -122,6 +124,7 @@ export function RouterPanel({ openSession }) {
   const settledTokens = useRef(new Set());
   const modeTouched = useRef(false);
   const permissionsTouched = useRef(false);
+  if (historyWatcher.current === null) historyWatcher.current = createHistoryWatcher();
 
   const changeAttachments = useCallback((projectKey, updater) => {
     if (!projectKey) return;
@@ -227,20 +230,19 @@ export function RouterPanel({ openSession }) {
     return () => window.removeEventListener('storage', sync);
   }, []);
 
-  // Sync composer defaults once per project. Later polls must not overwrite
-  // what the user is typing or selecting.
+  // Sync safe composer defaults once per project. Saved sidecar preferences
+  // must never restore auto execution or full access on entry; later polls
+  // must not overwrite what the user is typing or selecting.
   useEffect(() => {
-    const composer = data?.settings?.composer;
     const key = data?.selectedProject?.project;
-    if (!composer || !key || composerProject.current === key) return;
+    if (!key || composerProject.current === key) return;
     composerProject.current = key;
+    const defaults = safeComposerDefaults(data?.settings?.composer);
     modeTouched.current = false;
     permissionsTouched.current = false;
-    setMode(composer.mode);
-    setPermissions(
-      composer.permissions === 'danger-full-access' ? 'danger-full-access' : 'workspace-write',
-    );
-    setAuto(!!composer.auto);
+    setMode(defaults.mode);
+    setPermissions(defaults.permissions);
+    setAuto(defaults.auto);
   }, [data?.settings?.composer, data?.selectedProject?.project]);
 
   // The saved composer mode is a dispatch preference for target Sessions, but
@@ -703,19 +705,21 @@ export function RouterPanel({ openSession }) {
     [layoutMode, measureComposer],
   );
 
-  // Detect a new auto-executed dispatch row and surface it once.
+  // Detect a new auto-executed dispatch row and surface it once. Seen history
+  // belongs to one project: switching workspaces seeds it from the new
+  // project's existing rows and drops the previous project's settled tokens.
   useEffect(() => {
     const rows = data?.history ?? [];
-    if (historySeen.current.size === 0) {
-      for (const row of rows) historySeen.current.add(row.id);
+    const projectKey = data?.selectedProject?.project ?? null;
+    const { switched, fresh } = historyWatcher.current.observe(projectKey, rows);
+    if (switched) {
+      settledTokens.current.clear();
       return;
     }
-    for (const row of rows) {
-      if (historySeen.current.has(row.id)) continue;
-      historySeen.current.add(row.id);
-      if (row.mode === 'auto') setToast(`自动执行：${row.targetTitle ?? row.targetSessionId ?? '新会话'} · 已发送`);
+    for (const row of fresh) {
+      if (row.mode === 'auto') setToast(autoDispatchNotice(row));
     }
-  }, [data?.history]);
+  }, [data?.history, data?.selectedProject?.project]);
 
   // A proposal that disappears outside this panel (expired token, another tab,
   // lastSeq 409) only raises a notice. The task was already handed to the

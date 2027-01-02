@@ -237,11 +237,11 @@ export function ProposalCard({
         {ask ? (
           <>
             {proposal.options?.length ? (
-              proposal.options.map((option) => (
+              proposal.options.map((option, index) => (
                 <button
                   className="dra-btn dra-btn-sm"
                   type="button"
-                  key={option}
+                  key={`${index}:${option}`}
                   disabled={busy}
                   onClick={() => onAnswer?.(proposal, option)}
                 >
@@ -256,7 +256,9 @@ export function ProposalCard({
                   placeholder="回答"
                   onChange={(event) => setAnswer(event.target.value)}
                   onKeyDown={(event) => {
-                    if (event.key === 'Enter' && answer.trim()) onAnswer?.(proposal, answer.trim());
+                    if (event.key === 'Enter' && !busy && answer.trim()) {
+                      onAnswer?.(proposal, answer.trim());
+                    }
                   }}
                   aria-label="回答 Router"
                 />

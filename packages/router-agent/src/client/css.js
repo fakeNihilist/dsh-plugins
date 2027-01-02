@@ -1065,6 +1065,9 @@ export const CSS = `
   background: var(--dra-layer);
   box-shadow: var(--dra-shadow);
 }
+/* The dialog container only takes focus programmatically to anchor the
+   keyboard scope; controls inside keep their own focus-visible styling. */
+.dra-modal:focus { outline: none; }
 .dra-modal-head {
   display: flex;
   align-items: center;
